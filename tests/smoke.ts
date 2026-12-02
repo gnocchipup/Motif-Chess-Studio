@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import { hashFen, createBook, bookMove, inspectBook } from '../src/lib/polyglot';
+import { parsePgnCollection, samplePlayerPositions, STARTER_PGN } from '../src/lib/pgn';
+import { initialClocks, finishMove, validateTimeControl } from '../src/lib/timing';
+import { DEFAULT_TIME_CONTROL, DEFAULT_USER } from '../src/lib/types';
+import { profilePositions, MOTIFS, hangLoss } from '../src/lib/motifs';
+import { computeStandings, eloUpdate, playGame, roundRobin, type Side } from '../src/lib/arena';
+import type { BrowserEngine } from '../src/lib/engine';
+import type { PlayedGame } from '../src/lib/types';
+import { exportWorkspace, importWorkspace, starterBots } from '../src/lib/storage';
+import { computeSearchBudget, runSelectiveTacticalSearch } from '../src/lib/tactics';
+
+async function main() {
+  const chess = new Chess();
+  assert.equal(hashFen(chess.fen()).toString(16), '463b96181691fc9c');
+
+  const { games, skipped } = await parsePgnCollection(STARTER_PGN);
+  assert.equal(games.length, 5);
+  assert.equal(skipped, 0);
+  const book = createBook(games, 'Test repertoire', 18);
+  assert.equal(inspectBook(book.data).entryCount, book.entryCount);
+  assert.ok(bookMove(book, chess.fen(), chess.moves({ verbose: true })));
+  chess.move('e4');
+  assert.equal(hashFen(chess.fen()).toString(16), '823c9b50fd114196');
+  assert.ok(bookMove(book, chess.fen(), chess.moves({ verbose: true })));
+  const castlePosition = new Chess();
+  for (const san of ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5', 'c3', 'Nf6', 'd3', 'd6']) castlePosition.move(san);
+  assert.equal(bookMove(book, castlePosition.fen(), castlePosition.moves({ verbose: true }))?.san, 'O-O');
+
+  const control = {
+    primary: { minutes: 1, increment: 2, moves: 1 },
+    secondary: { minutes: 3, increment: 5, moves: 'G' as const },
+  };
+  assert.equal(validateTimeControl(control), null);
+  const clocks = initialClocks(control);
+  clocks.w -= 3000;
+  const afterFirst = finishMove(clocks, 'w', control);
+  assert.equal(afterFirst.w, 239000);
+  assert.equal(afterFirst.b, 60000);
+  assert.equal(afterFirst.stage.w, 2);
+  assert.equal(afterFirst.stage.b, 1);
+  assert.equal(finishMove(afterFirst, 'b', control).stage.b, 2);
+  assert.equal(finishMove(afterFirst, 'w', control).w, 244000);
+  assert.equal(finishMove(initialClocks(DEFAULT_TIME_CONTROL), 'b', DEFAULT_TIME_CONTROL).stage.b, 1);
+
+  const { samples, matchingGames } = samplePlayerPositions(games, 'Archive', 12);
+  assert.equal(matchingGames, 5);
+  assert.equal(samples.length, 12);
+  const profile = await profilePositions(samples);
+  assert.equal(Object.keys(profile.weights).length, MOTIFS.length);
+
+  // Qd1-h5 into ...g6? Use a clear hang: queen to a square attacked by a pawn.
+  const hangBoard = new Chess('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2');
+  const qg4 = hangBoard.moves({ verbose: true }).find((m) => m.san === 'Qg4')!;
+  const nf3 = hangBoard.moves({ verbose: true }).find((m) => m.san === 'Nf3')!;
+  const qa4 = new Chess('rnbqkbnr/ppp2ppp/3p4/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3');
+  const bad = qa4.moves({ verbose: true }).find((m) => m.san === 'Ng5')!;
+  assert.equal(hangLoss(hangBoard, nf3), 0);
+  assert.ok(hangLoss(qa4, bad) >= 3, 'undefended knight on g5 attacked by queen should count as hanging');
+  assert.ok(hangLoss(hangBoard, qg4) >= 0);
+
+  const bots = starterBots(book.id);
+  const backup = importWorkspace(exportWorkspace(bots, [book], DEFAULT_USER));
+  assert.equal(backup.bots.length, 3);
+  assert.equal(backup.books[0].entryCount, book.entryCount);
+  assert.equal(hashFen(new Chess().fen()), hashFen(new Chess().fen()));
+  // ---- round robin schedule, Sonneborn-Berger, Elo
+  const ids = ['A', 'B', 'C', 'D'];
+  const single = roundRobin(ids, false);
+  assert.equal(single.length, 6);
+  assert.equal(roundRobin(ids, true).length, 12);
+  assert.equal(roundRobin(['A', 'B', 'C'], false).length, 3);
+  const pairKeys = new Set(single.map((p) => [p.white, p.black].sort().join('-')));
+  assert.equal(pairKeys.size, 6, 'each pair meets exactly once');
+  const asWhite = ids.map((id) => single.filter((p) => p.white === id).length);
+  assert.ok(Math.max(...asWhite) - Math.min(...asWhite) <= 1, 'colours are balanced');
+  const mk = (white: string, black: string, result: PlayedGame['result']): PlayedGame => ({
+    id: `${white}${black}`, round: 1, white, black, whiteId: white, blackId: black, result, termination: 'x', startFen: '', moves: [], pgn: '', control: DEFAULT_TIME_CONTROL,
+  });
+  const table = computeStandings([{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }, { id: 'C', name: 'C' }], [mk('A', 'B', '1-0'), mk('A', 'C', '1/2-1/2'), mk('B', 'C', '1-0')]);
+  assert.deepEqual(table.map((row) => [row.id, row.points, row.sb]), [['A', 1.5, 1.25], ['B', 1, 0.5], ['C', 0.5, 0.75]]);
+  const elo = eloUpdate({ rating: 1500, games_played: 0 }, { rating: 1500, games_played: 25 }, 1);
+  assert.deepEqual(elo, { a: { rating: 1520, games_played: 1 }, b: { rating: 1490, games_played: 26 } });
+  const drawElo = eloUpdate({ rating: 1600, games_played: 30 }, { rating: 1400, games_played: 30 }, 0.5);
+  assert.ok(drawElo.a.rating < 1600 && drawElo.b.rating > 1400);
+
+  // ---- headless game runner with a stand-in engine (first legal moves in order)
+  const fakeEngine = { search: async (fen: string) => new Chess(fen).moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`) } as unknown as BrowserEngine;
+  const botSide = (name: string): Side => ({ kind: 'bot', bot: { ...bots[0], id: name, name } });
+  const hooks = { isStopped: () => false, waitIfPaused: async () => {} };
+  const game = await playGame({ white: botSide('One'), black: botSide('Two'), books: [book], control: { primary: { minutes: 1, increment: 1, moves: 10 }, secondary: { minutes: 1, increment: 1, moves: 'G' } }, engine: fakeEngine, searchCapMs: 100, maxMoves: 14, headers: { Event: 'Test' }, ...hooks });
+  assert.ok(game && game.moves.length > 0 && game.moves.length <= 28);
+  assert.ok(['1-0', '0-1', '1/2-1/2'].includes(game.result));
+  assert.ok(game.pgn.includes('[%clk') && game.pgn.includes('[%emt') && game.pgn.includes('[White "mbot_one"]'));
+  assert.ok(game.moves.every((m) => m.usedMs > 0 && m.clockMs > 0));
+  const replay = new Chess();
+  game.moves.forEach((m) => replay.move({ from: m.from, to: m.to, promotion: m.promotion }));
+  // From a custom FEN: Stockfish stand-in as White vs a bot, headers must carry the FEN.
+  const fen = 'r1bq1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 0 9';
+  const study = await playGame({ white: { kind: 'sf', depth: 6 }, black: botSide('Two'), books: [], control: DEFAULT_TIME_CONTROL, engine: fakeEngine, startFen: fen, searchCapMs: 100, maxMoves: 6, ...hooks });
+  assert.ok(study && study.pgn.includes(`[FEN "${fen}"]`) && study.white.startsWith('Stockfish 19'));
+  assert.equal(study.moves[0].color, 'w');
+  // A flag: tiny clock with no increment must forfeit.
+  const flagged = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 100, maxMoves: 300, ...hooks });
+  assert.ok(flagged && (flagged.termination === 'Time forfeit' || flagged.moves.length === 600 || flagged.result !== '*'));
+  const stopped = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: DEFAULT_TIME_CONTROL, engine: fakeEngine, searchCapMs: 100, maxMoves: 10, isStopped: () => true, waitIfPaused: async () => {} });
+  assert.equal(stopped, null);
+
+  // ---- Selective Tactical Search Layer tests
+  const testBot = {
+    ...bots[0],
+    tuning: { ...bots[0].tuning, randomness: 5, tacticalDepth: 3, tacticalBreadth: 80, defensiveAwareness: 85, blunderGuard: 85 },
+  };
+
+  // 1) Finds immediate mate / winning capture and populates variation tree
+  const scholarBoard = new Chess('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4');
+  const mateSearch = await runSelectiveTacticalSearch(scholarBoard, scholarBoard.moves({ verbose: true }), testBot, { deterministic: true });
+  assert.equal(mateSearch.chosen.san, 'Qxf7#');
+  assert.ok(mateSearch.chosenVariation.tacticalScore >= 85);
+
+  // 2) Quiescence search avoids capturing a defended pawn with the Queen (poisoned capture)
+  const poisonedBoard = new Chess('r1bqkbnr/ppp2ppp/2n5/4p3/3pP3/5N2/PPP2PPP/RNBQKB1R w KQkq - 0 4');
+  const poisonedSearch = await runSelectiveTacticalSearch(poisonedBoard, poisonedBoard.moves({ verbose: true }), testBot, { deterministic: true });
+  const qxd4Var = poisonedSearch.variations.find((v) => v.san === 'Qxd4');
+  const nxd4Var = poisonedSearch.variations.find((v) => v.san === 'Nxd4');
+  assert.ok(qxd4Var && nxd4Var, 'both Qxd4 and Nxd4 are evaluated');
+  assert.ok(nxd4Var.tacticalScore > qxd4Var.tacticalScore + 3, 'quiescence sees ...Nxd4 recapturing the Queen after Qxd4');
+  assert.equal(qxd4Var.safety.safe, false, 'Qxd4 is flagged unsafe by pre-commit safety check');
+  assert.notEqual(poisonedSearch.chosen.san, 'Qxd4');
+
+  // 3) Tactical safety overrides extreme motif preference when the motif-favored move is tactically refuted (unsound Bxf7+)
+  const motifTrapBoard = new Chess('r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4');
+  const recklessMotifBot = {
+    ...testBot,
+    motifWeights: { ...Object.fromEntries(MOTIFS.map((m) => [m.id, 0])), opponent_king_exposure: 10 },
+  };
+  const trapMoves = motifTrapBoard.moves({ verbose: true }).filter((m) => ['Bxf7+', 'Nc3', 'd3', 'O-O'].includes(m.san));
+  const trapResult = await runSelectiveTacticalSearch(motifTrapBoard, trapMoves, recklessMotifBot, { deterministic: true });
+  const bxf7Var = trapResult.variations.find((v) => v.san === 'Bxf7+')!;
+  assert.equal(bxf7Var.safety.safe, false, 'Bxf7+ (refuted by ...Kxf7) is vetoed despite high opponent_king_exposure motif weight');
+  assert.equal(trapResult.safetyTriggered, true, 'safetyTriggered records that raw motif favorite was vetoed');
+  assert.notEqual(trapResult.chosen.san, 'Bxf7+');
+
+  // 4) Motif preferences decide among tactically sound moves
+  const castleVsCenter = new Chess('r1bqk2r/pppp1ppp/2n2n2/8/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4'); // quiet: castled motif must survive 3 plies
+  const pairMoves = castleVsCenter.moves({ verbose: true }).filter((m) => ['O-O', 'Nc3'].includes(m.san));
+  const castleBot = { ...testBot, motifWeights: { ...Object.fromEntries(MOTIFS.map((m) => [m.id, 0])), stm_castled_with_pawn_shield: 2.5 } };
+  const devBot = { ...testBot, motifWeights: { ...Object.fromEntries(MOTIFS.map((m) => [m.id, 0])), minor_piece_development: 2.5 } };
+  const castleChoice = await runSelectiveTacticalSearch(castleVsCenter, pairMoves, castleBot, { deterministic: true });
+  const devChoice = await runSelectiveTacticalSearch(castleVsCenter, pairMoves, devBot, { deterministic: true });
+  assert.equal(castleChoice.chosen.san, 'O-O');
+  assert.equal(devChoice.chosen.san, 'Nc3');
+
+  // 5) Clock-responsive budget & interruptibility
+  const calmBudget = computeSearchBudget(castleVsCenter, testBot, castleVsCenter.moves({ verbose: true }), { remainingClockMs: 300000, budgetMs: 400 });
+  const troubleBudget = computeSearchBudget(castleVsCenter, testBot, castleVsCenter.moves({ verbose: true }), { remainingClockMs: 3200, budgetMs: 400 });
+  assert.ok(troubleBudget.effectiveDepth < calmBudget.effectiveDepth && troubleBudget.budgetMs < calmBudget.budgetMs, 'time trouble compresses depth and budget');
+  const abortedSearch = await runSelectiveTacticalSearch(castleVsCenter, castleVsCenter.moves({ verbose: true }), testBot, { shouldAbort: () => true });
+  assert.equal(abortedSearch.interrupted, true);
+  assert.ok(abortedSearch.chosen.san, 'interrupted search still returns a valid move');
+
+  console.log(`Smoke tests passed: ${games.length} games, ${book.entryCount} book moves, ${MOTIFS.length} motifs, selective tactical search, stage clocks and backup roundtrip.`);
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1; });

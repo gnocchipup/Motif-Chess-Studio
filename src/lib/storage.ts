@@ -1,0 +1,194 @@
+import { openDB, type DBSchema } from 'idb';
+import { MOTIFS } from './motifs';
+import { inspectBook } from './polyglot';
+import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type BotTuning, type TournamentState, type UserProfile } from './types';
+import { normalizeUser } from './identity';
+
+interface StudioDB extends DBSchema {
+  bots: { key: string; value: BotProfile };
+  books: { key: string; value: BookRecord };
+  meta: { key: string; value: { key: string; value: string } };
+  tournaments: { key: string; value: { id: string; data: TournamentState } };
+  handles: { key: string; value: { key: string; handle: unknown } };
+}
+
+const database = () => openDB<StudioDB>('motif-chess-studio', 3, {
+  upgrade(db, oldVersion) {
+    if (oldVersion < 1) {
+      db.createObjectStore('bots', { keyPath: 'id' });
+      db.createObjectStore('books', { keyPath: 'id' });
+      db.createObjectStore('meta', { keyPath: 'key' });
+    }
+    if (oldVersion < 2) db.createObjectStore('tournaments', { keyPath: 'id' });
+    if (oldVersion < 3) db.createObjectStore('handles', { keyPath: 'key' });
+  },
+});
+
+export async function saveTournament(data: TournamentState) {
+  const db = await database();
+  await db.put('tournaments', { id: 'latest', data });
+}
+export async function loadTournament(): Promise<TournamentState | null> {
+  const db = await database();
+  return (await db.get('tournaments', 'latest'))?.data ?? null;
+}
+export async function clearTournament() {
+  const db = await database();
+  await db.delete('tournaments', 'latest');
+}
+
+/** Autosave target: a File System Access handle, kept in IndexedDB (handles are structured-cloneable). */
+export async function saveBackupHandle(handle: unknown) {
+  const db = await database();
+  await db.put('handles', { key: 'backup', handle });
+}
+export async function loadBackupHandle(): Promise<unknown | null> {
+  const db = await database();
+  return (await db.get('handles', 'backup'))?.handle ?? null;
+}
+export async function clearBackupHandle() {
+  const db = await database();
+  await db.delete('handles', 'backup');
+}
+
+export async function saveUser(user: UserProfile) {
+  const db = await database();
+  await db.put('meta', { key: 'user', value: JSON.stringify(user) });
+}
+export async function loadUser(): Promise<UserProfile> {
+  const db = await database();
+  const raw = (await db.get('meta', 'user'))?.value;
+  try { return normalizeUser(raw ? JSON.parse(raw) : null); } catch { return normalizeUser(null); }
+}
+
+export function normalizeBot(bot: BotProfile): BotProfile {
+  const tuning = { ...DEFAULT_TUNING, ...bot.tuning };
+  tuning.sfPreference = Number.isFinite(tuning.sfPreference) ? Math.min(100, Math.max(0, tuning.sfPreference)) : DEFAULT_TUNING.sfPreference;
+  tuning.attackAwareness = Number.isFinite(tuning.attackAwareness) ? Math.min(100, Math.max(0, tuning.attackAwareness)) : DEFAULT_TUNING.attackAwareness;
+  tuning.tacticalDepth = Number.isFinite(tuning.tacticalDepth) ? Math.min(MAX_TACTICAL_DEPTH, Math.max(1, Math.round(tuning.tacticalDepth))) : DEFAULT_TUNING.tacticalDepth;
+  const curve: (keyof BotTuning)[] = ['breadthEarly', 'breadthMidEarly', 'breadthMidLate', 'breadthLate'];
+  const legacyBreadth = Number.isFinite(tuning.tacticalBreadth) ? Math.min(100, Math.max(0, tuning.tacticalBreadth)) : DEFAULT_TUNING.tacticalBreadth;
+  for (const key of curve) {
+    const value = tuning[key];
+    tuning[key] = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : legacyBreadth;
+  }
+  tuning.tacticalBreadth = Math.round(curve.reduce((sum, key) => sum + (tuning[key] as number), 0) / curve.length);
+  return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning };
+}
+
+export async function loadWorkspace() {
+  const db = await database();
+  return {
+    bots: (await db.getAll('bots')).map(normalizeBot),
+    books: await db.getAll('books'),
+    initialized: !!(await db.get('meta', 'initialized')),
+  };
+}
+
+export async function markInitialized() {
+  const db = await database();
+  await db.put('meta', { key: 'initialized', value: 'true' });
+}
+
+export async function saveBot(bot: BotProfile) {
+  const db = await database();
+  await db.put('bots', bot);
+}
+
+export async function removeBot(id: string) {
+  const db = await database();
+  await db.delete('bots', id);
+}
+
+export async function saveBook(book: BookRecord) {
+  const db = await database();
+  await db.put('books', book);
+}
+
+export async function removeBook(id: string) {
+  const db = await database();
+  await db.delete('books', id);
+}
+
+export async function replaceWorkspace(bots: BotProfile[], books: BookRecord[]) {
+  const db = await database();
+  const tx = db.transaction(['bots', 'books', 'meta'], 'readwrite');
+  await Promise.all([tx.objectStore('bots').clear(), tx.objectStore('books').clear()]);
+  for (const bot of bots) await tx.objectStore('bots').put(bot);
+  for (const book of books) await tx.objectStore('books').put(book);
+  await tx.objectStore('meta').put({ key: 'initialized', value: 'true' });
+  await tx.done;
+}
+
+function base64FromBuffer(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunks: string[] = [];
+  for (let index = 0; index < bytes.length; index += 16384) {
+    chunks.push(String.fromCharCode(...bytes.subarray(index, index + 16384)));
+  }
+  return btoa(chunks.join(''));
+}
+
+export function exportWorkspace(bots: BotProfile[], books: BookRecord[], user: UserProfile): string {
+  return JSON.stringify({
+    format: 'motif-chess-studio', version: 2, exportedAt: new Date().toISOString(),
+    user: normalizeUser(user),
+    bots,
+    books: books.map(({ data, ...book }) => ({ ...book, data: base64FromBuffer(data) })),
+  }, null, 2);
+}
+
+export function importWorkspace(raw: string): { bots: BotProfile[]; books: BookRecord[]; user: UserProfile | null } {
+  const backup = JSON.parse(raw);
+  if (backup?.format !== 'motif-chess-studio' || ![1, 2].includes(backup.version) || !Array.isArray(backup.bots) || !Array.isArray(backup.books)) {
+    throw new Error('This is not a supported Motif Studio backup.');
+  }
+  const books: BookRecord[] = backup.books.map((item: Record<string, unknown>) => {
+    if (typeof item.data !== 'string' || typeof item.id !== 'string' || typeof item.name !== 'string') throw new Error('Invalid book in backup.');
+    const binary = atob(item.data);
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const data = bytes.buffer;
+    const details = inspectBook(data);
+    return { ...item, ...details, data } as BookRecord;
+  });
+  const bots = (backup.bots as BotProfile[]).map(normalizeBot);
+  if (bots.some((bot) => !bot.id || !bot.name || !bot.tuning || !bot.motifWeights)) throw new Error('Invalid bot profile in backup.');
+  return { bots, books, user: backup.user ? normalizeUser(backup.user) : null };
+}
+
+export function starterBots(bookId: string): BotProfile[] {
+  const now = new Date().toISOString();
+  const weights = () => Object.fromEntries(MOTIFS.map((motif) => [motif.id, 0]));
+  const make = (name: string, description: string, tuned: Partial<BotProfile['tuning']>, favored: Record<string, number>): BotProfile => ({
+    id: crypto.randomUUID(), name, description, createdAt: now, updatedAt: now,
+    source: 'Studio original', gamesAnalyzed: 0, samplesAnalyzed: 0,
+    motifWeights: { ...weights(), ...favored }, motifStats: {}, bookId,
+    tuning: { ...DEFAULT_TUNING, ...tuned }, rating: 1500, games_played: 0,
+  });
+  return [
+    make('The Positionalist', 'Quiet pressure. Patient development. Never in a hurry.',
+      { pace: 62, depth: 11, candidateFilter: 72, randomness: 22, blunderGuard: 76, tacticalDepth: 3, tacticalBreadth: 74, breadthEarly: 74, breadthMidEarly: 74, breadthMidLate: 72, breadthLate: 68, attackAwareness: 58, sfPreference: 62, defensiveAwareness: 80 },
+      { development_lead: 1.1, minor_piece_development: 0.7, stm_castled_with_pawn_shield: 1.1, king_pawn_shield_intact: 0.8, stm_fewer_pawn_islands: 1.1, connected_rooks: 0.9, rook_on_open_file: 0.7 }),
+    make('The Attacker', 'Leans into initiative and an exposed king.',
+      { pace: 52, depth: 9, candidateFilter: 46, randomness: 52, blunderGuard: 62, tacticalDepth: 4, tacticalBreadth: 78, breadthEarly: 78, breadthMidEarly: 80, breadthMidLate: 72, breadthLate: 55, attackAwareness: 86, sfPreference: 40, defensiveAwareness: 58 },
+      { opponent_king_exposure: 1.5, central_advanced_pawn: 1.2, advanced_pawn_chain_advantage: 0.9, knight_on_outpost: 0.8, development_lead: 0.7 }),
+    make('The Improviser', 'Offbeat plans, quick hands, surprising turns.',
+      { pace: 29, depth: 6, candidateFilter: 12, randomness: 82, maxThinkSeconds: 8, blunderGuard: 46, tacticalDepth: 2, tacticalBreadth: 44, breadthEarly: 44, breadthMidEarly: 42, breadthMidLate: 36, breadthLate: 28, attackAwareness: 42, sfPreference: 25, defensiveAwareness: 46 },
+      { knight_on_outpost: 1.2, central_advanced_pawn: 1.1, passed_pawn_protected: 0.8, opponent_king_exposure: 0.7 }),
+  ];
+}
+/** A File System Access handle for the linked backup file (Chromium only). */
+export type BackupHandle = {
+  name: string;
+  queryPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>;
+  requestPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>;
+  getFile?: () => Promise<File>;
+  createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+};
+export async function writeBackupHandle(handle: BackupHandle, text: string): Promise<boolean> {
+  if ((await handle.queryPermission?.({ mode: 'readwrite' })) !== 'granted') return false;
+  const writable = await handle.createWritable();
+  await writable.write(text);
+  await writable.close();
+  return true;
+}

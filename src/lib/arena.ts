@@ -1,0 +1,274 @@
+import { Chess, type Move, type Square } from 'chess.js';
+import { decideBotMove, uci } from './bot';
+import type { BrowserEngine } from './engine';
+import type { EnginePool } from './enginePool';
+import { getPositionFeatures } from './motifs';
+import { clockTag, timeControlTag } from './pgn';
+import { finishMove, initialClocks, movesUntilControl, thinkTimeMs } from './timing';
+import { DEFAULT_TUNING, type BookRecord, type BotProfile, type GameMove, type PlayedGame, type TimeControl } from './types';
+import { botUsername } from './identity';
+import { computeMatchmakingWeights } from './matchmaking';
+
+/* ------------------------------------------------------------------ Elo */
+
+export { DEFAULT_RATING, kFactor, eloUpdate } from './elo';
+
+/* ------------------------------------------------------ Round robin / table */
+
+export type Pairing = { white: string; black: string; round: number };
+
+/** Circle-method schedule. `double` repeats every pairing with colours reversed. */
+export function roundRobin(ids: string[], double: boolean): Pairing[] {
+  const BYE = '__bye__';
+  const players = ids.length % 2 ? [...ids, BYE] : [...ids];
+  const n = players.length;
+  const rounds = n - 1;
+  const first: Pairing[] = [];
+  const balance = new Map<string, number>(ids.map((id) => [id, 0]));
+  let ring = [...players];
+  for (let round = 0; round < rounds; round++) {
+    for (let board = 0; board < n / 2; board++) {
+      const a = ring[board];
+      const b = ring[n - 1 - board];
+      if (a === BYE || b === BYE) continue;
+      // Whoever has had White less often (net) gets it, so colours stay within one game.
+      const whiteIsA = (balance.get(a) ?? 0) <= (balance.get(b) ?? 0);
+      const [white, black] = whiteIsA ? [a, b] : [b, a];
+      balance.set(white, (balance.get(white) ?? 0) + 1);
+      balance.set(black, (balance.get(black) ?? 0) - 1);
+      first.push({ white, black, round: round + 1 });
+    }
+    ring = [ring[0], ring[n - 1], ...ring.slice(1, n - 1)];
+  }
+  if (!double) return first;
+  return [...first, ...first.map((p) => ({ white: p.black, black: p.white, round: p.round + rounds }))];
+}
+
+/**
+ * Gauntlet: a hero plays every opponent `gamesPerOpponent` times, colours alternating each round.
+ * Rounds run in order so every opponent gets a game before the next round starts.
+ */
+export function gauntletPairings(heroId: string, opponentIds: string[], gamesPerOpponent: number): Pairing[] {
+  const pairings: Pairing[] = [];
+  const opponents = [...new Set(opponentIds)].filter((id) => id !== heroId);
+  for (let round = 0; round < Math.max(1, gamesPerOpponent); round++) {
+    for (const opponent of opponents) {
+      pairings.push(round % 2 === 0
+        ? { white: heroId, black: opponent, round: round + 1 }
+        : { white: opponent, black: heroId, round: round + 1 });
+    }
+  }
+  return pairings;
+}
+
+/**
+ * Bot Arena pairing: pick the least-played bot (weighted), then an opponent weighted toward
+ * its rating while avoiding its most recent opponents. Colors are random.
+ */
+export function arenaPairing(
+  pool: { id: string; rating: number; games_played: number }[],
+  recentPairKeys: string[],
+  round: number,
+  rng: () => number = Math.random,
+): Pairing | null {
+  if (pool.length < 2) return null;
+  const weightedPick = (items: typeof pool, weights: number[]) => {
+    const total = weights.reduce((sum, w) => sum + w, 0);
+    if (total <= 0) return items[Math.floor(rng() * items.length)];
+    let draw = rng() * total;
+    for (let i = 0; i < items.length; i++) {
+      draw -= weights[i];
+      if (draw <= 0) return items[i];
+    }
+    return items[items.length - 1];
+  };
+  const first = weightedPick(pool, pool.map((b) => 1 / (1 + b.games_played * 0.35)));
+  const recentOpponents = recentPairKeys
+    .map((key) => key.split('|'))
+    .filter(([a, b]) => a === first.id || b === first.id)
+    .map(([a, b]) => (a === first.id ? b : a))
+    .slice(0, 3);
+  const others = pool.filter((b) => b.id !== first.id);
+  const second = weightedPick(others, computeMatchmakingWeights(others, first.rating, recentOpponents));
+  return rng() < 0.5
+    ? { white: first.id, black: second.id, round }
+    : { white: second.id, black: first.id, round };
+}
+
+export type Standing = {
+  id: string; name: string; played: number; wins: number; draws: number; losses: number; points: number; sb: number;
+};
+
+/** Points, then Sonneborn-Berger (defeated opponents' points + half of drawn opponents'), then wins. */
+export function computeStandings(entrants: { id: string; name: string }[], games: PlayedGame[]): Standing[] {
+  const table = new Map<string, Standing>(entrants.map((e) => [e.id, { id: e.id, name: e.name, played: 0, wins: 0, draws: 0, losses: 0, points: 0, sb: 0 }]));
+  for (const game of games) {
+    const white = game.whiteId ? table.get(game.whiteId) : undefined;
+    const black = game.blackId ? table.get(game.blackId) : undefined;
+    if (!white || !black) continue;
+    white.played += 1; black.played += 1;
+    if (game.result === '1-0') { white.wins += 1; white.points += 1; black.losses += 1; }
+    else if (game.result === '0-1') { black.wins += 1; black.points += 1; white.losses += 1; }
+    else { white.draws += 1; black.draws += 1; white.points += 0.5; black.points += 0.5; }
+  }
+  for (const game of games) {
+    const white = game.whiteId ? table.get(game.whiteId) : undefined;
+    const black = game.blackId ? table.get(game.blackId) : undefined;
+    if (!white || !black) continue;
+    if (game.result === '1-0') white.sb += black.points;
+    else if (game.result === '0-1') black.sb += white.points;
+    else { white.sb += black.points / 2; black.sb += white.points / 2; }
+  }
+  return [...table.values()].sort((a, b) => b.points - a.points || b.sb - a.sb || b.wins - a.wins || a.name.localeCompare(b.name));
+}
+
+export const scoreOf = (result: PlayedGame['result']) => result === '1-0' ? 1 : result === '0-1' ? 0 : 0.5;
+
+export type RunControl = { stop: boolean; paused: boolean };
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+export async function waitIfPaused(control: RunControl) {
+  while (control.paused && !control.stop) await sleep(150);
+}
+
+export async function runJobs<T>(
+  jobs: T[], concurrency: number, pool: EnginePool, control: RunControl,
+  work: (job: T, engine: BrowserEngine) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const lane = async () => {
+    for (;;) {
+      await waitIfPaused(control);
+      if (control.stop) return;
+      const index = next++;
+      if (index >= jobs.length) return;
+      const engine = await pool.acquire();
+      try { await work(jobs[index], engine); } finally { pool.release(engine); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, jobs.length)) }, lane));
+}
+
+/* ------------------------------------------------------- Headless game play */
+
+export type Side = { kind: 'bot'; bot: BotProfile } | { kind: 'sf'; depth: number };
+export const sideName = (side: Side) => side.kind === 'bot' ? botUsername(side.bot) : `Stockfish 19 (depth ${side.depth})`;
+
+const SF_TUNING = { ...DEFAULT_TUNING, pace: 45, maxThinkSeconds: 8, troubleSeconds: 20 };
+
+export function pressureOf(board: Chess, side: 'w' | 'b') {
+  const enemy = side === 'w' ? 'b' : 'w';
+  const king = board.findPiece({ type: 'k', color: side })[0];
+  let kingPressure = 0;
+  if (king) {
+    const file = 'abcdefgh'.indexOf(king[0]);
+    const rank = Number(king[1]);
+    for (let df = -1; df <= 1; df++) for (let dr = -1; dr <= 1; dr++) {
+      const f = file + df, r = rank + dr;
+      if (f >= 0 && f < 8 && r >= 1 && r <= 8) kingPressure += board.attackers(`${'abcdefgh'[f]}${r}` as Square, enemy).length;
+    }
+  }
+  const tension = board.board().flat().filter((piece) => piece && piece.color === side && piece.type !== 'k' && board.isAttacked(piece.square, enemy)).length;
+  return { tension, king: kingPressure };
+}
+
+export type PlayOptions = {
+  white: Side; black: Side; books: BookRecord[]; control: TimeControl; engine: BrowserEngine;
+  startFen?: string; searchCapMs: number; maxMoves: number; headers?: Record<string, string>; round?: number;
+  isStopped: () => boolean; waitIfPaused: () => Promise<void>;
+};
+
+/**
+ * Plays one complete game with simulated clocks (no real waiting): each move's
+ * "thinking time" comes from the same human-pacing model used in live play and
+ * is deducted from the multi-stage clock, so clocks, increments, stage changes
+ * and time forfeits all behave as in a real game. Returns null if stopped.
+ */
+export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
+  const board = new Chess(o.startFen);
+  const startFen = board.fen();
+  let clocks = initialClocks(o.control);
+  const moves: GameMove[] = [];
+  const pressure = { w: { tension: 0, king: 0 }, b: { tension: 0, king: 0 } };
+  let lastUsed = 0;
+  let result: PlayedGame['result'] = '1/2-1/2';
+  let termination = 'Move limit (adjudicated draw)';
+  const maxPlies = Math.max(2, o.maxMoves * 2);
+
+  for (;;) {
+    if (board.isGameOver()) {
+      if (board.isCheckmate()) { result = board.turn() === 'w' ? '0-1' : '1-0'; termination = 'Checkmate'; }
+      else {
+        result = '1/2-1/2';
+        termination = board.isStalemate() ? 'Stalemate' : board.isThreefoldRepetition() ? 'Threefold repetition' : board.isInsufficientMaterial() ? 'Insufficient material' : 'Fifty-move rule';
+      }
+      break;
+    }
+    if (moves.length >= maxPlies) break;
+    await o.waitIfPaused();
+    if (o.isStopped()) return null;
+
+    const side = board.turn();
+    const player = side === 'w' ? o.white : o.black;
+    const history = board.history({ verbose: true });
+    const previous = history[history.length - 1] ?? null;
+    const legal = board.moves({ verbose: true });
+    const features = getPositionFeatures(board, previous, pressure[side].tension, pressure[side].king, lastUsed);
+    const movesLeft = movesUntilControl(clocks, side, o.control);
+    let chosen: Move;
+    let source: GameMove['source'];
+    let used: number;
+    let tacticalNote: string | undefined;
+    try {
+      if (player.kind === 'bot') {
+        const target = thinkTimeMs(features, clocks[side], movesLeft, player.bot.tuning, moves.length);
+        const budget = Math.max(0, Math.min(o.searchCapMs, target * .86, clocks[side] * .2, clocks[side] - 35));
+        const book = o.books.find((item) => item.id === player.bot.bookId);
+        const decision = await decideBotMove(board, player.bot, book, o.engine, budget, previous, {
+          remainingClockMs: clocks[side],
+          shouldAbort: o.isStopped,
+        });
+        chosen = decision.move;
+        source = decision.source;
+        tacticalNote = decision.tactical?.summaryNote;
+        used = decision.source === 'book' ? Math.round(350 + Math.random() * 900) : target;
+      } else {
+        let ranking: string[] = [];
+        try { ranking = await o.engine.search(board.fen(), player.depth, 1, o.searchCapMs); }
+        catch { if (o.isStopped()) return null; }
+        chosen = legal.find((move) => uci(move) === ranking[0]) ?? legal[Math.floor(Math.random() * legal.length)];
+        source = 'engine';
+        used = thinkTimeMs(features, clocks[side], movesLeft, SF_TUNING, moves.length);
+      }
+    } catch (error) {
+      if (o.isStopped()) return null;
+      throw error;
+    }
+    if (o.isStopped()) return null;
+
+    if (used >= clocks[side]) {
+      result = side === 'w' ? '0-1' : '1-0';
+      termination = 'Time forfeit';
+      break;
+    }
+    board.move({ from: chosen.from, to: chosen.to, ...(chosen.promotion ? { promotion: chosen.promotion } : {}) });
+    clocks = finishMove({ ...clocks, [side]: clocks[side] - used }, side, o.control);
+    board.setComment(`[%clk ${clockTag(clocks[side])}] [%emt ${clockTag(used)}]`);
+    moves.push({ color: side, san: chosen.san, from: chosen.from, to: chosen.to, promotion: chosen.promotion, clockMs: clocks[side], usedMs: used, source, tacticalNote });
+    pressure[side] = pressureOf(board, side);
+    lastUsed = used;
+  }
+
+  const tags: Record<string, string> = {
+    Event: 'Motif Studio', Site: 'Local browser', Date: new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
+    Round: o.round ? String(o.round) : '-', White: sideName(o.white), Black: sideName(o.black),
+    TimeControl: timeControlTag(o.control), ...o.headers, Result: result, Termination: termination,
+  };
+  for (const [key, value] of Object.entries(tags)) board.setHeader(key, value);
+  return {
+    id: crypto.randomUUID(), round: o.round ?? 0,
+    white: sideName(o.white), black: sideName(o.black),
+    whiteId: o.white.kind === 'bot' ? o.white.bot.id : undefined,
+    blackId: o.black.kind === 'bot' ? o.black.bot.id : undefined,
+    result, termination, startFen, moves, pgn: board.pgn({ maxWidth: 100 }), control: o.control,
+  };
+}

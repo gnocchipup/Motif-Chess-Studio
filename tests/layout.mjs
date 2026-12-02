@@ -1,0 +1,80 @@
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+
+mkdirSync('test-artifacts', { recursive: true });
+const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
+const browser = await chromium.launch({ headless: true });
+
+try {
+  for (const [w, h] of [[1440, 900], [1366, 768], [1280, 800], [1920, 1080]]) {
+    const page = await browser.newPage({ viewport: { width: w, height: h } });
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+    await page.waitForTimeout(450);
+    const playScroll = await page.evaluate(() => ({
+      scrollH: document.documentElement.scrollHeight,
+      innerH: window.innerHeight,
+      topStrip: document.querySelectorAll('.top-strip').length,
+      localPill: document.querySelectorAll('.local-first-pill').length,
+    }));
+    console.log(`${w}x${h} Play (setup): scrollHeight=${playScroll.scrollH} innerHeight=${playScroll.innerH} overflow=${playScroll.scrollH - playScroll.innerH}px topStrip=${playScroll.topStrip} localPill=${playScroll.localPill}`);
+    if (w === 1440 && h === 900) await page.screenshot({ path: 'test-artifacts/layout-play-1440x900.png' });
+    if (w === 1366 && h === 768) await page.screenshot({ path: 'test-artifacts/layout-play-1366x768.png' });
+
+    await page.getByRole('button', { name: 'Data & storage', exact: true }).click();
+    await page.waitForTimeout(450);
+    const storageScroll = await page.evaluate(() => ({
+      scrollH: document.documentElement.scrollHeight,
+      innerH: window.innerHeight,
+    }));
+    console.log(`${w}x${h} Storage: scrollHeight=${storageScroll.scrollH} innerHeight=${storageScroll.innerH} overflow=${storageScroll.scrollH - storageScroll.innerH}px`);
+    if (w === 1440 && h === 900) await page.screenshot({ path: 'test-artifacts/layout-storage-1440x900.png' });
+    if (w === 1366 && h === 768) await page.screenshot({ path: 'test-artifacts/layout-storage-1366x768.png' });
+
+    if (playScroll.scrollH > playScroll.innerH) throw new Error(`Play overflows on ${w}x${h} (${playScroll.scrollH} > ${playScroll.innerH})`);
+    if (storageScroll.scrollH > storageScroll.innerH) throw new Error(`Storage overflows on ${w}x${h} (${storageScroll.scrollH} > ${storageScroll.innerH})`);
+    await page.close();
+  }
+
+  // Also capture active play + study + tournament + books + builder at 1440x900
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: 'Start game' }).click();
+  await page.getByRole('gridcell', { name: /^e2, white pawn/ }).click();
+  await page.getByRole('gridcell', { name: 'e4' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.move-cell').length >= 2, null, { timeout: 10000 });
+  const inPlayScroll = await page.evaluate(() => ({ scrollH: document.documentElement.scrollHeight, innerH: window.innerHeight }));
+  console.log(`1440x900 Play (active game): scrollHeight=${inPlayScroll.scrollH} innerHeight=${inPlayScroll.innerH} overflow=${inPlayScroll.scrollH - inPlayScroll.innerH}px`);
+  if (inPlayScroll.scrollH > inPlayScroll.innerH) throw new Error(`Active Play overflows on 1440x900 (${inPlayScroll.scrollH} > ${inPlayScroll.innerH})`);
+  await page.screenshot({ path: 'test-artifacts/layout-play-active.png' });
+
+  await page.getByRole('button', { name: 'PGN / FEN study', exact: true }).click();
+  await page.getByRole('button', { name: /Use an example/ }).click();
+  await page.waitForTimeout(450);
+  await page.screenshot({ path: 'test-artifacts/layout-study.png' });
+
+  await page.getByRole('button', { name: 'Tournament', exact: true }).click();
+  await page.waitForTimeout(450);
+  const tourneyScroll = await page.evaluate(() => ({ scrollH: document.documentElement.scrollHeight, innerH: window.innerHeight }));
+  console.log(`1440x900 Tournament (initial): scrollHeight=${tourneyScroll.scrollH} innerHeight=${tourneyScroll.innerH}`);
+  await page.screenshot({ path: 'test-artifacts/layout-tournament.png' });
+
+  await page.getByRole('button', { name: 'Opening books', exact: true }).click();
+  await page.waitForTimeout(450);
+  const booksScroll = await page.evaluate(() => ({ scrollH: document.documentElement.scrollHeight, innerH: window.innerHeight }));
+  console.log(`1440x900 Books: scrollHeight=${booksScroll.scrollH} innerHeight=${booksScroll.innerH}`);
+  await page.screenshot({ path: 'test-artifacts/layout-books.png' });
+
+  for (const [mw, mh] of [[390, 844], [360, 800]]) {
+    await page.setViewportSize({ width: mw, height: mh });
+    await page.getByRole('button', { name: 'Play a game', exact: true }).click();
+    await page.waitForTimeout(350);
+    const mob = await page.evaluate(() => ({ scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth }));
+    console.log(`${mw}x${mh} Mobile width: scrollWidth=${mob.scrollW} innerWidth=${mob.innerW}`);
+    if (mob.scrollW > mob.innerW) throw new Error(`Horizontal overflow on ${mw}x${mh}: ${mob.scrollW} > ${mob.innerW}`);
+  }
+  await page.close();
+} finally {
+  await browser.close();
+}

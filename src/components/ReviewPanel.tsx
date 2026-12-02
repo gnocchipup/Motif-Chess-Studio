@@ -1,0 +1,96 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Chess } from 'chess.js';
+import { ChevronLeft, ChevronRight, Download, Pause, Play, RotateCcw } from 'lucide-react';
+import ChessBoard from './ChessBoard';
+import { downloadFile, formatClock } from '../lib/pgn';
+import type { PlayedGame } from '../lib/types';
+
+type Props = { games: PlayedGame[]; showRound?: boolean; emptyText: string };
+
+export default function ReviewPanel({ games, showRound, emptyText }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [ply, setPly] = useState(0);
+  const [auto, setAuto] = useState(false);
+  const [flip, setFlip] = useState(false);
+  const game = games.find((item) => item.id === selectedId) ?? games[0] ?? null;
+  const gameId = game?.id;
+  const length = game?.moves.length ?? 0;
+
+  useEffect(() => { setPly(length); setAuto(false); }, [gameId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!auto) return;
+    if (ply >= length) { setAuto(false); return; }
+    const timer = window.setTimeout(() => setPly((value) => Math.min(length, value + 1)), 750);
+    return () => window.clearTimeout(timer);
+  }, [auto, ply, length]);
+
+  const position = useMemo(() => {
+    const board = new Chess(game?.startFen);
+    if (game) for (const move of game.moves.slice(0, ply)) board.move({ from: move.from, to: move.to, promotion: move.promotion });
+    return board;
+  }, [game, ply]);
+
+  if (!game) return <div className="review-empty">{emptyText}</div>;
+
+  const initial = game.control.primary.minutes * 60000;
+  const clockFor = (color: 'w' | 'b') => {
+    const last = [...game.moves.slice(0, ply)].reverse().find((move) => move.color === color);
+    return last ? last.clockMs : initial;
+  };
+  const topColor = flip ? 'w' : 'b';
+  const bottomColor = flip ? 'b' : 'w';
+  const [, startTurn, , , , fullMove] = game.startFen.split(' ');
+  const offset = startTurn === 'b' ? 1 : 0;
+  const base = Number(fullMove) || 1;
+  const player = (color: 'w' | 'b') => (
+    <div className={`review-player ${position.turn() === color && ply < length ? 'active' : ''}`}>
+      <span className={`color-piece ${color === 'w' ? 'white-piece' : 'black-piece'}`} />
+      <strong>{color === 'w' ? game.white : game.black}</strong>
+      <span className="review-clock">{formatClock(clockFor(color))}</span>
+    </div>
+  );
+  const last = ply > 0 ? game.moves[ply - 1] : undefined;
+
+  return (
+    <div className="review">
+      <div className="review-list" role="list" aria-label="Games">
+        {games.map((item, index) => (
+          <button key={item.id} type="button" className={`review-row ${item.id === game.id ? 'selected' : ''}`} onClick={() => setSelectedId(item.id)}>
+            <span className="review-num">{showRound ? `R${item.round}` : index + 1}</span>
+            <span className="review-names"><strong>{item.white}</strong><em>vs</em><strong>{item.black}</strong></span>
+            <span className="review-result">{item.result}</span>
+          </button>
+        ))}
+      </div>
+      <div className="review-viewer">
+        <div className="review-board">
+          {player(topColor)}
+          <ChessBoard position={position} humanColor="w" orientation={flip ? 'b' : 'w'} canMove={false} lastMove={last} onMove={() => {}} />
+          {player(bottomColor)}
+        </div>
+        <div className="review-controls">
+          <div className="history-arrows">
+            <button type="button" aria-label="First position" onClick={() => { setAuto(false); setPly(0); }} disabled={ply === 0}><ChevronLeft size={15} /><ChevronLeft size={15} /></button>
+            <button type="button" aria-label="Previous move" onClick={() => { setAuto(false); setPly(Math.max(0, ply - 1)); }} disabled={ply === 0}><ChevronLeft size={17} /></button>
+            <button type="button" aria-label={auto ? 'Pause playback' : 'Play through moves'} onClick={() => { if (ply >= length) setPly(0); setAuto((value) => !value); }}>{auto ? <Pause size={15} /> : <Play size={15} />}</button>
+            <button type="button" aria-label="Next move" onClick={() => { setAuto(false); setPly(Math.min(length, ply + 1)); }} disabled={ply >= length}><ChevronRight size={17} /></button>
+            <button type="button" aria-label="Last position" onClick={() => { setAuto(false); setPly(length); }} disabled={ply >= length}><ChevronRight size={15} /><ChevronRight size={15} /></button>
+          </div>
+          <button type="button" className="board-tool" onClick={() => setFlip((value) => !value)}><RotateCcw size={14} /> Flip</button>
+          <button type="button" className="export-link" onClick={() => downloadFile(game.pgn, `${game.white}-vs-${game.black}.pgn`.replace(/[^a-zA-Z0-9.-]+/g, '_'), 'application/x-chess-pgn')}><Download size={14} /> PGN</button>
+        </div>
+        <div className="review-meta"><strong>{game.result}</strong> by {game.termination.toLowerCase()} / {game.moves.length} plies / {game.control.primary.minutes}+{game.control.primary.increment}</div>
+        <div className="review-moves" aria-label="Moves">
+          {game.moves.length === 0 && <span className="review-none">No moves were played.</span>}
+          {game.moves.map((move, index) => (
+            <span key={index} className="review-move-wrap">
+              {(move.color === 'w' || index === 0) && <span className="mv-num">{base + Math.floor((index + offset) / 2)}{move.color === 'w' ? '.' : '...'}</span>}
+              <button type="button" className={`mv ${ply === index + 1 ? 'selected' : ''}`} title={`Clock ${formatClock(move.clockMs)} / spent ${(move.usedMs / 1000).toFixed(1)}s / ${move.source}${move.tacticalNote ? ` · ${move.tacticalNote}` : ''}`} onClick={() => { setAuto(false); setPly(index + 1); }}>{move.san}</button>
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,415 @@
+{
+ "source": "Lichess puzzle database (CC0), lichess_db_puzzle.csv; first move of each solution is the solver move.",
+ "puzzles": [
+  {
+   "id": "001cr",
+   "theme": "mateIn1",
+   "rating": 1531,
+   "fen": "8/3B2pp/p5k1/6P1/1ppp1K2/8/1P6/8 w - - 0 39",
+   "solution": [
+    "d7e8"
+   ],
+   "mate": true
+  },
+  {
+   "id": "003IX",
+   "theme": "mateIn1",
+   "rating": 1699,
+   "fen": "8/3pk3/R7/1R2PK1p/2PPn1r1/8/8/8 b - - 0 43",
+   "solution": [
+    "e4g3"
+   ],
+   "mate": true
+  },
+  {
+   "id": "006di",
+   "theme": "mateIn1",
+   "rating": 1500,
+   "fen": "5rk1/p7/1p4p1/3pB1Nq/3P1Pn1/4nQP1/PP5P/4R1K1 b - - 3 36",
+   "solution": [
+    "h5h2"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00IPp",
+   "theme": "mateIn1",
+   "rating": 1514,
+   "fen": "4Q3/6pk/p3p2p/5P2/1p1P4/4q2P/2B1n2B/7K b - - 0 35",
+   "solution": [
+    "e3f3"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00Mbv",
+   "theme": "mateIn1",
+   "rating": 1558,
+   "fen": "2k2b1r/pp3ppp/8/BN2p1P1/2n1Nn1P/8/PP3P2/2KR4 w - - 0 25",
+   "solution": [
+    "d1d8"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00Qqp",
+   "theme": "mateIn1",
+   "rating": 1684,
+   "fen": "6k1/4P3/p5p1/8/8/2P3PP/1r5r/R3RK2 b - - 0 46",
+   "solution": [
+    "h2h1"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00STy",
+   "theme": "mateIn1",
+   "rating": 1525,
+   "fen": "8/1R5R/4kpp1/4p3/4P2K/5P1P/7r/6r1 w - - 11 41",
+   "solution": [
+    "b7b6"
+   ],
+   "mate": true
+  },
+  {
+   "id": "007ku",
+   "theme": "mateIn2",
+   "rating": 1687,
+   "fen": "r1bq3Q/1np3p1/p5k1/1p1Pp3/1Pn2BP1/2b2P2/P3K3/R4N2 w - - 0 36",
+   "solution": [
+    "h8h5",
+    "g6f6",
+    "f4g5"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00CBU",
+   "theme": "mateIn2",
+   "rating": 1836,
+   "fen": "8/2pR3p/pb4pk/8/5p1P/B6K/P1r5/6r1 w - - 4 40",
+   "solution": [
+    "a3f8",
+    "h6h5",
+    "d7h7"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00EEp",
+   "theme": "mateIn2",
+   "rating": 1665,
+   "fen": "3k2q1/p2p3p/1p1P4/2p5/2P2Q1K/8/P5b1/5R2 w - - 3 37",
+   "solution": [
+    "f4f8",
+    "g8f8",
+    "f1f8"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00FND",
+   "theme": "mateIn2",
+   "rating": 1789,
+   "fen": "8/1P6/8/7p/3P4/3k1p1P/4p3/4K3 b - - 1 49",
+   "solution": [
+    "d3e3",
+    "h3h4",
+    "f3f2"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00HZC",
+   "theme": "mateIn2",
+   "rating": 1548,
+   "fen": "4r1k1/pp1qn3/2p4R/6p1/3P2r1/3Q2P1/PP3P1P/6K1 w - - 0 32",
+   "solution": [
+    "d3h7",
+    "g8f8",
+    "h6f6"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00IUW",
+   "theme": "mateIn2",
+   "rating": 1684,
+   "fen": "8/2p1r1kp/5pp1/3P3r/4P3/2N1QbPq/PPP2R1P/5RK1 b - - 4 23",
+   "solution": [
+    "h3g3",
+    "h2g3",
+    "h5h1"
+   ],
+   "mate": true
+  },
+  {
+   "id": "00JsQ",
+   "theme": "mateIn2",
+   "rating": 1987,
+   "fen": "r1b1k1nr/pp2p2p/2q1Npp1/2n1p3/2B5/2N3B1/PPPR1PPP/2K4R w kq - 0 15",
+   "solution": [
+    "d2d8",
+    "e8f7",
+    "d8f8"
+   ],
+   "mate": true
+  },
+  {
+   "id": "000Pw",
+   "theme": "fork",
+   "rating": 1514,
+   "fen": "6k1/5p1p/4p3/4q3/3n4/2Q3P1/PP1N1P1P/6K1 b - - 3 37",
+   "solution": [
+    "d4e2",
+    "g1f1",
+    "e2c3"
+   ],
+   "mate": false
+  },
+  {
+   "id": "002Tf",
+   "theme": "fork",
+   "rating": 1561,
+   "fen": "r3kbnr/ppp1qppp/2n5/1B1pP3/5B2/4PQ2/PPP2PPP/RN2K2R b KQkq - 2 7",
+   "solution": [
+    "e7b4",
+    "b1c3",
+    "b4b2"
+   ],
+   "mate": false
+  },
+  {
+   "id": "0047P",
+   "theme": "fork",
+   "rating": 1766,
+   "fen": "8/1N3k2/6p1/8/2P3P1/pr6/R7/5K2 b - - 2 56",
+   "solution": [
+    "b3b1",
+    "f1e2",
+    "b1b2",
+    "e2d1",
+    "b2a2"
+   ],
+   "mate": false
+  },
+  {
+   "id": "005HG",
+   "theme": "fork",
+   "rating": 1761,
+   "fen": "r2q1rk1/p1p2pp1/3bbn1p/4N3/8/1P4P1/PBQPPP1P/RN2K2R b KQ - 2 12",
+   "solution": [
+    "d6e5",
+    "b2e5",
+    "d8d5",
+    "f2f3",
+    "d5e5"
+   ],
+   "mate": false
+  },
+  {
+   "id": "006om",
+   "theme": "fork",
+   "rating": 1874,
+   "fen": "1r3k2/5p1p/2p1pp2/P2n4/r3N3/P4PK1/2R2P1P/2R5 w - - 10 30",
+   "solution": [
+    "e4c5",
+    "a4a5",
+    "c5d7",
+    "f8g7",
+    "d7b8"
+   ],
+   "mate": false
+  },
+  {
+   "id": "008lc",
+   "theme": "fork",
+   "rating": 2031,
+   "fen": "7k/pb1qn1rn/1p2R2Q/2p2p2/2Pp4/3B4/PP3P1P/4RK2 w - - 2 28",
+   "solution": [
+    "h6g7",
+    "h8g7",
+    "e6e7",
+    "d7e7",
+    "e1e7"
+   ],
+   "mate": false
+  },
+  {
+   "id": "001kG",
+   "theme": "pin",
+   "rating": 1941,
+   "fen": "rnbq3r/1p3kpp/p4n2/2b5/2pNP3/2N5/PPP3PP/R1BQ1RK1 w - - 2 12",
+   "solution": [
+    "d1h5",
+    "f7g8",
+    "h5c5"
+   ],
+   "mate": false
+  },
+  {
+   "id": "002rd",
+   "theme": "pin",
+   "rating": 1795,
+   "fen": "r6k/q1p2p1p/1b2bPr1/p1ppP2Q/3P2p1/4B3/PP2NRPP/3R2K1 w - - 2 26",
+   "solution": [
+    "e2f4",
+    "c5d4",
+    "f4g6",
+    "f7g6",
+    "h5h6"
+   ],
+   "mate": false
+  },
+  {
+   "id": "003Ec",
+   "theme": "pin",
+   "rating": 2245,
+   "fen": "3r4/p4R2/1pb2Pp1/n1p1Qqkp/8/P7/1P4PP/6RK w - - 3 33",
+   "solution": [
+    "e5e3",
+    "f5f4",
+    "h2h4",
+    "g5f5",
+    "e3h3"
+   ],
+   "mate": false
+  },
+  {
+   "id": "000qP",
+   "theme": "skewer",
+   "rating": 2146,
+   "fen": "8/7R/8/5p2/4bk1P/8/2r5/5KR1 b - - 8 51",
+   "solution": [
+    "f4f3",
+    "f1e1",
+    "c2c1",
+    "e1d2",
+    "c1g1"
+   ],
+   "mate": false
+  },
+  {
+   "id": "00H87",
+   "theme": "skewer",
+   "rating": 1887,
+   "fen": "6k1/4pp2/p5pB/2p4n/3pP1Q1/P2P2qP/1r4P1/5RK1 w - - 2 31",
+   "solution": [
+    "g4c8",
+    "g8h7",
+    "f1f7",
+    "h5g7",
+    "f7g7",
+    "h7h6",
+    "c8h8",
+    "h6g5",
+    "g7g6",
+    "g5g6",
+    "h8g8",
+    "g6f6",
+    "g8g3"
+   ],
+   "mate": false
+  },
+  {
+   "id": "00OLF",
+   "theme": "skewer",
+   "rating": 1856,
+   "fen": "k1r5/n1N3p1/Q2p4/P2Pp2p/q3Pp1P/2RK4/5PP1/8 b - - 0 36",
+   "solution": [
+    "c8c7",
+    "c3c7",
+    "a4d1",
+    "d3c3",
+    "d1c1",
+    "c3b3",
+    "c1c7"
+   ],
+   "mate": false
+  },
+  {
+   "id": "001XA",
+   "theme": "discoveredAttack",
+   "rating": 1722,
+   "fen": "2r2rk1/pbq1bppp/8/8/2p1N3/P1Bn2P1/2Q2PBP/1R3RK1 w - - 4 24",
+   "solution": [
+    "b1b7",
+    "c7b7",
+    "e4f6",
+    "e7f6",
+    "g2b7"
+   ],
+   "mate": false
+  },
+  {
+   "id": "002KJ",
+   "theme": "discoveredAttack",
+   "rating": 1571,
+   "fen": "r3k2r/ppq1bppp/4pn2/2Ppn3/1P4bP/2P2N2/P3BPP1/RNBQ1RK1 w kq - 3 11",
+   "solution": [
+    "f3e5",
+    "c7e5",
+    "e2g4"
+   ],
+   "mate": false
+  },
+  {
+   "id": "003cs",
+   "theme": "discoveredAttack",
+   "rating": 2106,
+   "fen": "2r1kbnr/pp4pp/4p3/3pq1N1/8/1P2B3/P3Q1PP/nN3RK1 w k - 0 17",
+   "solution": [
+    "f1f8",
+    "e8f8",
+    "e3c5",
+    "c8c5",
+    "e2e5",
+    "c5c1",
+    "g1f2"
+   ],
+   "mate": false
+  },
+  {
+   "id": "01XIa",
+   "theme": "backRankMate",
+   "rating": 1746,
+   "fen": "2r3k1/p4ppp/qp3b2/3Q4/5PN1/P5P1/1Pr4P/3RR1K1 w - - 3 28",
+   "solution": [
+    "d5d8",
+    "c8d8",
+    "d1d8",
+    "f6d8",
+    "e1e8"
+   ],
+   "mate": true
+  },
+  {
+   "id": "03XcA",
+   "theme": "backRankMate",
+   "rating": 1529,
+   "fen": "Q7/pp1k1p1p/8/8/1b2q3/1bN5/1P3PPP/RN3K1R b - - 2 20",
+   "solution": [
+    "b3c4",
+    "c3e2",
+    "e4e2",
+    "f1g1",
+    "e2d1"
+   ],
+   "mate": true
+  },
+  {
+   "id": "05Ryc",
+   "theme": "backRankMate",
+   "rating": 1981,
+   "fen": "k2rRn2/p1Q5/1p6/3q4/8/2N3B1/PPP2P1P/1K6 b - - 0 27",
+   "solution": [
+    "d5h1",
+    "e8e1",
+    "h1e1",
+    "c3d1",
+    "d8d1"
+   ],
+   "mate": true
+  }
+ ]
+}
