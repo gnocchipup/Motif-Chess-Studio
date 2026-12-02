@@ -23,6 +23,11 @@ yarn-error.log*
 *.pem
 *.key
 
+# Local AI assistant / agent config
+.clinerules/
+.cursor/
+.aider*
+
 # Editor and OS files
 .DS_Store
 Thumbs.db
