@@ -90,6 +90,18 @@ Use **Data & storage > Download backup** to export one JSON file containing the 
 
 On browsers supporting the File System Access API (typically Chrome/Edge in a secure context), **Save to folder** writes `motif-studio-backup.json` to a chosen directory; **Opening books > Open folder** copies its `.bin` files into IndexedDB. This is a copy, not a watched/live folder connection. Linked autosave writes the same workspace backup format, and the browser may ask for file permission again after a reload. Use a downloaded backup before clearing site data or switching browsers. Other browsers can use ordinary file downloads/uploads.
 
+## Deploying To GitHub Pages
+
+`npm run build` produces a static `dist/` folder: a single `index.html` (Vite, CSS, React and the bundled Stockfish 19 Lite worker/WASM inlined by `vite-plugin-singlefile`) plus `pieces/`, `licenses/` and `stockfish/` copied from `public/`. Asset URLs in the build are relative (`./pieces/wN.svg`), so the site works both from a project subpath such as `https://<user>.github.io/<repo>/` and from a user or custom-domain root. There are no server routes and no client-side router, so no SPA rewrite rule, `404.html` or cross-origin isolation headers are required. `npm run build` followed by `npm run preview` shows the exact files that get published.
+
+`.github/workflows/deploy.yml` builds and publishes the folder with GitHub's Pages actions:
+
+1. Push this repository to GitHub with `main` as the default branch.
+2. In **Settings > Pages > Build and deployment**, set **Source** to **GitHub Actions**.
+3. Push to `main`, or run **Deploy to GitHub Pages** from the **Actions** tab. The workflow runs `npm ci`, then `npm run build`, adds `dist/.nojekyll`, and deploys `dist/`.
+
+github.io serves the site over HTTPS, which the File System Access API (linked autosave and **Save to folder**) requires. The optional Stockfish 19 Full build still downloads its worker and WASM from jsDelivr at runtime.
+
 ## Verification And Credits
 
 Run `npx tsx tests/smoke.ts` for chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game-runner checks, `npx tsx tests/tactics.ts` for puzzle fixtures and clock/cancellation regressions, `npx tsx tests/rating-fit.ts` for gauntlet pairing, full-game Elo, `mbot_` handles, Stockfish-fit recovery, puzzle data and autosave writes, and `npx tsx tests/features2.ts` for premove resolution, the breadth curve, arena pairing, Lichess/Chess.com filters and 3-ply rollouts. Browser suites (`browser`, `arena`, `layout`, `rating-browser`, `tactics-browser`, `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `premove`, `drag`) exercise gameplay, study sessions, human/arena tournaments, Chess.com fetching (stubbed) and premoves in Chromium when a local Vite server is available.
