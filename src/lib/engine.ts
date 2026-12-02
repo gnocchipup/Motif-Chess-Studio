@@ -40,7 +40,7 @@ async function createWorkerUrl(build: EngineBuild): Promise<string> {
   const jsResponse = await fetch(jsUrl, { cache: 'force-cache' });
   if (!jsResponse.ok) {
     throw new Error(build === 'full'
-      ? `Could not download the Stockfish 19 Full worker from jsDelivr (HTTP ${jsResponse.status}).`
+      ? `Could not download the Stockfish 19 Full worker from unpkg (HTTP ${jsResponse.status}).`
       : `Could not load the bundled Stockfish 19 Lite worker (HTTP ${jsResponse.status}).`);
   }
   const jsBlob = await jsResponse.blob();
@@ -110,7 +110,7 @@ export class BrowserEngine {
           String(event.data).split(/\r?\n/).forEach((line) => this.handleLine(line.trim()));
         };
         this.worker.onerror = () => this.fail(new Error(this.build === 'full'
-          ? 'Stockfish 19 Full could not load its WASM from jsDelivr. Check your connection or CDN access, then switch back to Lite.'
+          ? 'Stockfish 19 Full could not load its WASM from unpkg. Check your connection or CDN access, then switch back to Lite.'
           : 'Stockfish WASM could not load in this browser.'));
         this.worker.postMessage('uci');
       }).catch((error: unknown) => this.fail(error instanceof Error ? error : new Error('Stockfish WASM could not be loaded.')));

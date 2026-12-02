@@ -377,7 +377,7 @@ export class PostGameAnalyzer {
               .forEach((line) => this.onLine(line.trim(), startupTimer));
           };
           this.worker.onerror = () => failStartup(new Error(build === 'full'
-            ? 'Stockfish 19 Full could not load its WASM from jsDelivr during analysis.'
+            ? 'Stockfish 19 Full could not load its WASM from unpkg during analysis.'
             : 'Stockfish WASM worker failed during analysis.'));
           this.worker.postMessage('uci');
         })

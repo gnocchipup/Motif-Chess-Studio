@@ -318,7 +318,7 @@ export default function App() {
       showNotice('Finish or stop the active game, tournament, or study run before switching engines.', true);
       return;
     }
-    if (next === 'full' && !window.confirm('Stockfish 19 Full uses a roughly 94 MB WASM download from jsDelivr. It is downloaded only after you choose this option. Continue?')) return;
+    if (next === 'full' && !window.confirm('Stockfish 19 Full uses a roughly 94 MB WASM download from unpkg. It is downloaded only after you choose this option. Continue?')) return;
     setEngineBuildPreference(next);
     setEngineBuild(next);
     showNotice(next === 'full'
@@ -1725,7 +1725,7 @@ export default function App() {
                           {engineBuild === 'full' && <Check size={15} className="engine-choice-check" />}
                         </button>
                       </div>
-                      <p className="engine-settings-note">Lite stays the default and needs no external engine download. Full uses the larger neural network and is fetched from a version-pinned jsDelivr URL only after you select it. It runs single-threaded, so it does not need special GitHub Pages response headers. Switching engines restarts the current engine worker. Each Full worker loads its own large network, including the separate post-game analysis worker. Keep Parallel Games low on memory-limited devices.</p>
+                      <p className="engine-settings-note">Lite stays the default and needs no external engine download. Full uses the larger neural network and is fetched from a version-pinned unpkg URL only after you select it. It runs single-threaded, so it does not need special GitHub Pages response headers. Switching engines restarts the current engine worker. Each Full worker loads its own large network, including the separate post-game analysis worker. Keep Parallel Games low on memory-limited devices.</p>
                     </section>
                     <div className="storage-cards">
                     <section className="profile-card">
@@ -1770,10 +1770,10 @@ export default function App() {
                   </section>
                   <aside className="storage-side">
                     <span className="eyebrow">HOW IT WORKS</span>
-                    <div className="storage-step"><span>01</span><div><strong>Runs on this device</strong><p>Chess rules, clocks, bot decisions and study logic run in your browser. Stockfish 19 Lite is bundled; the optional Full single-threaded WASM is fetched from jsDelivr only when selected (~94 MB).</p></div></div>
+                    <div className="storage-step"><span>01</span><div><strong>Runs on this device</strong><p>Chess rules, clocks, bot decisions and study logic run in your browser. Stockfish 19 Lite is bundled; the optional Full single-threaded WASM is fetched from unpkg only when selected (~94 MB).</p></div></div>
                     <div className="storage-step"><span>02</span><div><strong>What is saved, and where</strong><p>Bot profiles and ratings, your profile, books and the latest tournament snapshot live in IndexedDB. Small interface preferences and the active study session use localStorage. They belong to this browser and site origin.</p></div></div>
                     <div className="storage-step"><span>03</span><div><strong>Train and build books locally</strong><p>PGN profiling uses {MOTIFS.length} browser-ported predicates from the published BinProp motif libraries, not their Python/LLM discovery pipeline. Imported .bin files and generated Polyglot books are copied into IndexedDB.</p></div></div>
-                    <div className="storage-step"><span>04</span><div><strong>When the app connects out</strong><p>Fetching games explicitly contacts the public Lichess or Chess.com game APIs. Choosing Stockfish Full contacts jsDelivr for its engine files. The app does not upload your PGNs or bot profiles; opening a Lichess analysis link does send that position's FEN in the URL to Lichess.</p></div></div>
+                    <div className="storage-step"><span>04</span><div><strong>When the app connects out</strong><p>Fetching games explicitly contacts the public Lichess or Chess.com game APIs. Choosing Stockfish Full contacts unpkg for its engine files. The app does not upload your PGNs or bot profiles; opening a Lichess analysis link does send that position's FEN in the URL to Lichess.</p></div></div>
                     <div className="storage-step"><span>05</span><div><strong>Backups have a defined scope</strong><p>The JSON backup contains your profile, bot profiles, ratings and complete opening books. It does not include the latest tournament snapshot, the active study session or interface preferences; one-off play games are not kept as a permanent archive. Clearing site data can erase browser-only records.</p></div></div>
                     <div className="storage-credit"><a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noreferrer">Stockfish.js / GPLv3 <ExternalLink size={12} /></a><a href="https://github.com/oripress/BinProp" target="_blank" rel="noreferrer">BinProp / MIT <ExternalLink size={12} /></a><a href="https://github.com/lichess-org/lila" target="_blank" rel="noreferrer">Lichess piece set <ExternalLink size={12} /></a></div>
                   </aside>
