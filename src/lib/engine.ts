@@ -10,8 +10,11 @@ import liteEngineWasmUrl from 'stockfish/bin/stockfish-19-lite-single.wasm?url';
 
 export type EngineBuild = 'lite' | 'full';
 
-const FULL_ENGINE_JS_URL = 'https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/stockfish-19-single.js';
-const FULL_ENGINE_WASM_URL = 'https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/stockfish-19-single.wasm';
+const FULL_ENGINE_JS_URL =
+  'https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-single.js';
+
+const FULL_ENGINE_WASM_URL =
+  'https://unpkg.com/stockfish@19.0.1/bin/stockfish-19-single.wasm';
 const workerUrls = new Map<EngineBuild, Promise<string>>();
 let runtimeBuildPreference: EngineBuild | null = null;
 
