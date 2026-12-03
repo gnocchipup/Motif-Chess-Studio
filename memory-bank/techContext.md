@@ -33,6 +33,9 @@ counts and root score spreads) and `builder-check.mjs` (quality sliders + ply la
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.
+The user normally drives the same repository through **GitHub Desktop**: the agreed split is
+**Cline commits, the user pushes** (the Pages deploy runs from `main`), so commit when asked and never
+push unless asked explicitly.
 Playwright output goes to `test-artifacts/` (gitignored).
 
 ## Test matrix
