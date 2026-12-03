@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import { hashFen, createBook, bookMove, inspectBook } from '../src/lib/polyglot';
-import { parsePgnCollection, samplePlayerPositions, STARTER_PGN } from '../src/lib/pgn';
+import { parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN } from '../src/lib/pgn';
 import { initialClocks, finishMove, validateTimeControl } from '../src/lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_USER } from '../src/lib/types';
 import { profilePositions, MOTIFS, hangLoss } from '../src/lib/motifs';
@@ -50,6 +50,44 @@ async function main() {
   assert.equal(samples.length, 12);
   const profile = await profilePositions(samples);
   assert.equal(Object.keys(profile.weights).length, MOTIFS.length);
+
+  // ---- sample population: one player (legacy form), every player, winners and losers
+  const decisivePgn = `[Event "Decisive"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *
+
+[Event "Drawn"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1/2-1/2"]
+
+1. d4 d5 2. c4 e6 *`;
+  const decisiveGames = (await parsePgnCollection(decisivePgn)).games;
+  assert.equal(decisiveGames.length, 2);
+  // The explicit Result tag survives even though the movetext ends with "*".
+  assert.equal(decisiveGames[1].headers.Result, '1/2-1/2');
+  const named = samplePlayerPositions(decisiveGames, 'Alice', 100);
+  assert.equal(named.matchingGames, 2);
+  assert.equal(named.available, 5, 'Alice has 3 white moves and 2 white moves');
+  const winners = samplePlayerPositions(decisiveGames, { mode: 'winner' }, 50);
+  assert.equal(winners.matchingGames, 1, 'a drawn game has no winner to sample');
+  assert.equal(winners.available, 3, 'only the winning side contributes moves');
+  assert.ok(winners.samples.every((sample) => new Chess(sample.fen).turn() === 'w'));
+  const losers = samplePlayerPositions(decisiveGames, { mode: 'loser' }, 50);
+  assert.equal(losers.matchingGames, 1);
+  assert.equal(losers.available, 3);
+  assert.ok(losers.samples.every((sample) => new Chess(sample.fen).turn() === 'b'));
+  const everyone = samplePlayerPositions(decisiveGames, { mode: 'all' }, 100);
+  assert.equal(everyone.matchingGames, 2);
+  assert.equal(everyone.available, 10);
+  assert.deepEqual([...new Set(everyone.samples.map((sample) => new Chess(sample.fen).turn()))].sort(), ['b', 'w']);
+  const winnerBook = createBook(decisiveGames, 'Winners', 18, { mode: 'winner' });
+  assert.equal(winnerBook.entryCount, 3);
+  assert.equal(winnerBook.source, 'PGN / Winners');
+  assert.equal(sampleSelectorLabel({ mode: 'all' }), 'All players');
 
   // Qd1-h5 into ...g6? Use a clear hang: queen to a square attacked by a pawn.
   const hangBoard = new Chess('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2');

@@ -1,4 +1,4 @@
-import { Chess, type Square } from 'chess.js';
+import { Chess, type Color, type Square } from 'chess.js';
 import type { ParsedGame, TimeControl } from './types';
 import type { SamplePosition } from './motifs';
 
@@ -53,6 +53,17 @@ function splitGames(raw: string): string[] {
   return chunks.filter(Boolean);
 }
 
+/**
+ * The headers with the PGN's own result restored. chess.js derives `Result` from the movetext
+ * termination, so a file that carries `[Result "1-0"]` but ends its moves with `*` would otherwise
+ * read as unfinished. The explicit tag wins; the movetext result is only a fallback.
+ */
+function headersWithResult(chunk: string, headers: Record<string, string>): Record<string, string> {
+  const raw = chunk.match(/^\[Result\s+"([^"]*)"\]/m)?.[1]?.trim();
+  const result = raw && raw !== '*' ? raw : headers.Result ?? '*';
+  return { ...headers, Result: result };
+}
+
 export function parseSinglePgn(raw: string): ParsedGame {
   const [chunk] = splitGames(raw);
   if (!chunk) throw new Error('Paste a PGN first.');
@@ -60,7 +71,8 @@ export function parseSinglePgn(raw: string): ParsedGame {
   chess.loadPgn(chunk);
   const moves = chess.history({ verbose: true });
   if (!moves.length) throw new Error('This PGN has no moves.');
-  const headers = chess.getHeaders();
+  const parsedHeaders: Record<string, string> = chess.getHeaders();
+  const headers = headersWithResult(chunk, parsedHeaders);
   return {
     headers,
     initialFen: headers.SetUp === '1' ? headers.FEN : undefined,
@@ -81,7 +93,8 @@ export async function parsePgnCollection(raw: string, onProgress?: (done: number
       chess.loadPgn(chunks[index]);
       const moves = chess.history({ verbose: true });
       if (!moves.length) throw new Error('Empty game');
-      const headers = chess.getHeaders();
+      const parsedHeaders: Record<string, string> = chess.getHeaders();
+      const headers = headersWithResult(chunks[index], parsedHeaders);
       games.push({
         headers,
         initialFen: headers.SetUp === '1' ? headers.FEN : undefined,
@@ -100,19 +113,73 @@ export async function parsePgnCollection(raw: string, onProgress?: (done: number
   return { games, skipped };
 }
 
-export function samplePlayerPositions(games: ParsedGame[], targetPlayer: string, count: number): { samples: SamplePosition[]; matchingGames: number; available: number } {
-  const target = targetPlayer.trim().toLowerCase();
-  if (!target) throw new Error('Enter the player name from the PGN headers.');
+/**
+ * Which moves of a PGN collection a profile learns from.
+ *
+ * `player` matches one exact White/Black header (the historical behaviour). `all` takes every move
+ * by either side, so a collection of many players can be profiled as one population. `winner` and
+ * `loser` take the moves of the side that won / lost each game, which needs a decisive `Result`
+ * header; draws, unfinished games and games without the header contribute nothing.
+ */
+export type SampleMode = 'player' | 'all' | 'winner' | 'loser';
+
+export type SampleSelector =
+  | { mode: 'player'; name: string }
+  | { mode: 'all' }
+  | { mode: 'winner' }
+  | { mode: 'loser' };
+
+/** Winner of a PGN game from its `Result` header; null for draws, unfinished games and no header. */
+export function winnerOf(headers: Record<string, string>): Color | null {
+  const entry = Object.entries(headers).find(([key]) => key.toLowerCase() === 'result');
+  const result = entry?.[1]?.trim();
+  if (result === '1-0') return 'w';
+  if (result === '0-1') return 'b';
+  return null;
+}
+
+/** Which colours' moves this game contributes to the sample. Computed once per game, not per move. */
+export function sampleColours(headers: Record<string, string>, selector: SampleSelector): { white: boolean; black: boolean } {
+  if (selector.mode === 'all') return { white: true, black: true };
+  if (selector.mode === 'player') {
+    const name = selector.name.trim().toLowerCase();
+    return {
+      white: !!name && headers.White?.trim().toLowerCase() === name,
+      black: !!name && headers.Black?.trim().toLowerCase() === name,
+    };
+  }
+  const winner = winnerOf(headers);
+  if (selector.mode === 'winner') return { white: winner === 'w', black: winner === 'b' };
+  // The loser is the side that did not win; a draw has neither.
+  return { white: winner === 'b', black: winner === 'w' };
+}
+
+/** Human label for a selector: the player's name, or "All players" / "Winners" / "Losers". */
+export function sampleSelectorLabel(selector: SampleSelector | string): string {
+  if (typeof selector === 'string') return selector.trim();
+  if (selector.mode === 'player') return selector.name.trim();
+  return selector.mode === 'all' ? 'All players' : selector.mode === 'winner' ? 'Winners' : 'Losers';
+}
+
+function emptySampleMessage(selector: SampleSelector): string {
+  if (selector.mode === 'player') return `No positions found for "${selector.name.trim()}". Match the White or Black PGN header exactly.`;
+  if (selector.mode === 'all') return 'No moves found in those PGNs.';
+  const side = selector.mode === 'winner' ? 'winning' : 'losing';
+  return `No ${side} moves found. This sample needs games with a decisive Result header (1-0 or 0-1); draws and unfinished games are skipped.`;
+}
+
+export function samplePlayerPositions(games: ParsedGame[], target: SampleSelector | string, count: number): { samples: SamplePosition[]; matchingGames: number; available: number } {
+  const selector: SampleSelector = typeof target === 'string' ? { mode: 'player', name: target } : target;
+  if (selector.mode === 'player' && !selector.name.trim()) throw new Error('Enter the player name from the PGN headers.');
   const positions: SamplePosition[] = [];
   let matchingGames = 0;
   for (const game of games) {
-    const white = game.headers.White?.trim().toLowerCase() === target;
-    const black = game.headers.Black?.trim().toLowerCase() === target;
-    if (!white && !black) continue;
+    const colours = sampleColours(game.headers, selector);
+    if (!colours.white && !colours.black) continue;
     matchingGames += 1;
     const board = new Chess(game.initialFen);
     game.moves.forEach((move, moveIndex) => {
-      if ((move.color === 'w' && white) || (move.color === 'b' && black)) {
+      if ((move.color === 'w' && colours.white) || (move.color === 'b' && colours.black)) {
         positions.push({
           fen: board.fen(),
           move: { from: move.from, to: move.to, promotion: move.promotion },
@@ -123,7 +190,7 @@ export function samplePlayerPositions(games: ParsedGame[], targetPlayer: string,
       board.move({ from: move.from, to: move.to, promotion: move.promotion });
     });
   }
-  if (!positions.length) throw new Error(`No positions found for "${targetPlayer}". Match the White or Black PGN header exactly.`);
+  if (!positions.length) throw new Error(emptySampleMessage(selector));
   for (let index = positions.length - 1; index > 0; index--) {
     const other = Math.floor(Math.random() * (index + 1));
     [positions[index], positions[other]] = [positions[other], positions[index]];

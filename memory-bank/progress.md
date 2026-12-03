@@ -4,8 +4,9 @@
 
 - **Play:** setup/pause/resign, legal moves, drag + click, promotions, premoves, board flip,
   collapsible setup, live move-time and advantage charts, PGN copy/download with `[%clk]`/`[%emt]`.
-- **Bots:** PGN profiling (upload or Lichess/Chess.com fetch with rated/speed filters), 30 BinProp
-  motif weights, 3-ply motif scoring, tuning sliders, crafted-puzzle check, save/duplicate/delete.
+- **Bots:** PGN profiling (upload or Lichess/Chess.com fetch with rated/speed filters; sample one
+  player, every player, the winners or the losers), 30 BinProp motif weights, 3-ply motif scoring,
+  tuning sliders, crafted-puzzle check, save/duplicate/delete.
 - **Move quality:** a scored Stockfish MultiPV pass (depth 12, 10 lines) measures the target player's
   Lichess win%-loss bands (`top` / `−5` / `−10` / `−15` / `blunder`), the mean loss, exact-top rate,
   outside-list rate, a per-phase breakdown and the rank → win%-loss curve; the bot samples that mix at
@@ -137,3 +138,11 @@ the production build were re-run afterwards and still pass.
    a per-game wall-clock **watchdog**, and **technical adjudication** of thrown/timed-out games so totals
    always reconcile (with a notice). Progress reads “N in play · M queued”. Smoke asserts gauntlet
    pairings (4) + speed-scaled budget; Playwright gauntlet → DONE 4/4. All suites + build (3.70 MB) pass.
+15. **Sample population in the builder (2026-12-03).** Motif analysis, calibration and `Target only`
+   books now sample one named player, **every player**, the **winners** or the **losers** through one
+   `SampleSelector` in `pgn.ts` (`sampleColours` resolves each game's two sides once). Winner/loser
+   read the PGN `Result` tag — restored in the parser because chess.js derives `Result` from the
+   movetext termination — and draws/unfinished games are skipped. Backward compatible: a bare
+   player-name string still means `mode: 'player'`, so older callers behave the same. Unit suites,
+   `tsc --noEmit` and browser checks pass; build 3.71 MB (3,705 kB).
+

@@ -23,7 +23,7 @@ import { runCalibration } from './lib/calibrate';
 import { pickRandomMatch, pushRecentOpponent } from './lib/matchmaking';
 import { getPositionFeatures, MOTIFS, profilePositions } from './lib/motifs';
 import { bookMove, createBook, inspectBook } from './lib/polyglot';
-import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, STARTER_PGN, timeControlTag } from './lib/pgn';
+import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
 import { type BackupHandle, clearBackupHandle, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, markInitialized, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, saveUser, starterBots } from './lib/storage';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
@@ -43,6 +43,22 @@ type AutosaveState = { status: 'off' | 'on' | 'needs-permission' | 'error'; name
 const THEME_LABEL: Record<string, string> = {
   mateIn1: 'Mate in 1', mateIn2: 'Mate in 2', fork: 'Forks', pin: 'Pins', skewer: 'Skewers',
   discoveredAttack: 'Discovered attacks', backRankMate: 'Back-rank mates',
+};
+
+/** What each sampling choice takes from the collection; shown next to the target selector. */
+const SAMPLE_MODE_NOTE: Record<SampleMode, string> = {
+  player: '',
+  all: 'Every move by both players, so one profile mixes the whole collection.',
+  winner: 'Only the moves of the side that won each game. Draws and unfinished games are skipped.',
+  loser: 'Only the moves of the side that lost each game. Draws and unfinished games are skipped.',
+};
+
+/** Plain-language subject for the calibration copy: "the target player", "the winner", ... */
+const SAMPLE_MODE_SUBJECT: Record<SampleMode, string> = {
+  player: 'the target player',
+  all: 'any player',
+  winner: 'the winner',
+  loser: 'the loser',
 };
 
 type Notice = { message: string; error?: boolean };
@@ -193,6 +209,7 @@ export default function App() {
   const [sourceLabel, setSourceLabel] = useState('');
   const [parsedGames, setParsedGames] = useState<ParsedGame[] | null>(null);
   const [targetPlayer, setTargetPlayer] = useState('');
+  const [sampleMode, setSampleMode] = useState<SampleMode>('player');
   const [sampleCount, setSampleCount] = useState(120);
   const [lichessUsername, setLichessUsername] = useState('');
   const [lichessRated, setLichessRated] = useState<'all' | 'rated' | 'casual'>('all');
@@ -212,6 +229,13 @@ export default function App() {
   const [calibProgress, setCalibProgress] = useState(0);
   const [showCalibRows, setShowCalibRows] = useState(false);
   const calibCancelRef = useRef(false);
+
+  /**
+   * The sampling choice shared by motif analysis, calibration and target-only book generation. One
+   * selector everywhere keeps the measured profile and the tests that judge it on the same population.
+   */
+  const sampleSelector: SampleSelector = sampleMode === 'player' ? { mode: 'player', name: targetPlayer } : { mode: sampleMode };
+  const sampleLabel = sampleSelectorLabel(sampleSelector);
 
   const [creatorPgn, setCreatorPgn] = useState('');
   const [creatorLabel, setCreatorLabel] = useState('');
@@ -987,15 +1011,17 @@ export default function App() {
 
   async function analyzePgn() {
     if (!rawPgn) return showNotice('Upload PGN games or download a Lichess collection first.', true);
-    if (!targetPlayer.trim()) return showNotice('Enter the exact player name from the PGN headers.', true);
+    if (sampleMode === 'player' && !targetPlayer.trim()) return showNotice('Enter the exact player name from the PGN headers.', true);
     setBuilderBusy('Parsing PGNs'); setBuilderProgress(0);
     try {
       const parsed = parsedGames ? { games: parsedGames, skipped: 0 } : await parsePgnCollection(rawPgn, (done, total) => setBuilderProgress(Math.round(done / total * 35)));
       setParsedGames(parsed.games);
-      const { samples, matchingGames, available } = samplePlayerPositions(parsed.games, targetPlayer, Math.max(1, Math.min(1000, sampleCount)));
+      const { samples, matchingGames, available } = samplePlayerPositions(parsed.games, sampleSelector, Math.max(1, Math.min(1000, sampleCount)));
       setBuilderBusy('Profiling positions');
       const profile = await profilePositions(samples, (done) => setBuilderProgress(35 + Math.round(done / samples.length * 65)));
-      setDraft((current) => current ? { ...current, motifWeights: profile.weights, motifStats: profile.stats, gamesAnalyzed: matchingGames, samplesAnalyzed: samples.length, source: sourceLabel || 'PGN upload' } : current);
+      // Only a non-default population is worth recording: a named player is already the assumed case.
+      const scope = sampleMode === 'player' ? '' : ` (${sampleLabel.toLowerCase()})`;
+      setDraft((current) => current ? { ...current, motifWeights: profile.weights, motifStats: profile.stats, gamesAnalyzed: matchingGames, samplesAnalyzed: samples.length, source: `${sourceLabel || 'PGN upload'}${scope}` } : current);
       const engine = engineRef.current;
       if (engine && stateRef.current !== 'playing') {
         setBuilderBusy('Measuring Stockfish win% bands'); setBuilderProgress(70);
@@ -1024,15 +1050,16 @@ export default function App() {
           setBuilderProgress(100);
         }
       }
-      showNotice(`Profiled ${samples.length} of ${available} positions from ${matchingGames} games${parsed.skipped ? ` (${parsed.skipped} skipped)` : ''}. Save the bot to keep it.`);
+      const gameNoun = sampleMode === 'player' || sampleMode === 'all' ? 'games' : 'decisive games';
+      showNotice(`Profiled ${samples.length} of ${available} positions from ${matchingGames} ${gameNoun}${scope}${parsed.skipped ? ` (${parsed.skipped} skipped)` : ''}. Save the bot to keep it.`);
     } catch (error) { showNotice(error instanceof Error ? error.message : 'Could not analyze those games.', true); }
     finally { setBuilderBusy(''); }
   }
 
   async function runCalibrationTest() {
     if (!draft) return;
-    if (!rawPgn) return showNotice('Load the PGN games first: calibration replays the target player\'s positions.', true);
-    if (!targetPlayer.trim()) return showNotice('Enter the target player name first.', true);
+    if (!rawPgn) return showNotice('Load the PGN games first: calibration replays the sampled positions.', true);
+    if (sampleMode === 'player' && !targetPlayer.trim()) return showNotice('Enter the target player name first.', true);
     if (gameState === 'playing') return showNotice('Pause or finish the current game first; the engine is busy.', true);
     const engine = engineRef.current;
     if (!engine) return showNotice('Stockfish is not available.', true);
@@ -1041,7 +1068,7 @@ export default function App() {
       await engine.start();
       const games = parsedGames || (await parsePgnCollection(rawPgn)).games;
       setParsedGames(games);
-      const { samples } = samplePlayerPositions(games, targetPlayer, Math.max(10, Math.min(500, calibCount)));
+      const { samples } = samplePlayerPositions(games, sampleSelector, Math.max(10, Math.min(500, calibCount)));
       const book = books.find((item) => item.id === draft.bookId);
       analyzerRef.current ??= new PostGameAnalyzer();
       const report = await runCalibration(samples, draft, book, engine, setCalibProgress, () => calibCancelRef.current, analyzerRef.current);
@@ -1168,13 +1195,13 @@ export default function App() {
 
   async function generateDraftBook() {
     if (!rawPgn) return showNotice('Load PGNs first to make a book from them.', true);
-    if (targetOnly && !targetPlayer.trim()) return showNotice('Enter a target player or turn off Target only.', true);
+    if (targetOnly && sampleMode === 'player' && !targetPlayer.trim()) return showNotice('Enter a target player or turn off Target only.', true);
     setBuilderBusy('Creating Polyglot book');
     try {
       const games = parsedGames || (await parsePgnCollection(rawPgn)).games;
       setParsedGames(games);
-      const name = `${targetPlayer.trim() || draft?.name || 'Custom'} repertoire`;
-      const book = createBook(games, name, Math.max(1, Math.min(80, maxBookPly)), targetOnly ? targetPlayer : null);
+      const name = `${sampleLabel || draft?.name || 'Custom'} repertoire`;
+      const book = createBook(games, name, Math.max(1, Math.min(80, maxBookPly)), targetOnly ? sampleSelector : null);
       await saveBook(book); setBooks((current) => [...current, book]); updateDraft({ bookId: book.id });
       showNotice(`${name} created and attached. Save the bot to keep the link.`);
     } catch (error) { showNotice(error instanceof Error ? error.message : 'Could not generate book.', true); }
@@ -1661,7 +1688,7 @@ export default function App() {
                       <p className="field-caption handle-line">Bot username: <strong>{botUsername({ name: draft?.name || 'new bot' })}</strong> · the mbot_ prefix keeps it separate from the real player it was modelled on.</p>
                     </section>
                     <section className="builder-section">
-                      <SectionHeading number="02" title="Learn from games" detail="Sample one player's decisions and measure published binary motifs against legal alternatives." />
+                      <SectionHeading number="02" title="Learn from games" detail="Sample one player, every player, or only the winners or losers, and measure published binary motifs against legal alternatives." />
                       <div className="source-box"><div className="source-box-icon"><Upload size={21} strokeWidth={1.6} /></div><div><strong>{sourceLabel || 'Add a PGN collection'}</strong><span>One or more .pgn files, standard chess games</span></div><label className="outline-button compact">Browse files<input type="file" accept=".pgn,.txt" multiple hidden onChange={(event) => uploadPgn(event)} /></label></div>
                       <div className="or-divider"><span>OR FETCH PUBLIC GAMES</span></div>
                       <div className="segmented games-source-toggle" role="tablist" aria-label="Games source">
@@ -1696,7 +1723,14 @@ export default function App() {
                           <button type="button" className="small-action" onClick={downloadChessCom} disabled={!!builderBusy}>{builderBusy === 'Downloading games from Chess.com' ? <LoaderCircle className="spin" size={16} /> : <ArrowDownToLine size={17} />}<span>Fetch</span></button>
                         </div>
                       )}
-                      <div className="analyze-row"><label className="form-field"><span>TARGET PLAYER IN PGN</span><input value={targetPlayer} onChange={(event) => setTargetPlayer(event.target.value)} placeholder="Exact White / Black header name" /></label><label className="form-field sample-field"><span>RANDOM SAMPLES (X)</span><input type="number" min="1" max="1000" value={sampleCount} onChange={(event) => setSampleCount(Number(event.target.value))} /></label><button type="button" className="secondary-button analyze-button" onClick={analyzePgn} disabled={!!builderBusy || !rawPgn}>{builderBusy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={17} />}{builderBusy || 'Analyze motifs'}</button></div>
+                      <div className="analyze-row sample-row">
+                        <label className="form-field sample-mode-field"><span>SAMPLE FROM</span><select value={sampleMode} onChange={(event) => setSampleMode(event.target.value as SampleMode)}><option value="player">One player</option><option value="all">All players</option><option value="winner">Winners</option><option value="loser">Losers</option></select></label>
+                        {sampleMode === 'player'
+                          ? <label className="form-field sample-name-field"><span>TARGET PLAYER IN PGN</span><input value={targetPlayer} onChange={(event) => setTargetPlayer(event.target.value)} placeholder="Exact White / Black header name" /></label>
+                          : <p className="sample-mode-note">{SAMPLE_MODE_NOTE[sampleMode]}</p>}
+                        <label className="form-field sample-field"><span>RANDOM SAMPLES (X)</span><input type="number" min="1" max="1000" value={sampleCount} onChange={(event) => setSampleCount(Number(event.target.value))} /></label>
+                        <button type="button" className="secondary-button analyze-button" onClick={analyzePgn} disabled={!!builderBusy || !rawPgn}>{builderBusy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={17} />}{builderBusy || 'Analyze motifs'}</button>
+                      </div>
                       {builderBusy && <div className="progress-track"><span style={{ width: `${builderProgress}%` }} /></div>}
                       {draft && (draft.samplesAnalyzed > 0 || bots.some((bot) => bot.id === draft.id)) && <MotifBars bot={draft} expanded={showAllMotifs} onExpand={() => setShowAllMotifs((value) => !value)} />}
                       {draft?.quality && (
@@ -1729,7 +1763,7 @@ export default function App() {
                     <section className="builder-section">
                       <SectionHeading number="03" title="Opening repertoire" detail="Book moves are played immediately. Outside the book, the bot thinks for itself." />
                       <div className="book-select-row"><label className="form-field"><span>ATTACHED POLYGLOT BOOK</span><select value={draft?.bookId || ''} onChange={(event) => updateDraft({ bookId: event.target.value || null })}><option value="">No book / search from move one</option>{books.map((book) => <option value={book.id} key={book.id}>{book.name}</option>)}</select></label><label className="outline-button compact upload-book"><Upload size={15} /> Upload .bin<input type="file" accept=".bin" hidden onChange={(event) => { void importBinFiles(event.target.files, true); event.target.value = ''; }} /></label></div>
-                      <div className="generate-row"><div><strong>Make a book from these PGNs</strong><span>Only the profiled player's moves, or every move in the collection.</span></div><div className="generate-options"><label className="mini-field">MAX PLY <input type="number" min="1" max="80" value={maxBookPly} onChange={(event) => setMaxBookPly(Number(event.target.value))} /></label><label className="checkbox-field"><input type="checkbox" checked={targetOnly} onChange={(event) => setTargetOnly(event.target.checked)} /> Target only</label><button className="text-action" type="button" onClick={generateDraftBook} disabled={!rawPgn || !!builderBusy}>Generate .bin <ArrowRight size={15} /></button></div></div>
+                      <div className="generate-row"><div><strong>Make a book from these PGNs</strong><span>Only the sampled moves{sampleLabel ? ` (${sampleLabel})` : ''}, or every move in the collection.</span></div><div className="generate-options"><label className="mini-field">MAX PLY <input type="number" min="1" max="80" value={maxBookPly} onChange={(event) => setMaxBookPly(Number(event.target.value))} /></label><label className="checkbox-field"><input type="checkbox" checked={targetOnly} onChange={(event) => setTargetOnly(event.target.checked)} /> Target only</label><button className="text-action" type="button" onClick={generateDraftBook} disabled={!rawPgn || !!builderBusy}>Generate .bin <ArrowRight size={15} /></button></div></div>
                       {bookName && <p className="attached-note"><Check size={15} /> Attached: {bookName}</p>}
                     </section>
                     <section className="builder-section tuning-section">
@@ -1784,7 +1818,7 @@ export default function App() {
                       )}
                     </section>
                     <section className="builder-section calibration-section">
-                      <SectionHeading number="05" title="Test against the player" detail="Replay random positions where the target player moved: their move vs Stockfish 19 depth 12 vs this bot." />
+                      <SectionHeading number="05" title="Test against the player" detail={`Replay random positions where ${SAMPLE_MODE_SUBJECT[sampleMode]} moved: their move vs Stockfish 19 depth 12 vs this bot.`} />
                       <div className="analyze-row"><label className="form-field sample-field"><span>TEST POSITIONS</span><input type="number" min="10" max="500" value={calibCount} onChange={(event) => setCalibCount(Number(event.target.value))} /></label><div className="calib-note">Uses the current sliders, motif profile and book, including unsaved changes. Takes about 1 to 3 seconds per position.</div>{calibBusy ? <button type="button" className="outline-button" onClick={() => { calibCancelRef.current = true; }}><X size={16} /> Stop ({calibProgress})</button> : <button type="button" className="secondary-button analyze-button" onClick={runCalibrationTest} disabled={!rawPgn || !!builderBusy}><Swords size={17} /> Run test</button>}</div>
                       {calibBusy && <div className="progress-track"><span style={{ width: `${Math.round(calibProgress / Math.max(1, calibCount) * 100)}%` }} /></div>}
                       {draft?.calibration && (

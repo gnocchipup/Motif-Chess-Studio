@@ -42,6 +42,14 @@ memory-bank/              # this documentation
    - **unmeasured bot**: the pre-quality path (safety filter, then a softmax over `combinedScore`), so
      every saved bot that has not been re-analysed behaves exactly as before.
 
+**Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
+`loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,
+selector)` resolves the two sides once per game; `winner`/`loser` read the PGN `Result` tag (restored
+in the parser, since chess.js derives it from the movetext termination) and a draw contributes
+nothing. The same selector feeds calibration sampling and `createBook(..., selector)` for `Target
+only` books, so the measured profile and the tests that judge it never drift onto a different
+population. A bare player-name string is still accepted as `{ mode: 'player' }`.
+
 **Move-quality model** (`playerQuality.ts` + `selection.ts`)
 - Bands are the Lichess win%-drop thresholds from `winPercent.ts`, with the sub-1% cluster promoted to
   its own `top` band: `top` / `within5` / `within10` / `within15` / `blunder`.

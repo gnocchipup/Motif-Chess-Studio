@@ -26,6 +26,21 @@ bare-king mop-up), and a time-driven node ceiling.
 
 ## Recent changes
 
+- **Builder sampling population (2026-12-03, later session).** The builder's analysis step now chooses
+  *which moves* a profile learns from through a **Sample from** select: `player` (exact `White`/`Black`
+  header, the old behaviour), `all` (every move in the collection, so several players blend into one
+  personality), and `winner` / `loser` (only the side that won or lost each game). `src/lib/pgn.ts`
+  owns the shared `SampleSelector` plus `winnerOf` / `sampleColours` / `sampleSelectorLabel`;
+  `samplePlayerPositions(games, selector | name, count)` takes it, and `createBook(games, name, maxPly,
+  selector | name | null)` accepts it for `Target only` books — profile, calibration and book always
+  sample the *same* population. `parsePgnCollection` / `parseSinglePgn` now preserve the explicit
+  `[Result "..."]` tag because chess.js overwrites `Result` with the movetext termination. Draws and
+  unfinished games contribute nothing to winner/loser sampling, and the UI says so. The notice, the
+  saved `source` (e.g. `PGN upload (winners)`) and the calibration heading name the population.
+  Verified by `tests/smoke.ts` (per-mode counts on a decisive + drawn pair, book source) and the
+  gitignored `test-artifacts/sample-modes.mjs` (all 8 / winners 6 / losers 6 positions in the browser,
+  `Losers repertoire` book attached) and `sample-row-responsive.mjs` (no overflow at 390/360 px).
+
 - `src/lib/winPercent.ts` — **new**: the single Lichess win%/accuracy/classification implementation;
   `gameAnalysis.ts` re-exports it so existing imports keep working.
 - `src/lib/playerQuality.ts` — **new**: `bandForLoss`, `summarizeQuality`, `rankLossOf`,

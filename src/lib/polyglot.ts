@@ -1,5 +1,6 @@
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
 import { castling, enPassant, piece, turn } from '@echecs/zobrist';
+import { sampleColours, sampleSelectorLabel, type SampleSelector } from './pgn';
 import type { BookRecord, ParsedGame, PgnMove } from './types';
 
 const FILES = 'abcdefgh';
@@ -112,15 +113,21 @@ export function bookMove(book: BookRecord, fen: string, legal: Move[]): Move | n
   return choices[choices.length - 1].move;
 }
 
-export function createBook(games: ParsedGame[], name: string, maxPly: number, targetPlayer: string | null = null): BookRecord {
+/**
+ * Build a Polyglot book from PGN moves. `sample` limits which moves are recorded: `null` keeps every
+ * move, a name keeps one player's moves (legacy form), and a `SampleSelector` keeps the same
+ * population the motif analysis sampled (all players / winners / losers).
+ */
+export function createBook(games: ParsedGame[], name: string, maxPly: number, sample: SampleSelector | string | null = null): BookRecord {
   const entries = new Map<string, { key: bigint; move: number; count: number }>();
-  const target = targetPlayer?.trim().toLowerCase();
+  const selector: SampleSelector | null = typeof sample === 'string' ? { mode: 'player', name: sample } : sample;
 
   for (const game of games) {
+    const colours = selector ? sampleColours(game.headers, selector) : { white: true, black: true };
+    if (!colours.white && !colours.black) continue;
     const chess = new Chess(game.initialFen);
     for (const move of game.moves.slice(0, maxPly)) {
-      const player = game.headers[move.color === 'w' ? 'White' : 'Black']?.trim().toLowerCase();
-      if (!target || player === target) {
+      if ((move.color === 'w' && colours.white) || (move.color === 'b' && colours.black)) {
         const key = hashFen(chess.fen());
         const code = encodedMove(move);
         const id = `${key.toString(16)}:${code}`;
@@ -147,7 +154,7 @@ export function createBook(games: ParsedGame[], name: string, maxPly: number, ta
     id: crypto.randomUUID(), name, data: buffer,
     entryCount: sorted.length,
     positionCount: new Set(sorted.map((entry) => entry.key.toString())).size,
-    source: target ? `PGN / ${targetPlayer}` : 'PGN collection',
+    source: selector ? `PGN / ${sampleSelectorLabel(selector)}` : 'PGN collection',
     createdAt: new Date().toISOString(),
   };
 }
