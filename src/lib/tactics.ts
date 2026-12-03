@@ -54,11 +54,17 @@ export type TacticalSearchResult = {
   safetyTriggered: boolean;
   verifiedMate: boolean;
   summaryNote: string;
+  /** Search-efficiency telemetry: table hits, null-move cutoffs and table size for this search. */
+  debug?: { ttHits: number; nullCuts: number; ttStores: number; ttSize: number };
 };
 
 type RankedMove = { word: number; to: number; noisy: boolean; check: boolean; forcing: boolean; priority: number };
 type Line = { score: number; path: number[]; proven: boolean; replies?: Line[] };
 type Root = { variation: TacticalVariation; word: number; priority: number; selected: boolean; mateThreat: boolean; line?: Line };
+
+/** 0 = exact score, 1 = lower bound (fail-high), 2 = upper bound (fail-low). */
+type TTFlag = 0 | 1 | 2;
+type TTEntry = { depth: number; score: number; flag: TTFlag; move: number };
 
 /**
  * The four breadth controls sample the shape of the search tree, not the phase of the game.
@@ -76,6 +82,13 @@ const BREADTH_SPAN = Math.max(1, MAX_TACTICAL_DEPTH - 1);
 const ROOT_WIDTH_BASE = 9;
 const BRANCH_WIDTH_BASE = 4.2;
 const QUIESCENCE_WIDTH_BASE = 5.8;
+
+/** Transposition table and null-move pruning, borrowed from the material engine in engineComparison.md. */
+const TT_LIMIT = 24000;
+const NULL_MOVE_MIN_DEPTH = 3;
+const NULL_MOVE_REDUCTION = 3;
+/** Mate-range scores are never cached and positions near the fifty-move rule are never stored. */
+const TT_HALFMOVE_LIMIT = 80;
 
 const searchDepth = (depth: number) => clamp(Math.round(numberOr(depth, MAX_TACTICAL_DEPTH)), 1, MAX_TACTICAL_DEPTH);
 
@@ -200,6 +213,9 @@ export async function runSelectiveTacticalSearch(
   const sfW = 0.3 + sfShare * 1.4;
   const styleRandomness = fraction(bot.tuning.randomness, DEFAULT_TUNING.randomness);
   let nodesSearched = 0, quiescenceNodes = 0, completedDepth = 0;
+  let ttHits = 0, nullCuts = 0, ttStores = 0;
+  /** Per-search transposition table. Mate-range scores are excluded so every proven line keeps its path. */
+  const tt = new Map<string, TTEntry>();
   let interrupted = false;
 
   const motifPlies = () => (completedDepth >= 3 && !budget.inTimeTrouble ? 3 : 1);
@@ -213,6 +229,7 @@ export async function runSelectiveTacticalSearch(
       effectiveDepth: budget.effectiveDepth, completedDepth, candidateBreadth: budget.rootBreadth,
       budgetMs: budget.budgetMs, elapsedMs: Math.round(performance.now() - started),
       interrupted, safetyTriggered: !!avoided, verifiedMate,
+      debug: { ttHits, nullCuts, ttStores, ttSize: tt.size },
       summaryNote: `${depthText} / motifs ${motifPlies()}-ply / ${nodesSearched + quiescenceNodes} nodes${mateText} / PV: ${chosen.pv.join(' ')}${avoidedText}`,
     };
   }
@@ -256,6 +273,7 @@ export async function runSelectiveTacticalSearch(
   const rootStatic = tacticalStatic(work, pieces);
   const hints = new Map<string, number>();
   const repetitions = new Map<string, number>();
+  const nullUndos = Array.from({ length: MAX_TACTICAL_DEPTH + 8 }, () => work.clone());
   let lastYield = started;
   let proofDeadline = Infinity;
   let proofNodeLimit = Infinity;
@@ -291,6 +309,19 @@ export async function runSelectiveTacticalSearch(
     const count = repetitions.get(key) ?? 0;
     if (count <= 1) repetitions.delete(key);
     else repetitions.set(key, count - 1);
+  }
+
+  /** Null-move pruning is unsound in pawn endings, so the side to move needs a non-pawn piece. */
+  function hasNonPawnMaterial(color: number): boolean {
+    work.readPieces(pieces);
+    for (let square = 0; square < 64; square++) {
+      const piece = pieces[square];
+      if (!piece) continue;
+      const role = (piece - 1) % 6;
+      if (role === 0 || role === 5) continue;
+      if ((piece <= 6 ? 1 : 0) === color) return true;
+    }
+    return false;
   }
 
   function orderMoves(words: Uint16Array, lastTo: number, hint: number | undefined, seeThreats: boolean, withChecks = true): RankedMove[] {
@@ -372,14 +403,34 @@ export async function runSelectiveTacticalSearch(
     if (depth === 0) return quiesce(alpha, beta, ply, budget.qPlies, lastTo);
     const pause = visit();
     if (pause) await pause;
+    const key = keyForNode();
+    if (isDraw(key)) return { score: 0, path: [], proven: false };
+    const alphaIn = alpha, betaIn = beta;
+    const cached = tt.get(key);
+    // Probe before move generation: a hit then skips the whole subtree, not just its search.
+    // Ply 1 keeps its reply tree, which a table hit cannot reproduce.
+    if (cached && ply > 1 && cached.depth >= depth
+      && (cached.flag === 0 || (cached.flag === 1 && cached.score >= beta) || (cached.flag === 2 && cached.score <= alpha))) {
+      ttHits += 1;
+      return { score: cached.score, path: [], proven: false };
+    }
     const checked = work.inCheck();
     const legalWords = work.legalMoves();
     if (!legalWords.length) return { score: checked ? -MATE + ply : 0, path: [], proven: checked };
-    const key = keyForNode();
-    if (isDraw(key)) return { score: 0, path: [], proven: false };
     const ourTurn = work.turn === rootColor;
     const awareness = ourTurn ? attack : defense;
-    const ordered = orderMoves(legalWords, lastTo, hints.get(key), depth >= 2 && awareness >= .55 && ply <= 5);
+    // Null move: hand the opponent a free move at reduced depth. Excluded in check, in pawn endings
+    // and close to mate scores; a fail-high is only a lower bound, so the returned score stays < MATE_BAND.
+    if (!checked && depth >= NULL_MOVE_MIN_DEPTH && beta < MATE_BAND && ply < budget.effectiveDepth
+      && hasNonPawnMaterial(work.turn)) {
+      work.makeMove(NULL_MOVE_WORD, nullUndos[ply]);
+      let nullScore = -Infinity;
+      try {
+        nullScore = -(await negamax(Math.max(0, depth - 1 - NULL_MOVE_REDUCTION), -beta, -beta + 1, ply + 1, -1)).score;
+      } finally { work.unmakeMove(nullUndos[ply]); }
+      if (nullScore >= beta) { nullCuts += 1; return { score: beta, path: [], proven: false }; }
+    }
+    const ordered = orderMoves(legalWords, lastTo, hints.get(key) ?? cached?.move, depth >= 2 && awareness >= .55 && ply <= 5);
     // Breadth at this level of the tree comes from the interpolated curve, not from the game phase.
     const level = ply + 1;
     const width = Math.max(1, branchWidthAtPly(bot.tuning, level, budget.effectiveDepth)
@@ -408,6 +459,13 @@ export async function runSelectiveTacticalSearch(
     } finally { popKey(key); }
     if (allMated && visited === legalWords.length) best.proven = true;
     if (best.path.length && hints.size < 24000) hints.set(key, best.path[0]);
+    // Cache bounds only for ordinary scores; a proven line must always come back with its path.
+    if (Number.isFinite(best.score) && Math.abs(best.score) < MATE_BAND
+      && work.halfmove < TT_HALFMOVE_LIMIT && tt.size < TT_LIMIT) {
+      const flag: TTFlag = best.score >= betaIn ? 1 : best.score <= alphaIn ? 2 : 0;
+      tt.set(key, { depth, score: best.score, flag, move: best.path[0] ?? 0 });
+      ttStores += 1;
+    }
     return { ...best, replies };
   }
 
