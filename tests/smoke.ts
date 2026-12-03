@@ -186,6 +186,12 @@ async function main() {
   const watched = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 0.1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 100, maxMoves: 6, onMove: (ply) => reported.push(ply), ...hooks });
   assert.ok(watched && reported.length === watched.moves.length, 'every move reports progress');
   assert.deepEqual(reported, watched.moves.map((_, index) => index + 1), 'plies are reported in order');
+  // The runner's stall watchdog re-arms on search activity, not only on committed moves: a slow but
+  // healthy move must never look like a stuck game.
+  let beats = 0;
+  const beating = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 0.1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 100, maxMoves: 6, onActivity: () => { beats += 1; }, ...hooks });
+  assert.ok(beating, 'the game completes');
+  assert.ok(beats >= beating.moves.length, `every decision arms the watchdog before it searches (${beats} beats for ${beating.moves.length} moves)`);
   assert.equal(gameStallLimitMs(1), 120_000);
   assert.equal(gameStallLimitMs(4), 30_000, 'a fast-forwarded simulation stalls at a proportional limit');
 

@@ -235,9 +235,13 @@ The four tuning fields `breadthEarly / breadthMidEarly / breadthMidLate / breadt
 concurrency limit and an `EnginePool`; `waitIfPaused` supports pause/stop; results commit through a
 single `commit` reducer that also persists to IndexedDB and updates both bots' Elo. A human game
 inside a tournament parks the runner on a promise until `completeHumanGame` resolves it. A game is only
-abandoned when it stops producing moves: `gameStallLimitMs(speedScale)` (120 s / speed) is re-armed by
-`playGame`'s `onMove` callback, which is also what feeds the panel's live "move N" heartbeat — there is no
-whole-game wall-clock cap, because on the clock at 1× a 3+2 game legitimately runs for minutes.
+abandoned when it stops producing **silence-free** progress: the runner re-arms its watchdog on
+`playGame`'s `onMove` (which also feeds the panel's live "move N") *and* on `PlayOptions.onActivity`,
+which the bot's search fires from its own node checkpoint (`materialEngine.visit` /
+`tactics.checkpoint`). The limit itself (`gameStallLimitMs(speedScale)`, 120 s / speed) is only a last
+resort: paused time and background-tab time are not counted, so a long option-B search, several lanes
+sharing the main thread, or a paused event cannot manufacture a technical draw. There is no whole-game
+wall-clock cap, because on the clock at 1× a 3+2 game legitimately runs for minutes.
 
 ## Recurring patterns
 

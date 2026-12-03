@@ -322,7 +322,7 @@ export async function runMaterialGate(
   const widthAtPly = (ply: number) => materialWidthAtPly(tuning, Math.min(budget.ply, ply + 1), budget.ply);
   const quiescenceWidth = materialQuiescenceWidth(tuning, budget.ply);
   const searchOptions = (maxDepth: number) => ({
-    maxDepth, deadline, shuffle: false, shouldAbort: options.shouldAbort,
+    maxDepth, deadline, shuffle: false, shouldAbort: options.shouldAbort, onActivity: options.onActivity,
     widthAtPly, quiescenceWidthAtPly: () => quiescenceWidth,
   });
 

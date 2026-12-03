@@ -83,6 +83,8 @@ Choose bots and a Single (1x) or Double (2x, colours reversed) round robin. Colo
 
 Each bot stores `rating` (start 1500) and `games_played`. After every game both bots are updated with standard Elo (K = 40 for a bot's first 20 games, then 20) and saved to IndexedDB immediately, so ratings survive reloads, builder saves, and are included in JSON backups. Study-Lab games against Stockfish do not affect ratings. The latest tournament (standings and games) is also kept in IndexedDB; it is not part of the JSON backup. Games in progress when the page is closed are discarded.
 
+A game is never abandoned for being slow. It is only recorded as an *Adjudicated draw (technical)* when it reports **no move and no search activity** for the stall limit (120 s ÷ *Simulation speed*), and that clock only runs while the event is not paused and this tab is visible — a long option-B search, two parallel games sharing one main thread, or a minute spent on another tab cannot end a game. The review panel shows the exact failure message and stack for any adjudicated game.
+
 ## Gauntlets, Player Rating, And Bot Usernames
 
 - **Usernames.** Every bot is shown as `mbot_<name>` (for example `mbot_the_positionalist`) in lists, PGN headers, standings, and ratings, so it can never be mistaken for the real person it was modelled on. Your own username is saved in the browser and in backups; it cannot start with `mbot_`.

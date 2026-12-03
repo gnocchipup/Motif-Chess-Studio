@@ -19,6 +19,11 @@ export type DecideOptions = {
   remainingClockMs?: number;
   shouldAbort?: () => boolean;
   deterministic?: boolean;
+  /**
+   * Fired when the decision starts and re-fired from inside the search while it is running, so a
+   * tournament runner can tell "this move is still being calculated" from "this game is stuck".
+   */
+  onActivity?: () => void;
 };
 
 /** One MultiPV line of the engine pass, used to grade and prune the candidate list. */
@@ -83,6 +88,7 @@ export async function decideBotMove(
   options: DecideOptions = {},
 ): Promise<BotDecision> {
   const started = performance.now();
+  options.onActivity?.();
   const legal = board.moves({ verbose: true });
   if (book) {
     try {
@@ -158,6 +164,7 @@ export async function decideBotMove(
       ranks,
       scores: pass.scores,
       shouldAbort: options.shouldAbort,
+      onActivity: options.onActivity,
       deterministic: options.deterministic,
     },
   );

@@ -181,16 +181,28 @@ export function useTournamentRunner(deps: Deps) {
       let game: PlayedGame | null = null;
       let failure: unknown = null;
       let aborted = false;
-      let lastMoveAt = performance.now();
       let stallTimer = 0;
+      // The watchdog measures **silence**, not slowness. A committed move re-arms it (`onMove`) and so
+      // does the search itself (`onActivity`): option B searches to the configured ply, so a slow clock
+      // legitimately hands one move tens of seconds, and because that search is TypeScript on the main
+      // thread, two lanes in parallel make a healthy move take a multiple of its own slice. Time spent
+      // paused, or with the tab in the background (where the browser throttles the search's own yields),
+      // is not a game going quiet either. Only a game that produces nothing at all for the whole limit is
+      // treated as stuck — which is what "no move for 60s" used to catch by accident.
+      let silenceMs = 0;
+      let lastTickAt = performance.now();
+      const arm = () => { silenceMs = 0; };
       // Resolves only when the game has gone quiet for the whole stall limit, not when it has merely
-      // taken a while: the timer is re-armed by every move the game commits.
+      // taken a while: the timer is re-armed by every move and every heartbeat the game reports.
       const watchdog = new Promise<null>((resolve) => {
         const tick = () => {
-          if (performance.now() - lastMoveAt >= stallLimitMs) { resolve(null); return; }
-          stallTimer = window.setTimeout(tick, Math.min(5000, stallLimitMs));
+          const now = performance.now();
+          if (!control.paused && !document.hidden) silenceMs += now - lastTickAt;
+          lastTickAt = now;
+          if (silenceMs >= stallLimitMs) { resolve(null); return; }
+          stallTimer = window.setTimeout(tick, Math.min(1000, stallLimitMs));
         };
-        stallTimer = window.setTimeout(tick, Math.min(5000, stallLimitMs));
+        stallTimer = window.setTimeout(tick, Math.min(1000, stallLimitMs));
       });
       setActiveGames((n) => n + 1);
       try {
@@ -198,7 +210,8 @@ export function useTournamentRunner(deps: Deps) {
           white: { kind: 'bot', bot: structuredClone(white) }, black: { kind: 'bot', bot: structuredClone(black) },
           books: booksRef.current, control: initial.control, engine, searchCapMs: config.searchCapMs, maxMoves: config.maxMoves,
           speedScale, round: pairing.round,
-          onMove: (ply) => { lastMoveAt = performance.now(); setActivePly(ply); },
+          onMove: (ply) => { arm(); setActivePly(ply); },
+          onActivity: arm,
           headers: {
             Event: config.mode === 'gauntlet' ? 'Gauntlet' : config.mode === 'arena' ? 'Bot Arena' : `Round robin ${config.mode === 'double' ? '(double)' : '(single)'}`,
             WhiteElo: String(Math.round(white.rating)), BlackElo: String(Math.round(black.rating)),
@@ -207,7 +220,7 @@ export function useTournamentRunner(deps: Deps) {
         });
         void gamePromise.catch(() => {}); // if the watchdog wins, don't leave a dangling rejection
         game = await Promise.race([gamePromise, watchdog]);
-        if (!game && !control.stop) { aborted = true; failure = new Error(`no move for ${Math.round(stallLimitMs / 1000)}s`); }
+        if (!game && !control.stop) { aborted = true; failure = new Error(`no move or search activity for ${Math.round(stallLimitMs / 1000)}s`); }
       } catch (error) {
         failure = error;
       } finally { window.clearTimeout(stallTimer); setActiveGames((n) => Math.max(0, n - 1)); }

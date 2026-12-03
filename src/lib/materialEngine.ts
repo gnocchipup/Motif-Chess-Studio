@@ -69,6 +69,12 @@ export type MaterialSearchOptions = {
   quiescenceWidthAtPly?: (ply: number) => number;
   /** Throws `Error('Search cancelled.')` when the caller has moved on. */
   shouldAbort?: () => boolean;
+  /**
+   * Called from the node checkpoint while the search is alive. A tournament runner's stall watchdog
+   * re-arms on it: option B searches to the configured ply, so on a slow clock one move can legitimately
+   * run for most of a minute, and from the outside a healthy search and a hung game look identical.
+   */
+  onActivity?: () => void;
   /** Root-order shuffle for tree variety. Off gives byte-identical repeat searches. */
   shuffle?: boolean;
   rng?: () => number;
@@ -120,6 +126,7 @@ export class MaterialEngine {
   private widthAtPly: (ply: number) => number = () => Infinity;
   private quiescenceWidthAtPly: (ply: number) => number = () => Infinity;
   private shouldAbort: (() => boolean) | undefined;
+  private onActivity: (() => void) | undefined;
   /** Nodes visited by the current `think` call. */
   nodes = 0;
 
@@ -433,6 +440,7 @@ export class MaterialEngine {
   private visit(): void | Promise<void> {
     this.nodes += 1;
     if ((this.nodes & 1023) !== 0) return;
+    this.onActivity?.();
     const now = Date.now();
     if (this.shouldAbort?.()) throw new Error('Search cancelled.');
     if (now > this.stopAt) { this.stopped = true; return; }
@@ -589,6 +597,7 @@ export class MaterialEngine {
     this.widthAtPly = options.widthAtPly ?? (() => Infinity);
     this.quiescenceWidthAtPly = options.quiescenceWidthAtPly ?? (() => Infinity);
     this.shouldAbort = options.shouldAbort;
+    this.onActivity = options.onActivity;
     for (const killers of this.killers) killers.fill(0);
     const count = this.gen(0, false);
     const root: { move: number; score: number }[] = [];

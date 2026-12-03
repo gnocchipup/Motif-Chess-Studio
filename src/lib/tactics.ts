@@ -67,6 +67,11 @@ export type TacticalSearchOptions = {
    */
   scores?: Map<string, { whiteCp: number; whiteMate: number | null }>;
   shouldAbort?: () => boolean;
+  /**
+   * Called from the search's node checkpoint while it is alive. A tournament runner's stall watchdog
+   * re-arms on it, so a long (but healthy) search is never reported as a game that stopped moving.
+   */
+  onActivity?: () => void;
   deterministic?: boolean;
 };
 
@@ -506,6 +511,9 @@ export async function runSelectiveTacticalSearch(
     const now = performance.now();
     checkTime(now);
     if (now - lastYield < 8) return;
+    // One beat per yield (not per node): a runner only needs to know the search is alive, and the
+    // interval stays far below any stall limit.
+    options.onActivity?.();
     return new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => { lastYield = performance.now(); checkTime(lastYield); });
   }
 

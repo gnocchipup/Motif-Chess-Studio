@@ -178,16 +178,26 @@ export type PlayOptions = {
   speedScale?: number;
   /** Fired after every committed move, so a runner can watch progress instead of guessing a game's length. */
   onMove?: (ply: number, move: GameMove) => void;
+  /**
+   * Fired while a move is still being thought about: once before the decision and then from inside the
+   * bot's search. A runner's stall watchdog re-arms on it, so **silence** means "nothing is happening",
+   * not "the search is slow". Without it, a legitimate 12-ply gate on a slow clock (or two lanes sharing
+   * one main thread) is indistinguishable from a hung game.
+   */
+  onActivity?: () => void;
   isStopped: () => boolean; waitIfPaused: () => Promise<void>;
 };
 
 /**
- * How long a game may go without a single new move before it is treated as stuck.
+ * How long a game may go without a new move **or any search activity** before it is treated as stuck.
  *
  * Games are not capped by total duration any more: on the clock at 1× a 3+2 game legitimately spends
  * about as many real minutes as a real one (the PGN's own `[%emt]` tags), so a whole-game cap either
- * kills healthy games or has to be so long that it never fires. A single move never takes more than
- * `maxThinkSeconds` plus the engine pass, so silence is the only reliable signal.
+ * kills healthy games or has to be so long that it never fires.
+ *
+ * This number is only the *last resort* limit. The runner feeds its watchdog with `PlayOptions.onMove`
+ * and `PlayOptions.onActivity`, and counts only time that could make progress (the run is not paused and
+ * the tab is visible), so a slow move cannot trip it — only a game that has genuinely gone quiet can.
  */
 export function gameStallLimitMs(speedScale = 1): number {
   return Math.round(120_000 / Math.max(1, speedScale));
@@ -244,9 +254,13 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
         const target = thinkTimeMs(features, clocks[side], movesLeft, player.bot.tuning, moves.length);
         const budget = Math.max(0, Math.min(moveBudget(target), clocks[side] * .2, clocks[side] - 35));
         const book = o.books.find((item) => item.id === player.bot.bookId);
+        // Arm the watchdog before the decision, not only when its search starts: a book lookup, a cold
+        // engine worker and the search itself are one continuous "no move yet" gap for the runner.
+        o.onActivity?.();
         const decision = await decideBotMove(board, player.bot, book, o.engine, budget, previous, {
           remainingClockMs: clocks[side],
           shouldAbort: o.isStopped,
+          onActivity: o.onActivity,
         });
         chosen = decision.move;
         source = decision.source;
@@ -255,6 +269,7 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
       } else {
         const target = thinkTimeMs(features, clocks[side], movesLeft, SF_TUNING, moves.length);
         let ranking: string[] = [];
+        o.onActivity?.();
         try { ranking = await o.engine.search(board.fen(), player.depth, 1, Math.max(150, Math.round(moveBudget(target)))); }
         catch { if (o.isStopped()) return null; }
         chosen = legal.find((move) => uci(move) === ranking[0]) ?? legal[Math.floor(Math.random() * legal.length)];

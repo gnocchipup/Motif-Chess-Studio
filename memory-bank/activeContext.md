@@ -1,6 +1,55 @@
 # Active Context
 
-## Current focus (2026-12-04, option B — the material gate)
+## Current focus (2026-12-04, the "no move for 60s" adjudication)
+
+**A reported gauntlet game was adjudicated by the stall watchdog while it was still thinking.** The
+message came through the new `technical` tracking: `mbot_hikaru_v2 vs mbot_danieldatu`, round 1,
+`Adjudicated draw (technical) / no move for 60s`. The deployed bundle's constant is `12e4`, so 60 s is
+`gameStallLimitMs(2)` — that run had **Simulation speed 2×**, which is the first thing to check on any
+future report of this shape.
+
+*Why the watchdog was wrong, not the game.* It measured wall-clock time since the last **committed move**,
+and every input to a legitimate move changed this session: option B's ceiling is the configured ply
+(`think time × .86`, measured 22 s and 53 s slices), the search is TypeScript **on the main thread**, so
+`Parallel games` lanes interleave and a healthy move costs a multiple of its own slice, and paused time
+and background-tab time (where the browser throttles the search's own yields) were indistinguishable
+from a hang. So the one number that decides a technical draw was a constant unrelated to how long a move
+is actually allowed to take.
+
+*The fix — the watchdog now measures silence, not slowness.*
+- `PlayOptions.onActivity` (arena) → `DecideOptions.onActivity` (bot) → `TacticalSearchOptions.onActivity`
+  → `MaterialSearchOptions.onActivity`. It fires once before each decision (book lookup, cold worker and
+  the search are one continuous "no move yet" gap) and then from inside the search: option B's
+  `visit()` (the existing 1024-node checkpoint) and option A's `checkpoint()`.
+- `useRunners.ts` accumulates `silenceMs` instead of comparing against `lastMoveAt`, re-arms on `onMove`
+  **and** `onActivity`, and does not count time while the run is paused or `document.hidden`. A genuine
+  hang still trips; a slow move cannot.
+- The failure message is now `no move or search activity for Ns`, so the next report says which clock
+  fired.
+
+Measured with `test-artifacts/heartbeat-probe.ts` (12 s slice, d12, breadth 100, Qxh5 position):
+
+| run | move time | beats | worst silent gap |
+| --- | --- | --- | --- |
+| B, one lane | 12 169 ms | 11 171 | **19 ms** |
+| A, one lane | 11 073 ms | 709 | **26 ms** |
+| B, two lanes | 12 221 / 12 448 ms | ~8 000 each | **114 / 89 ms** |
+
+114 ms against a 60 s limit is a 500× margin, so the limit can stay where it is (120 s ÷ speed) and still
+only fire on a game that has genuinely stopped. Both engines beat from the checkpoint they already run:
+option B at its 1024-node visit, option A once per 8 ms yield (`checkpoint`) — *not* per node, which would
+be ~1 M no-op calls in 12 s for no extra information. Option A's depths at 11 s are unchanged.
+
+Tests: `tests/material.ts` (the gate reports beats), `tests/tactics.ts` (option A reports beats),
+`tests/smoke.ts` (`playGame` arms the watchdog for every decision). Browser regression
+`test-artifacts/gauntlet-pause.mjs`: gauntlet at 4× (stall limit 30 s), pause for 35 s after move 1,
+resume → DONE 2 of 2 with no `technical` record.
+
+**Follow-up worth considering:** the same heartbeat is what a future "the search is taking 40 s, show it
+in the panel" heartbeat would read, and `gameStallLimitMs` is now only a last resort — it no longer needs
+to be tuned when budgets change.
+
+## Earlier focus (2026-12-04, option B — the material gate)
 
 **The bot builder now has two tactical engines, and a saved profile can be either.** `tuning.tacticalEngine`
 is `'A'` (the selective search, unchanged) or `'B'` (new, the material gate). A profile saved before the

@@ -88,6 +88,10 @@ clearTimeout(timer);
 assert.ok(interrupted.interrupted && cancel);
 assert.ok(interrupted.elapsedMs < 500, `Search took ${interrupted.elapsedMs} ms to honor cancellation`);
 assert.ok(middle.moves().includes(interrupted.chosen.san));
+// A long search reports that it is alive, so a tournament watchdog re-arms instead of calling it stuck.
+let aBeats = 0;
+await runSelectiveTacticalSearch(middle, [], attacker, { budgetMs: 900, onActivity: () => { aBeats += 1; } });
+assert.ok(aBeats > 1, `option A reported ${aBeats} activity beats while it searched`);
 
 // Roots the search never reached carry no verdict, and a repetition of a real game position is not
 // mistaken for progress.

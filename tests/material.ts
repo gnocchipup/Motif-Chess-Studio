@@ -183,6 +183,13 @@ async function main() {
     () => runMaterialGate(new Chess(QHX5), [], botWith({}), { budgetMs: 500, shouldAbort: () => true }),
     /Search cancelled/,
   );
+  // A search that is still working must say so: the tournament's stall watchdog re-arms on these beats
+  // instead of adjudicating a game whose 12-ply gate is merely slow (the reported "no move for 60s").
+  let beats = 0;
+  const beating = await runMaterialGate(new Chess(QHX5), [], botWith({ tacticalDepth: 6 }), {
+    budgetMs: 400, deterministic: true, onActivity: () => { beats += 1; },
+  });
+  assert.ok(beats > 1, `the gate reported ${beats} activity beats while it searched (${beating.summaryNote})`);
 
   // ---------------------------------------------------------------- 8. persistence / migration
   const [starter] = starterBots('book');
