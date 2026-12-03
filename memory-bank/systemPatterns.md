@@ -74,6 +74,21 @@ memory-bank/              # this documentation
 - **Exemptions:** the Stockfish first choice (rank 0) and mate-in-one are never rejected; exempt roots
   carry `exempt: true`, `materialLoss: 0`, and `chooseBandCandidate` never applies its material tier to
   them (that is what keeps a legitimate sacrifice alive). No engine pass ⇒ no exemption.
+- **Gate ≠ rank.** The verdicts (`safe`, `materialLoss`, `loss`, `gain`, `missed`, `allowsMate`) are pure
+  material; the number selection sees is
+  `tacticalScore = material + clamp(progress, ±1.5) − repetitionPenalty`, with `progress` measured from
+  the static eval (`variation.staticAfter`) and weighted 1 when the survivors' material spread ≤ 1 pawn,
+  0.3 otherwise. `variation.materialScore` keeps the raw gate number. A proven mate restricts the pool to
+  the mating roots, so the ±20 clamp in `combinedScore` / the saturating win% curve cannot tie a non-mate
+  with a forced mate.
+- **`staticAfter` is the side-to-move POV.** `tacticalStatic` scores for the side to move, and after our
+  move that is the opponent, so our own evaluation is its negation:
+  `progress = (−staticAfter − rootStatic)`. **Known issue:** option A's `progressOf` and its frontier
+  "quiet progress" slot use `staticAfter − rootStatic` and sort by `staticAfter`, i.e. the same inversion;
+  A survives because its search score carries the endgame terms. Do not copy A's sign.
+- **Repetition guard** (B only, A has `REPEAT_PENALTY`/`backtracks`/contempt): a position already seen
+  costs 1.2 rank pawns, a claimable-draw repetition costs `max(3, materialAhead)` when winning and 0 when
+  not, and undoing the opponent's last move costs 0.5.
 - Two passes: a shallow screen at `min(ply − 1, 3)` for every gated root (the 3-4 ply nonsense catch),
   then a **global** iterative deepening — one pass per depth over all survivors — so a candidate cannot
   eat the clock and the reported depth is one the whole cohort reached. The move note reports the reached

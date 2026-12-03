@@ -48,7 +48,10 @@ Playwright output goes to `test-artifacts/` (gitignored).
   (a 53 s slice completes 12/12 plies, `GATE_SAFETY_MS` is the only absolute ceiling, a 3+2 slice and
   option A's 12 s cap are unchanged), nonsense gating (Qc2 gated, material-neutral Rf4 kept),
   attack/defense thresholds, Stockfish exemption, mate-in-one, cancellation, and the legacy → A /
-  new → B migration plus the `maxThinkSeconds` pacing cap (default 1200, clamped 1–3600).
+  new → B migration plus the `maxThinkSeconds` pacing cap (default 1200, clamped 1–3600), and the
+  endgame-conversion regressions: the reported `mbot_hikaru_v2` threefold draw now mates with zero
+  repeated positions, K+R vs K ranks by the static plan, the `Rh2…Rh1` shuttle is penalised, and
+  `repetitionPenalty` is unit-tested.
 - `tests/features2.ts` — premove resolution, **search-ply breadth curve**, **long-clock search budget**
   (11 s buys a bigger `maxNodes` and a deeper plan; a 200 ms cap is unchanged), arena pairing,
   Lichess/Chess.com API filters, 3-ply rollouts, legacy bot migration.

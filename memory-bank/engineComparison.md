@@ -84,6 +84,10 @@ cheap, decisive "does this move hang material in the next 3-4 plies?" A bot on B
 piece; a bot on A will calculate positional refutations B cannot see (28.Rf4/…Qd5 is the canonical
 example — the material engine rates Rf4 at material parity through six plies).
 
+Mate claims audited on a real endgame (the `mbot_hikaru_v2` threefold position): 15 root moves, every
+mate score cross-checked against a brute-force mate search — **0 mismatches**. The engine's `-MATE + ply`
+is trustworthy at depth 5, which is what lets the gate's proven-mate pool replace A's `proveMate` there.
+
 ## Ported: transposition table + null-move pruning
 
 Implemented in `negamax` (2026-12-03) with three deliberate safety rules:

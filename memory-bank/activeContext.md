@@ -46,6 +46,34 @@ middlegame stop at d11 and held the full-width run to d9. Full width remains the
 a 12-ply promise even with a minute: it spent the whole 53 s slice and reached 10. Nothing changes on a
 short clock — the `< 4.5 s` branch is byte-identical.
 
+**Same day — the gate now ranks on a plan, and the circling is gone.** A reported gauntlet game
+(`mbot_hikaru_v2` vs `mbot_fh2411`, 2026-12-03) drew by threefold from a completely won rook ending:
+`93.Rb7 … 100.Rg7+`, White up R + a6/b6/f6/e3 against a bare king. The cause was structural — every move
+is materially equal (+5), `moveSalience` pays **+1.45 for any check**, and B's progress was a style-only
+`±0.8` term — and B had **no repetition guard at all**, while the material engine has no repetition,
+50-move or insufficient-material detection to inherit.
+
+- `materialGate.ts` now separates **gate** from **rank**: `safety`/`loss`/`gain`/`missed` stay pure
+  material; `tacticalScore` (and `combinedScore`) become
+  `material + clamp(progress, ±1.5) − repetitionPenalty`, where `progress` is the static-eval change and
+  its weight is 1 when the survivors' material spread ≤ 1 pawn and 0.3 otherwise. `variation.materialScore`
+  keeps the raw gate number for reviews and tests.
+- `repetitionPenalty(seen, undoLastMove, materialAhead)` (exported): `≥2` occurrences → `max(3, ahead)`
+  when winning and `0` when not; `1` → 1.2; undoing the opponent's last move → 0.5.
+- A **proven mate** now restricts the pool to mating roots (A's `provenRoot` rule): the ±20 clamp in
+  `combinedScore` and the saturating win% curve were letting a non-mate tie with a forced mate.
+- **Sign bug found and fixed in B:** `tacticalStatic` returns the score **from the side to move**, and
+  after our move that is the opponent, so `progress = (−staticAfter − rootStatic)`. Option A's own
+  `progressOf` / frontier "quiet progress" heuristics have the *same inversion*; that is **deferred by
+  decision** (2026-12-04): A still has broader tactical gaps and its future is undecided, B is the forward
+  path for new bots. If A is ever revived, fix its sign with a measurement harness first — its endgame
+  tests are tuned around the current behaviour.
+
+Measured: the game position with its real repetition history now plays `Kf2` (a proven mate in 2 — the
+audit confirms the engine's mate claims: 15 root moves, **0 mismatches** against a brute-force mate
+search), and a 12-ply self-play converts `Kf2 Kh8 Kg3 Kg8 Kh4 Kh8 Kg5 Kg8 Kh6 Kh8 Rb8#` with **zero
+repeated positions**. K+R vs K ranks by the plan, and the classic `Rh2 … Rh1` shuttle is penalised.
+
 **The limitation that matters:** `28.Rf4??` is refuted by `…Qd5`, which the material engine rates as
 material **parity** through six plies, so option B keeps that move while option A's search rejects it.
 B is a nonsense filter, not a replacement for positional calculation — the README says so explicitly,

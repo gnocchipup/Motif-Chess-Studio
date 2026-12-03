@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { MaterialEngine, MATERIAL_MATE } from '../src/lib/materialEngine';
 import {
   computeMaterialGateBudget, GATE_SAFETY_MS, materialPlyOf, materialQuiescenceWidth, materialRootWidth,
-  materialWidthAtPly, meanMaterialWidth, runMaterialGate,
+  materialWidthAtPly, meanMaterialWidth, repetitionPenalty, runMaterialGate,
 } from '../src/lib/materialGate';
 import { computeSearchBudget } from '../src/lib/tactics';
 import { normalizeBot, starterBots } from '../src/lib/storage';
@@ -136,7 +136,7 @@ async function main() {
   const referenceRoot = reference.rootMoves().find((root) => root.uci === 'd1h5');
   assert.ok(referenceRoot);
   const referenceScore = await reference.scoreRoot(referenceRoot.word, { maxDepth: 4, deadline: Date.now() + 5000, shuffle: false });
-  assert.equal(qxh5?.tacticalScore, (referenceScore?.score ?? 0) / 100);
+  assert.equal(qxh5?.materialScore, (referenceScore?.score ?? 0) / 100);
 
   // A long pacing slice lets the gate finish the twelve plies it was asked for — that is the point of
   // removing the 12 s constant. Measured ~9 s, so the suite can afford this one slow case.
@@ -209,7 +209,54 @@ async function main() {
   assert.equal(first.chosen.san, second.chosen.san);
   assert.equal(first.summaryNote, second.summaryNote);
 
-  console.log('Material gate tests passed: port fidelity, breadth mapping, clock-derived budget (12-ply completion + 120 s net), nonsense gating, attack/defense thresholds, SF exemption, mates, cancellation, migration, pacing cap.');
+  // ---------------------------------------------------------------- 9. endgame conversion
+  // The 2026-12-03 gauntlet game (mbot_hikaru_v2 vs mbot_fh2411) shuffled 93.Rb7 … 100.Rg7+ into a
+  // threefold draw: White had a rook and three pawns for a bare king, every move was materially equal,
+  // and the checks were the only thing style could see. This is that exact position with the game's own
+  // repetition history loaded.
+  const LOOP_START = '7k/R7/PP3P2/8/4p3/4P3/8/4K3 w - - 7 93';
+  const LOOP_TAIL = ['Rb7', 'Kg8', 'Rg7+', 'Kh8', 'Rc7', 'Kg8', 'Rg7+', 'Kh8', 'Rd7', 'Kg8', 'Ra7', 'Kh8', 'Rb7', 'Kg8'];
+  const loopBoard = new Chess(LOOP_START);
+  for (const san of LOOP_TAIL) assert.ok(loopBoard.move(san), `replay ${san}`);
+  const conversion = await runMaterialGate(loopBoard, [], botWith({ tacticalDepth: 6 }), { budgetMs: 2000, deterministic: true, remainingClockMs: 52000 });
+  assert.notEqual(conversion.chosen.san, 'Rg7+', 'the move that sealed the draw must not be repeated');
+  assert.equal(conversion.verifiedMate, true, 'the forced mate the game missed is found');
+
+  // A deterministic self-play from that position must finish in checkmate, with no repeated position.
+  const play = new Chess(LOOP_START);
+  for (const san of LOOP_TAIL) play.move(san);
+  const positionKey = (board: Chess) => board.fen().split(' ').slice(0, 4).join(' ');
+  const seen = new Map<string, number>([[positionKey(play), 1]]);
+  const line: string[] = [];
+  for (let ply = 0; ply < 14 && !play.isGameOver(); ply++) {
+    const step = await runMaterialGate(play, [], botWith({ tacticalDepth: 6 }), { budgetMs: 1200, deterministic: true, remainingClockMs: 52000 });
+    play.move(step.chosen);
+    line.push(step.chosen.san);
+    seen.set(positionKey(play), (seen.get(positionKey(play)) ?? 0) + 1);
+  }
+  assert.equal(play.isCheckmate(), true, `the won endgame must convert, played ${line.join(' ')}`);
+  assert.ok([...seen.values()].every((count) => count === 1), 'no position may repeat while converting');
+
+  // A mate-free won endgame (K+R vs K): the plan decides, not the shuffle style. `staticAfter` is from
+  // the side to move after the move (the opponent), so our own evaluation is its negation.
+  const progressGate = await runMaterialGate(new Chess('8/8/8/4k3/8/8/4K3/7R w - - 0 1'), [], botWith({ tacticalDepth: 6 }), { budgetMs: 1200, deterministic: true });
+  const ours = progressGate.variations.map((variation) => -(variation.staticAfter ?? 0)).sort((a, b) => a - b);
+  const median = ours[Math.floor(ours.length / 2)];
+  assert.ok(-(progressGate.chosenVariation.staticAfter ?? 0) >= median, 'a level-material endgame is ranked by the plan');
+
+  // Repeating a position that already occurred while winning is penalised (the classic rook shuttle).
+  const shuttle = new Chess('8/8/8/4k3/8/8/4K3/7R w - - 0 1');
+  for (const san of ['Rh2', 'Ke6', 'Rh1', 'Ke5']) assert.ok(shuttle.move(san), `replay ${san}`);
+  const shuttleGate = await runMaterialGate(shuttle, [], botWith({ tacticalDepth: 6 }), { budgetMs: 1200, deterministic: true });
+  assert.notEqual(shuttleGate.chosen.san, 'Rh2', 'returning to a seen position is penalised while winning');
+  // The guard itself: a claimable draw while winning is punished, a losing bot may repeat happily.
+  assert.equal(repetitionPenalty(0, false, 5), 0);
+  assert.equal(repetitionPenalty(0, true, 5), 0.5);
+  assert.equal(repetitionPenalty(1, false, 5), 1.2);
+  assert.equal(repetitionPenalty(2, false, 5), 5);
+  assert.equal(repetitionPenalty(2, false, -3), 0);
+
+  console.log('Material gate tests passed: port fidelity, breadth mapping, clock-derived budget (12-ply completion + 120 s net), nonsense gating, attack/defense thresholds, SF exemption, mates, cancellation, migration, pacing cap, and endgame conversion (the reported threefold draw now mates).');
 }
 
 await main();

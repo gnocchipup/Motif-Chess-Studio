@@ -46,6 +46,23 @@ const uciOf = (move: Pick<Move, 'from' | 'to' | 'promotion'>) => `${move.from}${
 /** Mate is written as a pawn score far outside any real material swing, for ranking only. */
 const MATE_PAWNS = 100;
 
+/** Position identity without clocks — the unit a repetition is judged in. */
+const positionKey = (fen: string) => fen.trim().split(/\s+/).slice(0, 4).join(' ');
+
+/**
+ * Option A penalises shuffling three ways (`REPEAT_PENALTY`, a `backtracks` priority loss and draw
+ * contempt). The material engine has no repetition, 50-move or insufficient-material detection at all,
+ * so option B has to guard itself. Returns a penalty in rank pawns.
+ *
+ * `materialAhead` is the searched material after the move from the mover's side: a repetition only hurts
+ * when the bot is winning. A bot that is behind is happy to repeat.
+ */
+export function repetitionPenalty(seenCount: number, undoLastMove: boolean, materialAhead: number): number {
+  if (seenCount >= 2) return materialAhead >= 1 ? Math.max(3, materialAhead) : 0;
+  if (seenCount >= 1) return 1.2;
+  return undoLastMove ? 0.5 : 0;
+}
+
 export type MaterialGateBudget = {
   /** Plies the gate is allowed to see, including the bot's own move. */
   ply: number;
@@ -377,7 +394,18 @@ export async function runMaterialGate(
   const complexity = forcingComplexity(legal.filter(isForcingMove).length, legal.length);
   const timePressure = timePressureOf(options.remainingClockMs, tuning);
 
-  type Judged = { entry: GateEntry; variation: TacticalVariation; safe: boolean; loss: number; gain: number; missed: number };
+  type Judged = {
+    entry: GateEntry;
+    variation: TacticalVariation;
+    safe: boolean;
+    loss: number;
+    gain: number;
+    missed: number;
+    /** The position this move reaches, without clocks (for the repetition guard). */
+    afterKey: string;
+    /** Material (pawns, mover POV) plus progress minus repetition: what selection ranks on. */
+    rankScore: number;
+  };
   const judged: Judged[] = [];
   for (const entry of examined) {
     const variation = freshVariation(entry.move);
@@ -386,6 +414,7 @@ export async function runMaterialGate(
     variation.examined = true;
     variation.examinedDepth = Math.min(budget.ply, entry.depth + 1);
     variation.tacticalScore = entry.score;
+    variation.materialScore = entry.score;
     variation.attackHint = Math.max(0, entry.score - parity);
     variation.staticAfter = staticAfterOf(entry.move.after);
     variation.salienceScore = moveSalience(board, entry.move, options.previousMove);
@@ -413,12 +442,6 @@ export async function runMaterialGate(
     // verdict can never discard a good positional move.
     const rejectedAttack = attackGate && decisiveWin && !isExempt && !allowsMate && entry.mate !== 1 && missed > missThreshold;
     const safe = isExempt || !(rejectedDefense || rejectedAttack);
-    const progress = clamp(((variation.staticAfter ?? rootStatic) - rootStatic) * 0.8, -0.5, 0.8);
-    const rank = rankOf(entry.uci);
-    const rankBonus = (rank === undefined ? 0 : 1.25 / (1 + rank * .19)) * sfW;
-    variation.combinedScore = variation.motifScore * motifW + variation.salienceScore * .38
-      + clamp(entry.score, -20, 20) * (.55 + attack * .64 + guard * .38)
-      + rankBonus + clamp(gain * attack * .09, 0, .62) + progress;
     variation.exempt = isExempt;
     const replySan = variation.pv[1];
     variation.safety = {
@@ -429,16 +452,56 @@ export async function runMaterialGate(
         : rejectedDefense ? `loses ${loss.toFixed(2)} material${replySan ? ` after ${replySan}` : ''}`
         : `misses ${missed.toFixed(2)} material${replySan ? ` by ${replySan}` : ''}`,
     };
-    judged.push({ entry, variation, safe, loss, gain, missed });
+    judged.push({ entry, variation, safe, loss, gain, missed, afterKey: positionKey(entry.move.after), rankScore: entry.score });
+  }
+
+  // Rank, never gate, on the plan. `staticAfter` is material + activity + the phase-scaled endgame terms
+  // (passers, king centralisation, enemy-king edge distance, mop-up) — the same quantity option A
+  // evaluates at its leaves. When material already separates the candidates it only nudges (0.3x); when
+  // every move is materially equal — a won endgame — it is the only gradient there is, which is exactly
+  // the difference between converting and shuffling.
+  const repeatCounts = new Map<string, number>();
+  const history = board.history({ verbose: true });
+  for (const past of history) {
+    const key = positionKey(past.before);
+    repeatCounts.set(key, (repeatCounts.get(key) ?? 0) + 1);
+  }
+  const currentKey = positionKey(fen);
+  repeatCounts.set(currentKey, (repeatCounts.get(currentKey) ?? 0) + 1);
+  // The position two plies ago: recreating it is undoing the opponent's last move, the classic shuffle.
+  const undoKey = history.length ? positionKey(history[history.length - 1].before) : undefined;
+
+  const survivorScores = judged.filter((item) => item.safe).map((item) => item.entry.score);
+  const spread = survivorScores.length > 1 ? Math.max(...survivorScores) - Math.min(...survivorScores) : 0;
+  const progressWeight = spread <= 1 ? 1 : 0.3;
+  for (const item of judged) {
+    // `tacticalStatic` scores the position from the *side to move*, and after our move that is the
+    // opponent — so our own evaluation after the move is its negation, while `rootStatic` is ours.
+    // Getting this backwards would reward giving activity away, which is exactly the circling bug.
+    const after = item.variation.staticAfter;
+    const progress = after === undefined ? 0 : clamp((-after - rootStatic) * progressWeight, -1.5, 1.5);
+    const repeat = repetitionPenalty(repeatCounts.get(item.afterKey) ?? 0, item.afterKey === undoKey, item.entry.score);
+    item.rankScore = item.entry.score + progress - repeat;
+    item.variation.tacticalScore = item.rankScore;
+    const rank = rankOf(item.entry.uci);
+    const rankBonus = (rank === undefined ? 0 : 1.25 / (1 + rank * .19)) * sfW;
+    item.variation.combinedScore = item.variation.motifScore * motifW + item.variation.salienceScore * .38
+      + clamp(item.rankScore, -20, 20) * (.55 + attack * .64 + guard * .38)
+      + rankBonus + clamp(item.gain * attack * .09, 0, .62);
   }
 
   const survivors = judged.filter((item) => item.safe);
+  // A mate the gate actually proved outranks any material score (option A does the same with
+  // `provenRoot`). Without this the ±20 clamp in `combinedScore` — and the saturating win% curve in the
+  // band sampler — let a non-mating move tie with a proven mate.
+  const mating = survivors.filter((item) => item.entry.mate === 1);
   // If every move lost material, keep the least-bad one (A's "best material" fallback) so the bot still
   // has something to play instead of throwing.
-  const pool = survivors.length ? survivors : [judged.reduce((a, b) => (b.loss < a.loss ? b : a))];
-  const progressOf = (item: Judged) => clamp(((item.variation.staticAfter ?? rootStatic) - rootStatic) * 0.8, -0.5, 0.8);
+  const pool = mating.length ? mating
+    : survivors.length ? survivors
+    : [judged.reduce((a, b) => (b.loss < a.loss ? b : a))];
   const styleOf = (item: Judged) => item.variation.motifScore * motifW + item.variation.salienceScore * .38
-    + clamp(item.gain * attack * .09, 0, .62) + progressOf(item);
+    + clamp(item.gain * attack * .09, 0, .62);
   const variations = judged.map((item) => item.variation);
 
   let chosen: TacticalVariation;

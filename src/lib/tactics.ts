@@ -35,6 +35,12 @@ export type TacticalVariation = {
   quality?: { band: QualityBand; loss: number };
   /** Option B: the engine's first choice is exempt from the material gate (a sacrifice is not a blunder). */
   exempt?: boolean;
+  /**
+   * Option B: the material the gate measured for this move (pawns, mover POV) — the number the
+   * defense/attack verdicts are made from. `tacticalScore` can differ: it also carries the plan
+   * (static progress) and any repetition penalty that selection ranks on.
+   */
+  materialScore?: number;
   pv: string[];
   replyTree: { replySan: string; score: number; line: string[] }[];
   safety: {

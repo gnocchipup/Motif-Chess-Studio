@@ -32,10 +32,13 @@ no backend, no account, no server-side runtime and no remote database.
    move into a Lichess win% band. **B** is a material gate: a material-only 0x88 search (a port of
    Chess-Analysis-Lite) that discards any candidate whose searched material outcome is worse than the
    bot's defensive tolerance, and (at high attack awareness) any candidate that walks past a decisive
-   material win — with the Stockfish first choice never gated, so legitimate sacrifices survive. Either
-   way the bot samples a band from the target player's measured mix, so blunders are bounded, reproduce
-   a measured rate, and are never random: a move that allows mate is excluded while any alternative
-   exists, and the blunder band is gated by the blunder guard, the blunder-realism slider and the clock.
+   material win — with the Stockfish first choice never gated, so legitimate sacrifices survive. A proven
+   mate outranks everything, and B ranks the survivors by material **plus** the static plan (passers, king
+   activity, mop-up) whenever material is level, with a repetition guard, so a won endgame converts
+   instead of shuffling. Either way the bot samples a band from the target player's measured mix, so
+   blunders are bounded, reproduce a measured rate, and are never random: a move that allows mate is
+   excluded while any alternative exists, and the blunder band is gated by the blunder guard, the
+   blunder-realism slider and the clock.
 6. **Deterministic, testable core.** All decision logic is plain TypeScript under `src/lib/` with
    `tsx` unit suites and Playwright browser suites; no logic depends on React to be testable.
 
