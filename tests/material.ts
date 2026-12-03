@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import { MaterialEngine, MATERIAL_MATE } from '../src/lib/materialEngine';
 import {
-  computeMaterialGateBudget, materialPlyOf, materialQuiescenceWidth, materialRootWidth,
+  computeMaterialGateBudget, GATE_SAFETY_MS, materialPlyOf, materialQuiescenceWidth, materialRootWidth,
   materialWidthAtPly, meanMaterialWidth, runMaterialGate,
 } from '../src/lib/materialGate';
+import { computeSearchBudget } from '../src/lib/tactics';
 import { normalizeBot, starterBots } from '../src/lib/storage';
 import { DEFAULT_TUNING, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BotProfile } from '../src/lib/types';
 
@@ -97,14 +98,19 @@ async function main() {
   assert.ok(materialWidthAtPly(lowTuning, 8, MAX_MATERIAL_PLY) < materialWidthAtPly(midTuning, 8, MAX_MATERIAL_PLY));
   assert.ok(materialWidthAtPly(midTuning, 8, MAX_MATERIAL_PLY) < materialWidthAtPly(allHigh, 8, MAX_MATERIAL_PLY));
 
-  // ---------------------------------------------------------------- 3. the budget follows the clock
+  // ---------------------------------------------------------------- 3. the budget follows the clock, not a 12 s constant
   const board = new Chess(QHX5);
   const legal = board.moves({ verbose: true });
-  const slow = computeMaterialGateBudget(board, botWith(wide), legal, { remainingClockMs: 900000, budgetMs: 12000 });
-  const fast = computeMaterialGateBudget(board, botWith(wide), legal, { remainingClockMs: 30000, budgetMs: 12000 });
-  assert.equal(slow.budgetMs, 12000, 'a 15+10 clock gets the full gate budget');
+  const slow = computeMaterialGateBudget(board, botWith(wide), legal, { remainingClockMs: 900000, budgetMs: 60000 });
+  assert.equal(slow.budgetMs, 60000, 'a slow game hands the gate the whole pacing slice');
+  const fast = computeMaterialGateBudget(board, botWith(wide), legal, { remainingClockMs: 30000, budgetMs: 60000 });
   assert.ok(fast.budgetMs < slow.budgetMs, 'a short clock gets less');
   assert.equal(computeMaterialGateBudget(board, botWith(wide), legal, { remainingClockMs: 60000, budgetMs: 200 }).budgetMs, 200);
+  assert.equal(computeMaterialGateBudget(board, botWith(wide), legal, { remainingClockMs: 60000, budgetMs: 2600 }).budgetMs, 2600, 'a 3+2 slice is unchanged');
+  assert.equal(computeMaterialGateBudget(board, botWith(wide), legal, { remainingClockMs: 900000, budgetMs: 999999 }).budgetMs, GATE_SAFETY_MS, 'the safety net is the only absolute ceiling');
+  // Option A is deliberately untouched: it keeps its own 12 s cap.
+  const startBoard = new Chess(START);
+  assert.equal(computeSearchBudget(startBoard, botWith({}), startBoard.moves({ verbose: true }), { remainingClockMs: 900000, budgetMs: 60000 }).budgetMs, 12000);
 
   // ---------------------------------------------------------------- 4. gating the nonsense move
   const gate = await runMaterialGate(board, [], botWith({ ...wide, tacticalDepth: 5 }), { budgetMs: 900, deterministic: true });
@@ -131,6 +137,12 @@ async function main() {
   assert.ok(referenceRoot);
   const referenceScore = await reference.scoreRoot(referenceRoot.word, { maxDepth: 4, deadline: Date.now() + 5000, shuffle: false });
   assert.equal(qxh5?.tacticalScore, (referenceScore?.score ?? 0) / 100);
+
+  // A long pacing slice lets the gate finish the twelve plies it was asked for — that is the point of
+  // removing the 12 s constant. Measured ~9 s, so the suite can afford this one slow case.
+  const deep = await runMaterialGate(new Chess(QHX5), [], botWith({ tacticalDepth: MAX_MATERIAL_PLY }), { budgetMs: 45000, deterministic: true });
+  assert.equal(deep.effectiveDepth, MAX_MATERIAL_PLY);
+  assert.equal(deep.completedDepth, MAX_MATERIAL_PLY, 'a slow game completes all twelve plies at default breadth');
 
   // ---------------------------------------------------------------- 5. defense tolerance
   // Ba5 gives up two pawns: outside a careless bot's tolerance (4.5), inside the default 1.8.
@@ -183,6 +195,13 @@ async function main() {
   assert.equal(deepB.tuning.tacticalDepth, MAX_MATERIAL_PLY);
   const deepA = normalizeBot({ ...starter, tuning: { ...starter.tuning, tacticalEngine: 'A', tacticalDepth: 12 } });
   assert.equal(deepA.tuning.tacticalDepth, MAX_TACTICAL_DEPTH, 'option A keeps its 11-ply ceiling');
+  // MAX THINK is a pacing cap: 20 minutes by default, clamped to something finite so a backup cannot
+  // carry nonsense into `thinkTimeMs`.
+  assert.equal(normalizeBot({ ...starter, tuning: { ...starter.tuning, maxThinkSeconds: 5000 } }).tuning.maxThinkSeconds, 3600);
+  assert.equal(normalizeBot({ ...starter, tuning: { ...starter.tuning, maxThinkSeconds: 90 } }).tuning.maxThinkSeconds, 90);
+  const noThinkCap = structuredClone(starter) as unknown as { tuning: Record<string, unknown> };
+  delete noThinkCap.tuning.maxThinkSeconds;
+  assert.equal(normalizeBot(noThinkCap as unknown as BotProfile).tuning.maxThinkSeconds, 1200, 'the pacing cap defaults to 1200 s');
 
   // Deterministic replay: same position, same choice and note.
   const first = await runMaterialGate(new Chess(QHX5), [], botWith({ ...wide, tacticalDepth: 5 }), { budgetMs: 900, deterministic: true });
@@ -190,7 +209,7 @@ async function main() {
   assert.equal(first.chosen.san, second.chosen.san);
   assert.equal(first.summaryNote, second.summaryNote);
 
-  console.log('Material gate tests passed: port fidelity, breadth mapping, clock budget, nonsense gating, attack/defense thresholds, SF exemption, mates, cancellation, migration.');
+  console.log('Material gate tests passed: port fidelity, breadth mapping, clock-derived budget (12-ply completion + 120 s net), nonsense gating, attack/defense thresholds, SF exemption, mates, cancellation, migration, pacing cap.');
 }
 
 await main();

@@ -44,9 +44,11 @@ Playwright output goes to `test-artifacts/` (gitignored).
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
 - `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),
-  breadth mapping (100 = Infinity / no pruning, monotone widths, 12-ply ceiling), clock budget,
-  nonsense gating (Qc2 gated, material-neutral Rf4 kept), attack/defense thresholds, Stockfish
-  exemption, mate-in-one, cancellation, and the legacy → A / new → B migration.
+  breadth mapping (100 = Infinity / no pruning, monotone widths, 12-ply ceiling), the clock-derived budget
+  (a 53 s slice completes 12/12 plies, `GATE_SAFETY_MS` is the only absolute ceiling, a 3+2 slice and
+  option A's 12 s cap are unchanged), nonsense gating (Qc2 gated, material-neutral Rf4 kept),
+  attack/defense thresholds, Stockfish exemption, mate-in-one, cancellation, and the legacy → A /
+  new → B migration plus the `maxThinkSeconds` pacing cap (default 1200, clamped 1–3600).
 - `tests/features2.ts` — premove resolution, **search-ply breadth curve**, **long-clock search budget**
   (11 s buys a bigger `maxNodes` and a deeper plan; a 200 ms cap is unchanged), arena pairing,
   Lichess/Chess.com API filters, 3-ply rollouts, legacy bot migration.

@@ -26,21 +26,25 @@ B. `bot.ts`, `PuzzleCheck`, calibration and the puzzle suite all go through `run
 - Search shape: a shallow screen at `min(ply−1, 3)` for every gated root, then a **global** iterative
   deepening (one pass per depth over all survivors) so candidates stay comparable and the clock cannot be
   eaten by one root. The note reports the reached depth, never the ceiling.
+- **The ceiling is the configured ply, not 12 s** (`GATE_SAFETY_MS = 120 s` is only a net). Option A keeps
+  `LONG_SEARCH_MS = 12 s`. `MAX THINK` (`maxThinkSeconds`) is now purely the human-pacing cap: default
+  **1200 s** (raised from 12), clamped 1–3600 in `normalizeBot` and in the builder field.
 
 **Measured through `decideBotMove` (no Stockfish pass, deterministic, Node on this machine)**
 
 | position | settings | wall | reached | nodes | move |
 | --- | --- | --- | --- | --- | --- |
+| 28.Qxh5 FEN | d12, default 65, 30/G slice (53 s) | 8.9 s | **12/12** | 6.2 M | Bb4+ |
+| middlegame | d12, default 65, 30/G slice (53 s) | 22.0 s | **12/12** | 16.9 M | Qb1 |
+| start | d12, default 65, 30/G slice (53 s) | 2.0 s | 12/12 | 1.5 M | Na3 |
+| 28.Qxh5 FEN | d12, default 65, 3+2 slice (2.6 s) | 2.7 s | 11/12 | 2.0 M | Rxf6 |
+| 28.Qxh5 FEN | d12, **all breadth 100**, 30/G slice | 53.4 s | 10/12 | 47.6 M | Qxh5 |
 | 28.Qxh5 FEN | d5, all breadth 100 | 365 ms | 5/5 | 304 k | Qxh5 (avoided Qc2: loses 9) |
-| 28.Qxh5 FEN | d12, all 100, 15+10 | 12.2 s | 9/12 | 11.4 M | Qxh5 |
-| 28.Qxh5 FEN | d12, default 65, 15+10 | 9.0 s | **12/12** | 6.2 M | Bb4+ |
-| start | d12, default 65, 15+10 | 2.1 s | 12/12 | 1.5 M | Na3 |
-| middlegame | d12, default 65, 15+10 | 12.1 s | **11/12** | 7.5 M | Qb1 |
-| 28.Qxh5 FEN | d7, default, 3+2 | 240 ms | 7/7 | 202 k | Bb4+ |
 
-So the "12 plies on a slow clock" claim holds at default breadth (and reaches 9 of 12 even at full
-width); a 3+2 clock still answers in a quarter of a second. The global deepening is what makes the
-middlegame case work: the earlier per-root loop let the first candidate eat the clock and reported d4.
+So a slow clock really does reach the twelve plies at default breadth; the earlier 12 s constant made the
+middlegame stop at d11 and held the full-width run to d9. Full width remains the one setting that is not
+a 12-ply promise even with a minute: it spent the whole 53 s slice and reached 10. Nothing changes on a
+short clock — the `< 4.5 s` branch is byte-identical.
 
 **The limitation that matters:** `28.Rf4??` is refuted by `…Qd5`, which the material engine rates as
 material **parity** through six plies, so option B keeps that move while option A's search rejects it.

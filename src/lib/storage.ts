@@ -75,6 +75,8 @@ export function normalizeBot(bot: BotProfile): BotProfile {
   // Option B's gate searches one ply deeper than option A by design, so the clamp follows the engine.
   const depthCeiling = tuning.tacticalEngine === 'B' ? MAX_MATERIAL_PLY : MAX_TACTICAL_DEPTH;
   tuning.tacticalDepth = Number.isFinite(tuning.tacticalDepth) ? Math.min(depthCeiling, Math.max(1, Math.round(tuning.tacticalDepth))) : DEFAULT_TUNING.tacticalDepth;
+  // MAX THINK is a pacing cap, not a search budget; 20 minutes is the default ("let the clock decide").
+  tuning.maxThinkSeconds = Number.isFinite(tuning.maxThinkSeconds) ? Math.min(3600, Math.max(1, tuning.maxThinkSeconds)) : DEFAULT_TUNING.maxThinkSeconds;
   const qualityKeys: NumericTuningKey[] = ['qualityFidelity', 'qualityShift', 'blunderFidelity'];
   for (const key of qualityKeys) {
     const value = tuning[key];

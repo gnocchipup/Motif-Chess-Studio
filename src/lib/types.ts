@@ -218,7 +218,7 @@ export const DEFAULT_TUNING: BotTuning = {
   depth: 9,
   candidateFilter: 55,
   randomness: 38,
-  maxThinkSeconds: 12,
+  maxThinkSeconds: 1200,
   blunderGuard: 65,
   tacticalDepth: 7,
   tacticalEngine: 'B',

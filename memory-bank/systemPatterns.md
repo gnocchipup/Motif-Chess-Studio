@@ -75,8 +75,15 @@ memory-bank/              # this documentation
   carry `exempt: true`, `materialLoss: 0`, and `chooseBandCandidate` never applies its material tier to
   them (that is what keeps a legitimate sacrifice alive). No engine pass ⇒ no exemption.
 - Two passes: a shallow screen at `min(ply − 1, 3)` for every gated root (the 3-4 ply nonsense catch),
-  then survivors are deepened to `ply − 1` in screen-score order while the clock allows. The move note
-  reports the reached depth (`material d9/12 × ~10`), never the ceiling.
+  then a **global** iterative deepening — one pass per depth over all survivors — so a candidate cannot
+  eat the clock and the reported depth is one the whole cohort reached. The move note reports the reached
+  depth (`material d12/12 × ~10`), never the ceiling.
+- **The ceiling is the configured ply, not a wall-clock constant.** `computeMaterialGateBudget` bounds
+  the gate by the caller's pacing slice (`thinkTime × .86` in live play and in tournaments),
+  `remaining × .22`, `remaining − 30` and `GATE_SAFETY_MS = 120 s` — so a 30 min/G game really does buy
+  twelve plies instead of stopping at 12 s, while the `< 4.5 s` short-clock branch is byte-identical.
+  Option A keeps `LONG_SEARCH_MS = 12 s`; `MAX THINK` (`maxThinkSeconds`, default 1200, clamped 1–3600)
+  is only the human-pacing cap, so it no longer decides how deep either engine searches.
 - **Breadth semantics differ from A:** the four controls keep their names and 1/4/8/horizon anchors,
   but use the gate's own 1..12 skeleton (`breadthAtPly(..., skeleton)`), and **100 means "no pruning"**
   — the reference setting where the verdict equals the unmodified engine. Lower values cap children
@@ -84,12 +91,11 @@ memory-bank/              # this documentation
   `materialQuiescenceWidth` / `meanMaterialWidth` are the single source of that mapping.
 - `normalizeBot` migrates a profile saved without the field to **A** (loading never changes play) and
   clamps `tacticalDepth` to 12 for B, 11 for A. New bots start on B.
-- Measured (Node, this machine): qhx5 FEN, 30 legal moves — d5 all-high 365 ms / 304 k nodes;
-  d12 default breadth 9.0 s, **reaching d12 of 12**; d12 full width 12.2 s, reaching **9 of 12**
-  (honest: full width at 12 plies does not fit a 12 s clock in that position). A quiet middlegame
-  reaches 11 of 12 in 12 s at default breadth, but only after the deepening loop became **global**
-  (one pass per depth over all roots): the per-root version let the first candidate eat the clock and
-  reported d4.
+- Measured (Node, this machine), 30/G-style 53 s pacing slice at default breadth: qhx5 FEN 8.9 s to
+  **12/12**, a quiet middlegame 22.0 s to **12/12**, start 2.0 s to 12/12. A 3+2 slice (2.6 s) still
+  answers in 2.7 s (11/12 on that sharp position). Under the old 12 s constant the middlegame stopped at
+  11 and full width at 9 — that is why the ceiling is now the ply. Full width is still not a 12-ply
+  promise; breadth below 100 is what makes the horizon reliable.
 
 **Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
 `loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,

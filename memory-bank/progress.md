@@ -17,9 +17,11 @@
   **per-ply breadth curve** (root → horizon), a transposition table and null-move pruning. **B** is the
   **material gate**: a material-only 0x88 search (port of Chess-Analysis-Lite) that scores every
   candidate move from the mover's material parity, discards moves that lose material (defense
-  tolerance) or leave a decisive win on the board (attack, at ≥70), never gates the Stockfish first
-  choice, and reaches 12 plies on a slow clock. `tuning.tacticalEngine` persists the choice; old
-  profiles load as A.
+  tolerance) or leave a decisive win on the board (attack, at ≥70), and never gates the Stockfish first
+  choice. B's ceiling is the **configured ply (max 12)**, not a 12 s wall clock — a 30 min/G game
+  completes all twelve plies (`GATE_SAFETY_MS = 120 s` is only a net) — while A keeps `LONG_SEARCH_MS`.
+  `tuning.tacticalEngine` persists the choice (old profiles load as A), and `MAX THINK`
+  (`maxThinkSeconds`, default 1200 s, clamped 1–3600) is now purely the human-pacing cap.
 - **Books:** Polyglot `.bin` read/write, per-bot attachment, folder import, downloads.
 - **Analysis:** Stockfish 19 depth-20 post-game report (ACPL, Lichess accuracy, `?!`/`?`/`??`),
   annotated PGN export, clickable eval/time charts.
@@ -39,7 +41,7 @@
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
-| `tests/material.ts` | pass (option B: perft 20/400/8902 vs chess.js, identical scores at d5, determinism, 100 = no pruning, 12-ply clamp, clock budget, Qc2 gated / Rf4 kept, attack + defense thresholds, SF #1 exemption, mate-in-one, cancellation, legacy → A / new → B, replay determinism) |
+| `tests/material.ts` | pass (option B: perft 20/400/8902 vs chess.js, identical scores at d5, determinism, 100 = no pruning, 12-ply clamp, clock-derived budget — a 53 s slice completes **12/12 plies**, `GATE_SAFETY_MS` is the only absolute ceiling, a 3+2 slice and option A's 12 s cap are byte-identical — Qc2 gated / Rf4 kept, attack + defense thresholds, SF #1 exemption, mate-in-one, cancellation, legacy → A / new → B, `maxThinkSeconds` default 1200 / clamp 3600, replay determinism) |
 | `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |

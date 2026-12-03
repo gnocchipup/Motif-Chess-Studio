@@ -6,7 +6,7 @@ import { phaseOf, QUALITY_BAND_LABEL, timePressureOf } from './playerQuality';
 import { chooseBandCandidate, forcingComplexity, type BandCandidate } from './selection';
 import { MATERIAL, tacticalStatic } from './tacticalGeometry';
 import {
-  breadthAtPly, branchWidthForBreadth, isForcingMove, LONG_SEARCH_MS, measuredLossLookup,
+  breadthAtPly, branchWidthForBreadth, isForcingMove, measuredLossLookup,
   quiescenceWidthForBreadth, rootWidthForBreadth,
   type TacticalSearchOptions, type TacticalSearchResult, type TacticalVariation,
 } from './tactics';
@@ -60,9 +60,19 @@ export function materialPlyOf(tuning: BotProfile['tuning']): number {
 }
 
 /**
- * The clock decides, exactly as it does for option A: the same 12 s ceiling, the same `remaining·0.22`
- * and `remaining − 30` bounds, and the same hard cut under 4.5 s. A 15+10 clock therefore buys depth
- * (it can reach 12 plies); a 3+2 move still returns in a fraction of a second.
+ * Option B's ceiling is the **configured ply**, not a wall-clock constant.
+ *
+ * The caller already hands the gate a pacing slice — `think time × .86` in live play, the same rule in
+ * tournaments — so a long clock buys depth and a short one does not. This number is only a net against
+ * a pathological position: 12 plies of material search should never need two minutes, and if it does the
+ * position is not worth the player's clock. Option A keeps its own `LONG_SEARCH_MS` cap.
+ */
+export const GATE_SAFETY_MS = 120_000;
+
+/**
+ * The clock decides, exactly as it does for option A: `remaining·0.22` and `remaining − 30` bound it,
+ * and the hard cut under 4.5 s is unchanged. What changed for B is that there is no 12 s constant in
+ * the way — a slow game lets the gate finish the plies it was asked for.
  */
 export function computeMaterialGateBudget(
   board: Chess, bot: BotProfile, legal: Move[], options: TacticalSearchOptions,
@@ -72,7 +82,12 @@ export function computeMaterialGateBudget(
   const trouble = Math.max(5, numberOr(bot.tuning.troubleSeconds, DEFAULT_TUNING.troubleSeconds)) * 1000;
   const highComplexity = board.isCheck() || legal.filter(isForcingMove).length >= 4;
   const inTimeTrouble = remaining < trouble;
-  const available = Math.max(0, Math.min(numberOr(options.budgetMs, 420), LONG_SEARCH_MS, remaining * .22, remaining - 30));
+  const available = Math.max(0, Math.min(
+    numberOr(options.budgetMs, 420),
+    remaining * .22,
+    remaining - 30,
+    GATE_SAFETY_MS,
+  ));
   const budgetMs = Math.floor(remaining < 4500
     ? Math.min(available, 110, remaining * .12)
     : available * (inTimeTrouble ? .82 : highComplexity ? 1.08 : 1));
