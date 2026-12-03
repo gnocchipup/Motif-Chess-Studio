@@ -5,8 +5,11 @@ import { fetchChessComGames, fetchLichessGames } from '../src/lib/pgn';
 import { findPremoveMove } from '../src/lib/premove';
 import { rolloutToThreePly } from '../src/lib/motifs';
 import { normalizeBot, starterBots } from '../src/lib/storage';
-import { breadthAtMove, computeSearchBudget } from '../src/lib/tactics';
-import { DEFAULT_TUNING } from '../src/lib/types';
+import {
+  averageBreadth, branchWidthAtPly, breadthAnchorPlies, breadthAtPly, breadthWidthMultiplier,
+  computeSearchBudget, selectBranchChildren,
+} from '../src/lib/tactics';
+import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH } from '../src/lib/types';
 
 async function main() {
   // Premove resolution against the position after the opponent's move.
@@ -15,32 +18,63 @@ async function main() {
   assert.equal(findPremoveMove(legal, { from: 'e4', to: 'e5' })?.san, 'e5');
   assert.equal(findPremoveMove(legal, { from: 'e4', to: 'e6' }), null, 'illegal premove is discarded');
 
-  // Breadth curve interpolates early -> mid-early -> mid-late -> late by fullmove.
-  const curve = { ...DEFAULT_TUNING, breadthEarly: 90, breadthMidEarly: 80, breadthMidLate: 40, breadthLate: 20 };
-  assert.equal(breadthAtMove(curve, 1), 90);
-  assert.equal(breadthAtMove(curve, 16), 80);
-  assert.equal(breadthAtMove(curve, 31), 40);
-  assert.equal(breadthAtMove(curve, 60), 20);
-  assert.equal(breadthAtMove(curve, 23.5), 60);
-  const lateBudget = computeSearchBudget(
-    new Chess('8/8/8/8/8/8/8/K6k w - - 0 50'),
-    { tuning: curve } as never,
-    new Chess('8/8/8/8/8/8/8/K6k w - - 0 50').moves({ verbose: true }),
-    {},
-  );
-  const earlyBudget = computeSearchBudget(
-    new Chess(),
-    { tuning: curve } as never,
-    new Chess().moves({ verbose: true }),
-    {},
-  );
-  assert.ok(lateBudget.rootBreadth < earlyBudget.rootBreadth, 'late-game breadth drops off');
+  // Breadth controls describe the search tree, not the game phase: anchors at plies 1 / 4 / 8 / 11.
+  const curve = { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 90, breadthMidEarly: 80, breadthMidLate: 40, breadthLate: 20 };
+  assert.deepEqual(breadthAnchorPlies(MAX_TACTICAL_DEPTH).map(({ ply }) => ply), [1, 4, 8, MAX_TACTICAL_DEPTH]);
+  assert.equal(breadthAtPly(curve, 1, MAX_TACTICAL_DEPTH), 90);
+  assert.equal(breadthAtPly(curve, 4, MAX_TACTICAL_DEPTH), 80);
+  assert.equal(breadthAtPly(curve, 8, MAX_TACTICAL_DEPTH), 40);
+  assert.equal(breadthAtPly(curve, MAX_TACTICAL_DEPTH, MAX_TACTICAL_DEPTH), 20);
+  assert.equal(breadthAtPly(curve, 6, MAX_TACTICAL_DEPTH), 60, 'interpolates between adjacent controls');
+  assert.equal(breadthAtPly(curve, 40, MAX_TACTICAL_DEPTH), 20, 'never passes the horizon control');
+
+  // The four controls rescale to the configured depth, so the last one always describes the horizon.
+  assert.deepEqual(breadthAnchorPlies(5).map(({ ply }) => Number(ply.toFixed(2))), [1, 2.2, 3.8, 5]);
+  assert.equal(breadthAnchorPlies(1).every(({ ply }) => ply === 1), true);
+  assert.equal(breadthAtPly(curve, 1, 5), 90);
+  assert.equal(breadthAtPly(curve, 5, 5), 20);
+
+  // Breadth becomes a branching-width multiplier: 0 keeps only the best child, 50 is the baseline.
+  assert.ok(Math.abs(breadthWidthMultiplier(0) - 0.3) < 1e-9);
+  assert.ok(Math.abs(breadthWidthMultiplier(50) - 1) < 1e-9);
+  assert.ok(Math.abs(breadthWidthMultiplier(100) - 1.7) < 1e-9);
+  assert.ok(breadthWidthMultiplier(20) < breadthWidthMultiplier(60));
+
+  // A low late-ply value leaves early plies alone and prunes hard at the horizon, even at depth 11.
+  const lateLow = { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 80, breadthMidEarly: 80, breadthMidLate: 30, breadthLate: 5 };
+  const lateHigh = { ...lateLow, breadthLate: 95 };
+  assert.equal(branchWidthAtPly(lateLow, 1, MAX_TACTICAL_DEPTH), branchWidthAtPly(lateHigh, 1, MAX_TACTICAL_DEPTH));
+  assert.ok(branchWidthAtPly(lateLow, MAX_TACTICAL_DEPTH, MAX_TACTICAL_DEPTH) < branchWidthAtPly(lateHigh, MAX_TACTICAL_DEPTH, MAX_TACTICAL_DEPTH));
+  // A low root value prunes aggressively near the root, below every later ply of the same curve.
+  const rootLow = { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 0, breadthMidEarly: 90, breadthMidLate: 90, breadthLate: 90 };
+  assert.equal(branchWidthAtPly(rootLow, 1, MAX_TACTICAL_DEPTH), 1);
+  assert.ok(branchWidthAtPly(rootLow, 4, MAX_TACTICAL_DEPTH) > branchWidthAtPly(rootLow, 1, MAX_TACTICAL_DEPTH));
+  assert.ok(averageBreadth(rootLow, MAX_TACTICAL_DEPTH) < averageBreadth({ ...rootLow, breadthEarly: 90 }, MAX_TACTICAL_DEPTH));
+
+  // Forcing moves survive ordinary breadth pruning; quiet children do not.
+  const ranked = [{ forcing: false }, { forcing: false }, { forcing: true }, { forcing: false }, { forcing: true }];
+  assert.deepEqual(selectBranchChildren(ranked, 2), [ranked[0], ranked[1], ranked[2], ranked[4]]);
+  assert.equal(selectBranchChildren(ranked, 9).length, ranked.length);
+  assert.deepEqual(selectBranchChildren(ranked, 1), [ranked[0], ranked[2], ranked[4]]);
+
+  // The search budget follows the root control, not the fullmove number.
+  const opening = new Chess();
+  const openingLegal = opening.moves({ verbose: true });
+  const narrowRoot = computeSearchBudget(opening, { tuning: { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 0 } } as never, openingLegal, {});
+  const wideRoot = computeSearchBudget(opening, { tuning: { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 100 } } as never, openingLegal, {});
+  assert.ok(narrowRoot.rootBreadth < wideRoot.rootBreadth, 'a low root breadth prunes near the root');
+  assert.ok(narrowRoot.rootBreadth >= 2 && wideRoot.rootBreadth <= openingLegal.length);
+  assert.ok(narrowRoot.maxNodes < wideRoot.maxNodes, 'a tight curve shrinks the node budget');
+  const sameRootsLate = computeSearchBudget(opening, { tuning: { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthLate: 5 } } as never, openingLegal, {});
+  assert.equal(sameRootsLate.rootBreadth, computeSearchBudget(opening, { tuning: { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthLate: 100 } } as never, openingLegal, {}).rootBreadth, 'the horizon control does not change root width');
 
   // Legacy single-breadth bots migrate to a flat curve.
   const [template] = starterBots('book');
   const legacy = normalizeBot({ ...template, tuning: { ...template.tuning, tacticalBreadth: 81, breadthEarly: undefined, breadthMidEarly: undefined, breadthMidLate: undefined, breadthLate: undefined } as never });
   assert.equal(legacy.tuning.breadthEarly, 81);
   assert.equal(legacy.tuning.breadthLate, 81);
+  assert.equal(breadthAtPly(legacy.tuning, 1, MAX_TACTICAL_DEPTH), 81);
+  assert.equal(breadthAtPly(legacy.tuning, MAX_TACTICAL_DEPTH, MAX_TACTICAL_DEPTH), 81);
 
   // 3-ply rollout reaches three plies from the root move.
   const rolled = rolloutToThreePly(new Chess().fen(), { from: 'e2', to: 'e4' });
@@ -104,7 +138,7 @@ async function main() {
   assert.equal(fetchedRated, 'blitz-rated\n\nbullet-rated');
   globalThis.fetch = originalFetch;
 
-  console.log('Feature tests passed: premove resolution, breadth curve, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
+  console.log('Feature tests passed: premove resolution, search-ply breadth curve, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

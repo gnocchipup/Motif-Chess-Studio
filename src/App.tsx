@@ -32,6 +32,7 @@ import type { PendingHumanGame } from './hooks/useRunners';
 import { botUsername, rateFullGame, validUsername } from './lib/identity';
 import { collectSfFitSamples, fitSfSliders, FIT_DEPTH } from './lib/sfFit';
 import { PUZZLES, PUZZLE_SOURCE, runPuzzleSuite } from './lib/puzzleSuite';
+import { breadthAnchorPlies, breadthAtPly } from './lib/tactics';
 
 type GameState = 'setup' | 'playing' | 'paused' | 'finished';
 
@@ -100,6 +101,37 @@ function Slider({ label, value, min = 0, max = 100, display, hint, onChange }: {
       <input type="range" min={min} max={max} value={value} style={{ '--range-progress': `${((value - min) / (max - min)) * 100}%` } as CSSProperties} onChange={(event) => onChange(Number(event.target.value))} aria-label={label} />
       <p>{hint}</p>
     </div>
+  );
+}
+
+/**
+ * The four breadth sliders describe the shape of the search tree, not the phase of the chess game.
+ * Their anchors are plies 1 / 4 / 8 / 11 of the 1-11 depth skeleton, rescaled to the configured depth.
+ */
+function BreadthControls({ tuning, onChange }: { tuning: BotProfile['tuning']; onChange: (key: keyof BotProfile['tuning'], value: number) => void }) {
+  const depth = Math.max(1, Math.min(MAX_TACTICAL_DEPTH, Math.round(tuning.tacticalDepth ?? DEFAULT_TUNING.tacticalDepth)));
+  const anchors = breadthAnchorPlies(depth);
+  const [root, shallow, deep, horizon] = anchors;
+  const ply = (value: number) => Number.isInteger(value) ? `ply ${value}` : `ply ${value.toFixed(1)}`;
+  const short = (value: number) => Number.isInteger(value) ? `P${value}` : `P${value.toFixed(1)}`;
+  const samples = Array.from({ length: 13 }, (_, index) => breadthAtPly(tuning, 1 + (index / 12) * Math.max(1, depth - 1), depth));
+  const x = (ply: number) => 4 + ((ply - 1) / Math.max(1, depth - 1)) * 92;
+  const y = (breadth: number) => 27 - (breadth / 100) * 24;
+  const read = (key: keyof BotProfile['tuning']) => Math.round(tuning[key] ?? 65);
+  return (
+    <>
+      <Slider label={`Breadth at root (${ply(root.ply)})`} value={read(root.key)} hint={`Your depth is ${depth} plies. How many root moves enter the search; a low value prunes hard near the root, a high value examines the whole candidate list.`} onChange={(value) => onChange(root.key, value)} />
+      <Slider label={`Breadth ${ply(shallow.ply)}`} value={read(shallow.key)} hint={`Branching kept ${ply(shallow.ply)} of the ${depth}-ply search. The first half of the tree stays wide when this is high.`} onChange={(value) => onChange(shallow.key, value)} />
+      <Slider label={`Breadth ${ply(deep.ply)}`} value={read(deep.key)} hint={`Branching kept ${ply(deep.ply)}. Lower it to tighten the tree as the search approaches the horizon.`} onChange={(value) => onChange(deep.key, value)} />
+      <Slider label={`Breadth at horizon (${ply(horizon.ply)})`} value={read(horizon.key)} hint={`Branching kept at the last ply of the ${depth}-ply search. A low value stays wide early and prunes hard near the horizon; a high value keeps calculating widely to the end.`} onChange={(value) => onChange(horizon.key, value)} />
+      <div className="breadth-curve">
+        <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={`Branching width at each ply of the ${depth}-ply search`}>
+          <polyline points={samples.map((value, index) => `${4 + (index / (samples.length - 1)) * 92},${y(value)}`).join(' ')} fill="none" stroke="var(--gold)" strokeWidth="1.6" />
+          {anchors.map(({ key, ply: anchorPly }) => <circle key={key} cx={x(anchorPly)} cy={y(breadthAtPly(tuning, anchorPly, depth))} r="2" fill="var(--gold-light)" />)}
+        </svg>
+        <span>Root {short(root.ply)} → {short(shallow.ply)} → {short(deep.ply)} → horizon {short(horizon.ply)} · forcing moves kept</span>
+      </div>
+    </>
   );
 }
 
@@ -1607,22 +1639,13 @@ export default function App() {
                             <Slider label="Motif randomness" value={draft.tuning.randomness} hint="How freely the bot samples among tactically sound motif choices." onChange={(value) => updateTuning('randomness', value)} />
                           </div>
                           <h3 className="eyebrow tactical-label">TACTICAL SEARCH</h3>
+                          <p className="tactical-note">The breadth curve shapes the search tree, not the game phase: the four values set how many candidate moves survive at the root, mid-search and the horizon of the configured depth (1-11 plies). Checks, forced evasions, promotions and material-winning captures always survive this pruning.</p>
                           <div className="slider-grid">
                             <Slider label="Tactical depth" value={draft.tuning.tacticalDepth} min={1} max={MAX_TACTICAL_DEPTH} display={`Up to ${draft.tuning.tacticalDepth} plies`} hint="Depth ceiling before quiescence. Available time and branching decide how far the bot actually gets." onChange={(value) => updateTuning('tacticalDepth', value)} />
                             <Slider label="Attack awareness" value={draft.tuning.attackAwareness} hint="Look harder for forks, king attacks, and quiet mating threats. Clear calculated gains can take priority over style." onChange={(value) => updateTuning('attackAwareness', value)} />
-                            <Slider label="Breadth early" value={draft.tuning.breadthEarly ?? 65} hint="Candidate breadth in the opening (moves 1-15)." onChange={(value) => updateTuning('breadthEarly', value)} />
-                            <Slider label="Breadth mid-early" value={draft.tuning.breadthMidEarly ?? 65} hint="Candidate breadth in the early middlegame (moves 16-30)." onChange={(value) => updateTuning('breadthMidEarly', value)} />
-                            <Slider label="Breadth mid-late" value={draft.tuning.breadthMidLate ?? 65} hint="Candidate breadth in the late middlegame (moves 31-45)." onChange={(value) => updateTuning('breadthMidLate', value)} />
-                            <Slider label="Breadth late" value={draft.tuning.breadthLate ?? 65} hint="Candidate breadth in the endgame (move 46+). Drop it early for a bot that tires, keep it high for a calculator." onChange={(value) => updateTuning('breadthLate', value)} />
+                            <BreadthControls tuning={draft.tuning} onChange={updateTuning} />
                             <Slider label="Defensive awareness" value={draft.tuning.defensiveAwareness ?? 68} display={`${draft.tuning.defensiveAwareness ?? 68}%`} hint="How reliably the bot spots opponent threats, counter-punches, and quiet defensive resources." onChange={(value) => updateTuning('defensiveAwareness', value)} />
                             <Slider label="Blunder guard" value={draft.tuning.blunderGuard} display={`${draft.tuning.blunderGuard}%`} hint="Pre-commit safety gate against hanging pieces, mate threats, and tactical refutations." onChange={(value) => updateTuning('blunderGuard', value)} />
-                          </div>
-                          <div className="breadth-curve" aria-hidden="true">
-                            <svg viewBox="0 0 100 30" preserveAspectRatio="none">
-                              <polyline points={[draft.tuning.breadthEarly ?? 65, draft.tuning.breadthMidEarly ?? 65, draft.tuning.breadthMidLate ?? 65, draft.tuning.breadthLate ?? 65].map((value, index) => `${4 + index * 30.6},${27 - (value / 100) * 24}`).join(' ')} fill="none" stroke="var(--gold)" strokeWidth="1.6" />
-                              {[draft.tuning.breadthEarly ?? 65, draft.tuning.breadthMidEarly ?? 65, draft.tuning.breadthMidLate ?? 65, draft.tuning.breadthLate ?? 65].map((value, index) => <circle key={index} cx={4 + index * 30.6} cy={27 - (value / 100) * 24} r="2" fill="var(--gold-light)" />)}
-                            </svg>
-                            <span>Early → Mid-early → Mid-late → Late</span>
                           </div>
                           <div className="timing-options"><div><strong>Time management</strong><span>Calculation depth, breadth, and budget adapt to remaining clock and tactical tension.</span></div><label className="mini-field">MAX THINK <input type="number" min="1" max="90" value={draft.tuning.maxThinkSeconds} onChange={(event) => updateTuning('maxThinkSeconds', Math.max(1, Number(event.target.value)))} /> SEC</label><label className="mini-field">TROUBLE BELOW <input type="number" min="5" max="120" value={draft.tuning.troubleSeconds} onChange={(event) => updateTuning('troubleSeconds', Math.max(5, Number(event.target.value)))} /> SEC</label></div>
                           <div className="puzzle-suite">

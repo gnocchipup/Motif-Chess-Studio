@@ -53,13 +53,27 @@ assert.ok(unaware.variations.every((variation) => variation.san !== 'Ng5'));
 const deeper = new Chess('6k1/8/4K3/8/8/2Q5/8/8 w - - 0 1');
 const deepResult = await runSelectiveTacticalSearch(deeper, [], attacker, { deterministic: true, budgetMs: 3000 });
 assert.equal(deepResult.effectiveDepth, 11);
-assert.ok(deepResult.completedDepth >= 6, deepResult.summaryNote);
-assert.ok(deepResult.verifiedMate);
-assert.ok(deepResult.chosenVariation.pv.length >= 7);
+assert.ok(deepResult.verifiedMate, deepResult.summaryNote);
+// A proven mate ends the deepening pass, so a longer mate can stop it earlier than a quiet search would.
+assert.ok(deepResult.chosenVariation.pv.length >= 5, deepResult.summaryNote);
+assert.ok(deepResult.completedDepth >= 4, deepResult.summaryNote);
 const replay = new Chess(deeper.fen());
 for (const san of deepResult.chosenVariation.pv) replay.move(san);
 assert.ok(replay.isCheckmate());
 assert.equal(deeper.fen(), '6k1/8/4K3/8/8/2Q5/8/8 w - - 0 1');
+
+// Deep search is bounded by the breadth curve, not by the game phase: a quiet position still deepens.
+const quietPosition = new Chess('r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4');
+const quietDeep = await runSelectiveTacticalSearch(quietPosition, [], attacker, { deterministic: true, budgetMs: 3000 });
+assert.equal(quietDeep.effectiveDepth, 11);
+assert.ok(quietDeep.completedDepth >= 6, quietDeep.summaryNote);
+assert.ok(!quietDeep.verifiedMate);
+
+// A tight search-ply breadth curve must not stop the bot from proving a forced mate.
+const tightCurve = { ...attacker, tuning: { ...attacker.tuning, breadthEarly: 60, breadthMidEarly: 0, breadthMidLate: 0, breadthLate: 0 } };
+const tightResult = await runSelectiveTacticalSearch(quietMate, rankOnly, tightCurve, { deterministic: true, budgetMs: 1800 });
+assert.ok(tightResult.verifiedMate, `tight breadth still verifies the mate: ${tightResult.summaryNote}`);
+assert.ok(tightResult.chosenVariation.pv.length >= 3);
 
 const middle = new Chess();
 const urgent = computeSearchBudget(middle, attacker, middle.moves({ verbose: true }), { remainingClockMs: 120, budgetMs: 4200 });
@@ -78,4 +92,4 @@ const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });
 assert.ok(performance.now() - started < 1400);
 assert.ok(decision.tactical?.verifiedMate);
-console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} searched plies (11 cap), clock limits and cancellation.`);
+console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} plies to a verified mate, ${quietDeep.completedDepth} quiet plies (11 cap), clock limits and cancellation.`);

@@ -29,7 +29,11 @@ export type BotTuning = {
   maxThinkSeconds: number;
   blunderGuard: number;
   tacticalDepth: number;
+  /** Legacy flat breadth. New bots derive breadth from the four search-ply curve values below. */
   tacticalBreadth: number;
+  // Candidate-breadth curve across the search horizon, not across the game phase. The controls sit at
+  // plies 1, 4, 8 and MAX_TACTICAL_DEPTH of the 1-11 skeleton and are rescaled to the depth searched:
+  // breadthEarly = root (ply 1), breadthMidEarly = shallow, breadthMidLate = deep, breadthLate = horizon.
   breadthEarly: number;
   breadthMidEarly: number;
   breadthMidLate: number;

@@ -67,6 +67,7 @@ export function normalizeBot(bot: BotProfile): BotProfile {
   tuning.attackAwareness = Number.isFinite(tuning.attackAwareness) ? Math.min(100, Math.max(0, tuning.attackAwareness)) : DEFAULT_TUNING.attackAwareness;
   tuning.tacticalDepth = Number.isFinite(tuning.tacticalDepth) ? Math.min(MAX_TACTICAL_DEPTH, Math.max(1, Math.round(tuning.tacticalDepth))) : DEFAULT_TUNING.tacticalDepth;
   const curve: (keyof BotTuning)[] = ['breadthEarly', 'breadthMidEarly', 'breadthMidLate', 'breadthLate'];
+  // One flat breadth (the pre-curve setting) becomes a flat search-ply curve; it no longer varies by game phase.
   const legacyBreadth = Number.isFinite(tuning.tacticalBreadth) ? Math.min(100, Math.max(0, tuning.tacticalBreadth)) : DEFAULT_TUNING.tacticalBreadth;
   for (const key of curve) {
     const value = tuning[key];

@@ -56,35 +56,91 @@ export type TacticalSearchResult = {
   summaryNote: string;
 };
 
-type RankedMove = { word: number; to: number; noisy: boolean; check: boolean; priority: number };
+type RankedMove = { word: number; to: number; noisy: boolean; check: boolean; forcing: boolean; priority: number };
 type Line = { score: number; path: number[]; proven: boolean; replies?: Line[] };
 type Root = { variation: TacticalVariation; word: number; priority: number; selected: boolean; mateThreat: boolean; line?: Line };
 
-const BREADTH_POINTS: [number, keyof BotProfile['tuning']][] = [
-  [1, 'breadthEarly'], [16, 'breadthMidEarly'], [31, 'breadthMidLate'], [46, 'breadthLate'],
+/**
+ * The four breadth controls sample the shape of the search tree, not the phase of the game.
+ * Their anchors are plies 1, 4, 8 and MAX_TACTICAL_DEPTH on the 1..11 depth skeleton; the curve
+ * is rescaled to the depth actually searched, so the last control always describes the horizon.
+ */
+const BREADTH_ANCHORS: { ply: number; key: keyof BotProfile['tuning'] }[] = [
+  { ply: 1, key: 'breadthEarly' },
+  { ply: 4, key: 'breadthMidEarly' },
+  { ply: 8, key: 'breadthMidLate' },
+  { ply: MAX_TACTICAL_DEPTH, key: 'breadthLate' },
 ];
+const BREADTH_SPAN = Math.max(1, MAX_TACTICAL_DEPTH - 1);
+/** Candidate counts at 100% breadth. They keep the default 65% curve at its previous widths. */
+const ROOT_WIDTH_BASE = 9;
+const BRANCH_WIDTH_BASE = 4.2;
+const QUIESCENCE_WIDTH_BASE = 5.8;
 
-/** Candidate breadth (0-100) for a game stage: piecewise-linear curve early -> mid-early -> mid-late -> late. */
-export function breadthAtMove(tuning: BotProfile['tuning'], fullmove: number): number {
-  const valueAt = (key: keyof BotProfile['tuning']) => {
-    const v = tuning[key];
-    return clamp(typeof v === 'number' && Number.isFinite(v) ? v : DEFAULT_TUNING.tacticalBreadth, 0, 100);
-  };
-  const points = BREADTH_POINTS.map(([move, key]) => [move, valueAt(key)] as const);
-  if (fullmove <= points[0][0]) return points[0][1];
-  for (let i = 1; i < points.length; i++) {
-    if (fullmove <= points[i][0]) {
-      const [m0, v0] = points[i - 1];
-      const [m1, v1] = points[i];
-      return v0 + ((v1 - v0) * (fullmove - m0)) / (m1 - m0);
+const searchDepth = (depth: number) => clamp(Math.round(numberOr(depth, MAX_TACTICAL_DEPTH)), 1, MAX_TACTICAL_DEPTH);
+
+function breadthSetting(tuning: BotProfile['tuning'], key: keyof BotProfile['tuning']): number {
+  const value = tuning?.[key];
+  return clamp(typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_TUNING[key], 0, 100);
+}
+
+/** Ply position of each breadth control inside a search of `depth` plies (ply 1 is the root move list). */
+export function breadthAnchorPlies(depth: number): { key: keyof BotProfile['tuning']; ply: number }[] {
+  const plies = searchDepth(depth);
+  return BREADTH_ANCHORS.map(({ ply, key }) => ({ key, ply: 1 + ((ply - 1) / BREADTH_SPAN) * (plies - 1) }));
+}
+
+/**
+ * Candidate breadth (0-100) at a search ply: piecewise-linear between the four controls across the
+ * configured depth. Ply 1 is the root; the last control applies at the horizon of that search.
+ */
+export function breadthAtPly(tuning: BotProfile['tuning'], ply: number, depth: number): number {
+  const anchors = breadthAnchorPlies(depth).map(({ ply: anchorPly, key }) => ({ ply: anchorPly, value: breadthSetting(tuning, key) }));
+  const first = anchors[0];
+  const last = anchors[anchors.length - 1];
+  if (last.ply <= first.ply || ply <= first.ply) return first.value;
+  for (let index = 1; index < anchors.length; index++) {
+    if (ply <= anchors[index].ply) {
+      const from = anchors[index - 1], to = anchors[index];
+      return from.value + ((to.value - from.value) * (ply - from.ply)) / (to.ply - from.ply);
     }
   }
-  return points[points.length - 1][1];
+  return last.value;
+}
+
+/** Mean breadth across a search of `depth` plies; it scales the node budget to the tree's shape. */
+export function averageBreadth(tuning: BotProfile['tuning'], depth: number): number {
+  const plies = searchDepth(depth);
+  if (plies === 1) return breadthAtPly(tuning, 1, 1);
+  let total = 0;
+  for (let ply = 1; ply <= plies; ply++) total += breadthAtPly(tuning, ply, plies);
+  return total / plies;
+}
+
+/** Branching-width multiplier: 0 -> 0.30 (best child only), 50 -> 1.00 (baseline), 100 -> 1.70 (wide). */
+export function breadthWidthMultiplier(breadth: number): number {
+  return 0.3 + (clamp(numberOr(breadth, DEFAULT_TUNING.breadthMidLate), 0, 100) / 100) * 1.4;
+}
+
+/** Children examined at a node on search ply `ply` (1 = the root move list). */
+export function branchWidthAtPly(tuning: BotProfile['tuning'], ply: number, depth: number): number {
+  return Math.max(1, Math.round(BRANCH_WIDTH_BASE * breadthWidthMultiplier(breadthAtPly(tuning, ply, depth))));
+}
+
+/**
+ * Ordinary breadth pruning: keep the widest-ranked children and never drop a forcing move
+ * (a check, a promotion or a capture that wins material). Evasions are handled by the caller.
+ */
+export function selectBranchChildren<T extends { forcing: boolean }>(ordered: T[], width: number): T[] {
+  const keep = Math.max(1, Math.round(numberOr(width, 2)));
+  if (ordered.length <= keep) return ordered;
+  const head = ordered.slice(0, keep);
+  for (const move of ordered.slice(keep)) if (move.forcing) head.push(move);
+  return head;
 }
 
 export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[], options: TacticalSearchOptions) {
-  const depth = clamp(Math.round(numberOr(bot.tuning.tacticalDepth, DEFAULT_TUNING.tacticalDepth)), 1, MAX_TACTICAL_DEPTH);
-  const breadth = clamp(breadthAtMove(bot.tuning, board.moveNumber()), 0, 100) / 100;
+  const depth = searchDepth(numberOr(bot.tuning.tacticalDepth, DEFAULT_TUNING.tacticalDepth));
   const remaining = Math.max(0, numberOr(options.remainingClockMs, 180000));
   const trouble = Math.max(5, numberOr(bot.tuning.troubleSeconds, DEFAULT_TUNING.troubleSeconds)) * 1000;
   const highComplexity = board.isCheck() || legal.filter(isForcingMove).length >= 4;
@@ -95,13 +151,14 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
   const available = Math.max(0, Math.min(numberOr(options.budgetMs, 420), 5000, remaining * .22, remaining - 30));
   const budgetMs = Math.floor(remaining < 4500 ? Math.min(available, 110, remaining * .12)
     : available * (inTimeTrouble ? .82 : highComplexity || depth > 5 ? 1 : .9));
+  const rootBreadth = breadthAtPly(bot.tuning, 1, effectiveDepth);
   return {
     effectiveDepth,
     budgetMs,
-    rootBreadth: Math.min(legal.length, Math.max(2, Math.round((4 + breadth * 10) * width))),
-    branchBreadth: Math.max(2, Math.round((2 + breadth * 5) * width)),
+    rootBreadth: Math.min(legal.length, Math.max(2, Math.round(ROOT_WIDTH_BASE * breadthWidthMultiplier(rootBreadth) * width))),
+    quiescenceWidth: Math.max(2, Math.round(QUIESCENCE_WIDTH_BASE * breadthWidthMultiplier(breadthAtPly(bot.tuning, effectiveDepth, effectiveDepth)))),
     qPlies: remaining < 4500 ? 2 : highComplexity || depth >= 6 ? 4 : 3,
-    maxNodes: Math.round((550 + effectiveDepth * effectiveDepth * 245 + breadth * 1700) * width),
+    maxNodes: Math.round((550 + effectiveDepth * effectiveDepth * 245 + (averageBreadth(bot.tuning, effectiveDepth) / 100) * 1700) * width),
     highComplexity,
     inTimeTrouble,
   };
@@ -262,7 +319,9 @@ export async function runSelectiveTacticalSearch(
       const center = 7 - Math.abs((to & 7) - 3.5) - Math.abs((to >> 3) - 3.5);
       const priority = (mate ? 90 : 0) + (word === hint ? 25 : 0) + capture + (promo ? 6 + MATERIAL[promo] : 0)
         + (check ? 3.5 + tacticalAwareness * 2.5 : 0) + threat * tacticalAwareness + center * .035;
-      ordered.push({ word, to, noisy: taken >= 0 || promo !== 0, check, priority });
+      // Forcing moves survive ordinary breadth pruning: mate, check, promotion, or a capture that wins material.
+      const forcing = mate || check || promo !== 0 || (taken >= 0 && MATERIAL[taken] >= MATERIAL[role] - .05);
+      ordered.push({ word, to, noisy: taken >= 0 || promo !== 0, check, forcing, priority });
     }
     return ordered.sort((a, b) => b.priority - a.priority);
   }
@@ -283,7 +342,9 @@ export async function runSelectiveTacticalSearch(
       alpha = Math.max(alpha, stand);
     }
     const moves = orderMoves(legalWords, lastTo, undefined, false, checked || left === budget.qPlies);
-    const selected = checked ? moves : moves.filter((move) => move.noisy || (left === budget.qPlies && move.check)).slice(0, 7);
+    // Quiescence keeps its own width, taken from the breadth configured for the horizon of this search.
+    const selected = checked ? moves
+      : moves.filter((move) => move.noisy || (left === budget.qPlies && move.check)).slice(0, budget.quiescenceWidth);
     let visited = 0, allMated = true;
     const replies: Line[] | undefined = ply === 1 ? [] : undefined;
     pushKey(key);
@@ -319,9 +380,12 @@ export async function runSelectiveTacticalSearch(
     const ourTurn = work.turn === rootColor;
     const awareness = ourTurn ? attack : defense;
     const ordered = orderMoves(legalWords, lastTo, hints.get(key), depth >= 2 && awareness >= .55 && ply <= 5);
-    const width = Math.max(2, budget.branchBreadth + (ourTurn ? 0 : Math.round((defense - .5) * 3)) - (ply >= 5 ? 2 : 0));
-    // Check evasions are not pruned. In quieter nodes, lower awareness misses subtle replies first.
-    const selected = checked ? ordered : ordered.slice(0, width);
+    // Breadth at this level of the tree comes from the interpolated curve, not from the game phase.
+    const level = ply + 1;
+    const width = Math.max(1, branchWidthAtPly(bot.tuning, level, budget.effectiveDepth)
+      + (ourTurn ? 0 : Math.round((defense - .5) * 3)));
+    // Check evasions are never pruned; otherwise forcing moves survive even when breadth is tight.
+    const selected = checked ? ordered : selectBranchChildren(ordered, width);
     const replies: Line[] | undefined = ply === 1 ? [] : undefined;
     let best: Line = { score: -Infinity, path: [], proven: false };
     let allMated = true, visited = 0;
@@ -523,8 +587,10 @@ export async function runSelectiveTacticalSearch(
     for (let depth = 2; !provenRoot && frontier.length && depth <= budget.effectiveDepth; depth++) {
       frontier.sort((a, b) => (b.variation.tacticalScore + b.priority * .08) - (a.variation.tacticalScore + a.priority * .08));
       if (depth >= 5 && !danger) {
-        const width = Math.max(3, Math.ceil(budget.rootBreadth * (depth >= 8 ? .42 : .62)));
-        frontier = frontier.slice(0, width);
+        // As the re-search approaches the horizon, the root frontier follows the interpolated breadth.
+        const horizon = breadthAtPly(bot.tuning, Math.min(depth, budget.effectiveDepth), budget.effectiveDepth);
+        const keep = clamp(.3 + (horizon / 100) * .5, .25, 1);
+        frontier = frontier.slice(0, Math.max(3, Math.ceil(budget.rootBreadth * keep)));
       }
       const nextPass: { root: Root; line: Line }[] = [];
       for (const root of frontier) {
