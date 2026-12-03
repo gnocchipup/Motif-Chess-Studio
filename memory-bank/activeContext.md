@@ -42,19 +42,33 @@ guards deep search (still 6 completed plies at depth 11, 3 s budget).
   flat curve); no persisted-key renames, so existing bots/backups keep working.
 - `README.md` — bullet 5 rewritten around Root / ply 4 / ply 8 / Horizon.
 - `tests/features2.ts`, `tests/tactics.ts` — see above.
-- `memory-bank/` — bootstrapped.
+- `src/lib/types.ts` — `DEFAULT_TUNING.tacticalDepth` raised from 3 to **7** so the four breadth
+  anchors span a usable range for new personalities (1 / 2.8 / 5.2 / 7 instead of 1 / 1.6 / 2.4 / 3).
+- `memory-bank/` — bootstrapped, plus `engineComparison.md` recording the Chess-Analysis-Lite
+  head-to-head benchmark and the decision **not** to adopt its engine.
 
 ## Next steps / open items
 
 1. Consider surfacing the search-tree shape in `PuzzleCheck`/move notes (e.g. "width 3 at ply 9")
    now that widths are meaningful per ply.
-2. The default `DEFAULT_TUNING.tacticalDepth` is 3, which compresses the anchors to 1/1.6/2.4/3;
-   decide whether the builder should default new personalities deeper (6+) so the four controls are
-   visibly distinct, or whether the compressed labels are acceptable.
-3. Starter bots still carry game-phase-era numbers (e.g. `74/74/72/68`). They read fine as
-   root→horizon shapes, but a pass to re-tune them as deliberate tree shapes is unclaimed.
+2. ~~Default depth 3 compresses the anchors to 1/1.6/2.4/3.~~ **Resolved:** `DEFAULT_TUNING.tacticalDepth`
+   is now **7**, so new personalities anchor at plies 1 / 2.8 / 5.2 / 7. Note the knock-on effects:
+   `decideBotMove` treats depth ≥ 6 as "deep" (24% of the move budget to Stockfish instead of 44%),
+   and the live-game search cap in `App.tsx` rises from 2,800 ms to 5,000 ms.
+3. Starter bots still keep their own explicit `tacticalDepth` (3 / 4 / 2) and game-phase-era breadth
+   numbers (e.g. `74/74/72/68`); only freshly created personalities get the deeper default. Lift them
+   if a seeded library should match the new default.
 4. No automated check exists that the *labels* match the anchor plies; a Playwright assertion in
    `tests/layout.mjs` would lock that down.
+5. **Search speed:** we have no transposition table and no null-move pruning, which is where
+   Chess-Analysis-Lite's engine is ~5–50× faster per node. Porting TT + null move into `negamax` is the
+   biggest available win — see `engineComparison.md`.
+6. **Material verdict:** borrow their "static material parity vs searched score" diff so the blunder
+   guard can explain a rejection in pawns, not just "refuted by …".
+7. **Selector, not search:** on the 32-puzzle suite the search returns the solution among `variations`
+   for all 32, but the final selection picks a different move on 4–5. Worth tuning the
+   motif/salience/tactical blend before touching the engine.
+
 
 ## Active decisions
 

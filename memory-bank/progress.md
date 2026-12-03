@@ -32,14 +32,20 @@
 | `vite build` | pass, single-file `dist/index.html` ≈ 3.7 MB |
 | Playwright (builder tuning section) | pass — labels read ply 1/4/8/11 at depth 11, 1/2.2/3.8/5 at depth 5, no phase wording |
 
+Default tactical depth was raised 3 → 7 after this table was first written; all five unit suites and
+the production build were re-run afterwards and still pass.
+
 ## Known issues / rough edges
 
-- Breadth labels show fractional plies at shallow depths (e.g. "Breadth ply 1.6" at depth 3); precise
-  but visually noisy.
-- Starter bot breadth values were authored as game-phase shapes and have not been re-tuned as
-  deliberate search-tree shapes.
+- No transposition table and no null-move pruning in `negamax`; the reference material engine in
+  `engineComparison.md` runs ~5–50× more nodes per second. Bound is time, not correctness.
+- The 32-puzzle suite finds every solution inside `variations` but the selector discards 4–5 of them.
+- Breadth labels show fractional plies at shallow depths (e.g. "Breadth ply 2.8" at depth 7).
+- Starter bots keep explicit shallow depths (3 / 4 / 2) and game-phase-era breadth numbers.
+- `hangingValues` reports material *at stake* (a defended pawn attacked by an equal piece counts);
+  it is not a verdict that material is lost — that needs the search or a parity diff.
 - `tests/tactics.ts` mate fixture depends on which proven line the search finds first; the assertion
-  now checks a replayed mate rather than a specific PV length.
+  checks a replayed mate rather than a specific PV length.
 - The Full Stockfish build needs network access on first use (~94 MB WASM); Lite is bundled.
 - File System Access autosave is Chromium-only.
 
@@ -55,3 +61,10 @@
 4. **Repo-local git was unavailable on PATH.** Commits use the bundled git under
    `%LOCALAPPDATA%\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`; `npx`/`npm` scripts are invoked
    through `node node_modules/...` because PowerShell blocks `*.ps1` shims.
+5. **Default tactical depth 3 → 7.** Depth 3 compressed the four breadth anchors into 1/1.6/2.4/3;
+   7 gives new personalities 1/2.8/5.2/7. Only `DEFAULT_TUNING` changed, so existing bots and the
+   three starter personalities keep their stored depths.
+6. **`Chess-Analysis-Lite` engine evaluated, not adopted.** Its material-only 0x88 search is far
+   faster per node but is a different component; our search located more puzzle solutions at equal
+   time. Findings, numbers and the two ideas worth borrowing (TT + null move, material-parity verdict)
+   are in `engineComparison.md`.

@@ -45,6 +45,8 @@ memory-bank/              # this documentation
   legal defence (null moves are cues, never proof).
 - Any limit/timeout raises a `LIMIT`/`PROOF_LIMIT` sentinel; partial passes are never mixed into
   final comparisons.
+- Speed/quality reference: `engineComparison.md` benchmarks this search against the material-only
+  0x88 engine from Chess-Analysis-Lite and records why it was not adopted.
 
 **Breadth curve invariant (important, recently corrected)**
 The four tuning fields `breadthEarly / breadthMidEarly / breadthMidLate / breadthLate` describe the
