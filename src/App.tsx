@@ -1908,6 +1908,7 @@ export default function App() {
                         </button>
                       </div>
                       <p className="engine-settings-note">Lite stays the default and needs no external engine download. Full uses the larger neural network and is fetched from a version-pinned unpkg URL only after you select it. It runs single-threaded, so it does not need special GitHub Pages response headers. Switching engines restarts the current engine worker. Each Full worker loads its own large network, including the separate post-game analysis worker. Keep Parallel Games low on memory-limited devices.</p>
+                      <p className="engine-settings-note build-stamp">Build <strong>{__BUILD_ID__}</strong> — quote this when reporting a problem. It is printed in the browser console on every load.</p>
                     </section>
                     <div className="storage-cards">
                     <section className="profile-card">

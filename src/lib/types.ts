@@ -251,6 +251,11 @@ export type PlayedGame = {
   moves: GameMove[];
   pgn: string;
   control: TimeControl;
+  /**
+   * Why a game had to be adjudicated as a technical result. Kept on the record so the failure survives a
+   * page reload (the toast is transient and the console is cleared by one) and can be copied out.
+   */
+  technical?: { message: string; stack?: string };
 };
 
 export type TournamentEntrant = { id: string; name: string; startRating: number; isHuman?: boolean };

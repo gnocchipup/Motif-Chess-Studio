@@ -39,6 +39,7 @@
 | `tests/matchmaking-analysis.ts` | pass |
 | `vite build` | pass, single-file `dist/index.html` ≈ 3.71 MB |
 | Playwright `test-artifacts/gauntlet-clock.mjs` | pass — clock mode, hero vs 1 opponent × 4 → "2 in play · move 9 · 1 queued" heartbeat → DONE 4 of 4, 4 review rows |
+| Playwright `test-artifacts/adjudication-report.mjs` | pass — boot build stamp, Data & storage stamp, seeded adjudicated game shows the message + stack and the copy button |
 
 The Storage-overflow assertion inside `tests/layout.mjs` fails on this machine (987 px > 900 px) and is
 unrelated to the quality/blunder work; the builder assertions added to that file were verified with the
@@ -157,6 +158,13 @@ the production build were re-run afterwards and still pass.
     3+2) could adjudicate a healthy long game. The cap is now a progress watchdog (`gameStallLimitMs`,
     re-armed by `playGame`'s `onMove`) and the panel shows "in play · move N · M queued". The two reported
     "material blunders" were band selections over roots the search had already refuted (`refuted by Rxc3+`,
+    `loses material after Nxd1+`): only mate was hard-excluded, and `blunderGuard` only scaled the band's
+    weight. It now also bounds severity (`blunderReach` = 15–45 win%), and a researched material verdict
+    (`safety.materialLoss ≥ 2`) is never chosen while a safe candidate exists. Supporting: the recapture
+    think-time discount has a 0.7 s floor, and an abandoned Stockfish rank pass calls
+    `BrowserEngine.stop()` so the worker is not left "busy" for the rest of the game. All unit suites +
+    `tsc --noEmit` + build (3.71 MB) pass; Playwright gauntlet-on-the-clock reaches DONE 4/4 with a live
+    move counter.
 17. **Undo pool sized past the real search depth (2026-12-04).** A tournament game was adjudicated with
     "Cannot read properties of undefined (reading 'words')". That text is gigachess:
     `makeMove(word, prior)` -> `copyInto(prior)` -> `target.words.set(...)`, so it fires when the packed
@@ -166,13 +174,10 @@ the production build were re-run afterwards and still pass.
     search and quiescence adds `qPlies` + 1. Pools are now `MAX_SEARCH_PLY` (depth + 24) with a
     `MAX_SEARCH_PLY - 1` guard returning a static score in `negamax`/`quiesce`/`proveMate`, so no depth or
     breadth change can index past them; the adjudication toast also logs the full failure to the console.
-
-    `loses material after Nxd1+`): only mate was hard-excluded, and `blunderGuard` only scaled the band's
-    weight. It now also bounds severity (`blunderReach` = 15–45 win%), and a researched material verdict
-    (`safety.materialLoss ≥ 2`) is never chosen while a safe candidate exists. Supporting: the recapture
-    think-time discount has a 0.7 s floor, and an abandoned Stockfish rank pass calls
-    `BrowserEngine.stop()` so the worker is not left "busy" for the rest of the game. All unit suites +
-    `tsc --noEmit` + build (3.71 MB) pass; Playwright gauntlet-on-the-clock reaches DONE 4/4 with a live
-    move counter.
+18. **Bug reports identify themselves (2026-12-04).** The adjudication report was unfalsifiable: the toast is
+    transient, reloading to open DevTools clears the console, and a cached single-file bundle looks identical
+    to a fresh one. `vite.config.ts` now injects `__BUILD_ID__` (local `YYYY-MM-DD HH:mm`), logged on boot and
+    shown in Data & storage; an adjudicated game stores `PlayedGame.technical = { message, stack }`, rendered
+    as a collapsible block with "Copy details" in the review panel.
 
 

@@ -12,6 +12,7 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
   const [ply, setPly] = useState(0);
   const [auto, setAuto] = useState(false);
   const [flip, setFlip] = useState(false);
+  const [copiedError, setCopiedError] = useState(false);
   const game = games.find((item) => item.id === selectedId) ?? games[0] ?? null;
   const gameId = game?.id;
   const length = game?.moves.length ?? 0;
@@ -67,6 +68,26 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
   );
   const last = ply > 0 ? game.moves[ply - 1] : undefined;
 
+  // An adjudicated game keeps the failure on its record, because the toast is transient and reloading the
+  // page (the usual way to open DevTools) clears the console.
+  async function copyTechnical(item: PlayedGame) {
+    const text = [
+      `${item.white} vs ${item.black} — round ${item.round} — ${item.termination}`,
+      item.technical?.message ?? '',
+      item.technical?.stack ?? '',
+    ].filter(Boolean).join('\n');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+    }
+    setCopiedError(true);
+    window.setTimeout(() => setCopiedError(false), 2000);
+  }
+
   return (
     <div className="review">
       <div className="review-list" role="list" aria-label="Games">
@@ -96,6 +117,15 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
           <button type="button" className="export-link" onClick={() => downloadFile(game.pgn, `${game.white}-vs-${game.black}.pgn`.replace(/[^a-zA-Z0-9.-]+/g, '_'), 'application/x-chess-pgn')}><Download size={14} /> PGN</button>
         </div>
         <div className="review-meta"><strong>{game.result}</strong> by {game.termination.toLowerCase()} / {game.moves.length} plies / {game.control.primary.minutes}+{game.control.primary.increment}</div>
+        {game.technical && (
+          <details className="technical-error">
+            <summary>Adjudicated: {game.technical.message}</summary>
+            {game.technical.stack && <pre>{game.technical.stack}</pre>}
+            <button type="button" className="outline-button compact" onClick={() => void copyTechnical(game)}>
+              {copiedError ? 'Copied' : 'Copy details'}
+            </button>
+          </details>
+        )}
         <div className="review-moves" aria-label="Moves">
           {game.moves.length === 0 && <span className="review-none">No moves were played.</span>}
           {game.moves.map((move, index) => (

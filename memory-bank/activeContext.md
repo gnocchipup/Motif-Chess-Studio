@@ -2,6 +2,22 @@
 
 ## Current focus (as of 2026-12-04)
 
+**Diagnostics for the adjudication report (same day, follow-up).** The user saw the "Cannot read properties of
+undefined (reading 'words')" toast again with an empty console. The bundle *did* contain the undo-pool fix
+(`+24`, no `+8`), so the likely causes are a stale `dist/index.html` (the single-file bundle is cached
+aggressively) or that opening DevTools reloaded the page and cleared the console. Two durable answers:
+
+- A **build stamp** (`__BUILD_ID__`, local `YYYY-MM-DD HH:mm`, injected by `vite.config.ts`) is logged as
+  `Motif Chess Studio · build …` on boot and shown in **Data & storage** ("Build … — quote this when
+  reporting a problem"), so a running copy can always identify itself.
+- An adjudicated game now persists **`PlayedGame.technical = { message, stack }`**, and the game review shows
+  an expandable "Adjudicated: …" box with the stack and a **Copy details** button — so the cause survives a
+  reload even if the console was cleared. `useRunners` still logs `console.error('Adjudicated game', …)`.
+  Verified with `test-artifacts/adjudication-report.mjs` (boot log, storage stamp, seeded adjudicated game
+  renders the box, copy button flips to "Copied").
+
+## Earlier focus (2026-12-04)
+
 **Adjudicated gauntlet game: "Cannot read properties of undefined (reading 'words')".** That message is
 gigachess, not our copy: `Board96.makeMove(word, prior)` calls `this.copyInto(prior)`, and
 `copyInto(target) { target.words.set(...) }` throws exactly that when the *undo slot* is missing. The

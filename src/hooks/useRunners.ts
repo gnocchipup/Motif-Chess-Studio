@@ -153,7 +153,7 @@ export function useTournamentRunner(deps: Deps) {
 
     // A technical failure (thrown search or a wall-clock watchdog trip) is recorded as a neutral draw so
     // the pairing counts and the standings/progress totals always reconcile — a game never vanishes.
-    const adjudicate = (pairing: Pairing, white: BotProfile, black: BotProfile, termination: string): PlayedGame => {
+    const adjudicate = (pairing: Pairing, white: BotProfile, black: BotProfile, termination: string, failure?: unknown): PlayedGame => {
       const whiteName = botUsername(white);
       const blackName = botUsername(black);
       const pgn = `[Event "Motif Studio"]\n[Round "${pairing.round}"]\n[White "${whiteName}"]\n[Black "${blackName}"]\n[Result "1/2-1/2"]\n[Termination "${termination}"]\n\n1/2-1/2`;
@@ -161,6 +161,11 @@ export function useTournamentRunner(deps: Deps) {
         id: crypto.randomUUID(), round: pairing.round, white: whiteName, black: blackName,
         whiteId: white.id, blackId: black.id, result: '1/2-1/2', termination,
         startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', moves: [], pgn, control: initial.control,
+        // Persisted so the cause survives a reload: the review panel can show and copy it.
+        technical: failure === undefined ? undefined : {
+          message: failure instanceof Error ? failure.message : String(failure),
+          stack: failure instanceof Error ? failure.stack : undefined,
+        },
       };
     };
     const speedScale = Math.max(1, config.speedScale || 1);
@@ -210,7 +215,7 @@ export function useTournamentRunner(deps: Deps) {
         if (control.stop) return;
         aborted = true;
         failures += 1;
-        game = adjudicate(pairing, white, black, 'Adjudicated draw (technical)');
+        game = adjudicate(pairing, white, black, 'Adjudicated draw (technical)', failure ?? new Error('The game could not be completed.'));
       }
       commit((previous) => ({ ...previous, games: [...previous.games, game!] }));
       applyResult?.(white.id, black.id, scoreOf(game.result));
