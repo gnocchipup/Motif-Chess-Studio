@@ -7,7 +7,8 @@
 - **Bots:** PGN profiling (upload or Lichess/Chess.com fetch with rated/speed filters), 30 BinProp
   motif weights, 3-ply motif scoring, tuning sliders, crafted-puzzle check, save/duplicate/delete.
 - **Search:** GigaChess-backed selective tactical search with quiescence, verified mate proof,
-  blunder guard, clock-aware budgets and cancellation; **per-ply breadth curve** (root → horizon).
+  blunder guard, clock-aware budgets and cancellation; **per-ply breadth curve** (root → horizon);
+  transposition table and null-move pruning inside `negamax`.
 - **Books:** Polyglot `.bin` read/write, per-bot attachment, folder import, downloads.
 - **Analysis:** Stockfish 19 depth-20 post-game report (ACPL, Lichess accuracy, `?!`/`?`/`??`),
   annotated PGN export, clickable eval/time charts.
@@ -37,8 +38,9 @@ the production build were re-run afterwards and still pass.
 
 ## Known issues / rough edges
 
-- No transposition table and no null-move pruning in `negamax`; the reference material engine in
-  `engineComparison.md` runs ~5–50× more nodes per second. Bound is time, not correctness.
+- Transposition-table hit rates are low (13–38 per search) because the tree is five-wide and
+  node-capped; null move does most of the pruning work. Further depth needs better move ordering
+  (killers/history), not a bigger table.
 - The 32-puzzle suite finds every solution inside `variations` but the selector discards 4–5 of them.
 - Breadth labels show fractional plies at shallow depths (e.g. "Breadth ply 2.8" at depth 7).
 - Starter bots keep explicit shallow depths (3 / 4 / 2) and game-phase-era breadth numbers.
@@ -68,3 +70,7 @@ the production build were re-run afterwards and still pass.
    faster per node but is a different component; our search located more puzzle solutions at equal
    time. Findings, numbers and the two ideas worth borrowing (TT + null move, material-parity verdict)
    are in `engineComparison.md`.
+7. **TT + null-move pruning ported (2026-12-03).** Mate-range scores are excluded from the table and
+   null move is gated on non-pawn material, so verified mates, reply trees and fifty-move draws keep
+   their previous behaviour. Measured: +1 ply on a middlegame position at the same node budget and no
+   time cost; `TacticalSearchResult.debug` exposes hit/cutoff counts.

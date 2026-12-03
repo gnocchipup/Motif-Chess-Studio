@@ -32,6 +32,8 @@ guards deep search (still 6 completed plies at depth 11, 3 s budget).
 
 - `src/lib/tactics.ts` — ply-based breadth curve, per-level widths, forcing-move protection,
   horizon-driven quiescence width, breadth-driven node budget and frontier slimming.
+- `src/lib/tactics.ts` — transposition table + null-move pruning in `negamax` (mate-range scores never
+  cached, null move gated on non-pawn material), plus `TacticalSearchResult.debug` telemetry.
 - `src/App.tsx` — new `BreadthControls` component: labels show the resolved plies
   (`Breadth at root (ply 1)`, `Breadth ply 4`, `Breadth ply 8`, `Breadth at horizon (ply 11)`),
   tooltips cite the configured depth, the curve graphic is sampled per ply with anchor dots and the
@@ -60,9 +62,10 @@ guards deep search (still 6 completed plies at depth 11, 3 s budget).
    if a seeded library should match the new default.
 4. No automated check exists that the *labels* match the anchor plies; a Playwright assertion in
    `tests/layout.mjs` would lock that down.
-5. **Search speed:** we have no transposition table and no null-move pruning, which is where
-   Chess-Analysis-Lite's engine is ~5–50× faster per node. Porting TT + null move into `negamax` is the
-   biggest available win — see `engineComparison.md`.
+5. ~~Search speed: no transposition table and no null-move pruning.~~ **Done** (2026-12-03): both are in
+   `negamax`, with mate-range scores excluded from the table and null move gated on non-pawn material.
+   Measured effect: +1 ply on a middlegame position at the same node budget, no time cost — see
+   `engineComparison.md`. Next lever for depth is killer/history ordering, not more table.
 6. **Material verdict:** borrow their "static material parity vs searched score" diff so the blunder
    guard can explain a rejection in pawns, not just "refuted by …".
 7. **Selector, not search:** on the 32-puzzle suite the search returns the solution among `variations`

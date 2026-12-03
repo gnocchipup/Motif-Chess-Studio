@@ -40,6 +40,10 @@ memory-bank/              # this documentation
   forcing tail (up to 3) is always appended.
 - `negamax` widens/narrows per tree level from the **breadth curve**; in-check nodes keep every
   evasion; otherwise checks / promotions / material-winning captures survive pruning.
+- A per-search **transposition table** (exact/lower/upper bounds, keyed by the repetition key) skips
+  repeated subtrees, and **null-move pruning** (R = 3, gated on non-pawn material) cuts quiet nodes.
+  Mate-range scores are never cached, and ply 1 never takes a table hit, so proven lines keep their
+  paths and the reply tree stays intact.
 - `quiesce` continues captures, promotions and checks past the nominal horizon.
 - `proveMate` is a separate, check-only proof search that reports a mate only after verifying every
   legal defence (null moves are cues, never proof).

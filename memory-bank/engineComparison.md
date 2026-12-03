@@ -67,6 +67,38 @@ ours reports which pieces are hanging *now* (static attack analysis) and needs t
    theirs did, plus the two theirs missed, with far fewer nodes — and our bounded node budget means
    the bot never eats the player's clock.
 
+## Ported: transposition table + null-move pruning
+
+Implemented in `negamax` (2026-12-03) with three deliberate safety rules:
+
+- **Mate-range scores are never cached** (`|score| >= MATE_BAND`), so a proven line always carries its
+  path and `verifiedMate` stays exact. Table hits are also skipped at ply 1, which keeps the reply tree.
+- **Stores are skipped when `halfmove >= 80`**, so a cached score never leaks across the fifty-move
+  horizon, and draw positions are returned before the table is probed.
+- **Null move requires a non-pawn piece** for the side to move, and never runs in check, below depth 3,
+  near mate scores, or past the horizon; the reduced depth is floored at 0. A fail-high returns
+  `beta` (< MATE_BAND), so it can never masquerade as a mate.
+
+A/B on identical positions (`test-artifacts/probe.ts`), 5 s budget, node caps unchanged
+(13,660 at d7 / 17,335 at d8):
+
+| position | before | after |
+| --- | --- | --- |
+| start, cap d7 | completed d5, 13,660 nodes, 218 ms | d5, 13,660, 223 ms |
+| middlegame, cap d8 | completed **d5**, 17,335, 205 ms | completed **d6**, 17,335, 202 ms |
+| tactic, cap d7 | completed d5, 13,660, 159 ms | d5, 13,660, 163 ms |
+| K+Q mate, cap d9 | completed d4, 2,708, 26 ms | d4, 2,680, 27 ms |
+
+**Honest read:** one extra ply on the middlegame case at the same node budget, no measurable time
+cost, and unchanged puzzle results (still 32/32 solutions found, 27/32 chosen). Table hit rates are
+low (13–38 per search) because a five-wide, node-capped tree rarely transposes; null move does most of
+the work (up to 38 cutoffs). The reference engine's speed comes from a full-width search over ~1M
+nodes — a different regime, not an advantage the technique transfers wholesale into our tree.
+`TacticalSearchResult.debug` now reports `ttHits / nullCuts / ttStores / ttSize` for future tuning.
+
+Next lever if more depth is wanted: **killer moves / history heuristic** in `orderMoves`. Ordering
+quality drives alpha-beta efficiency harder than the table does at these node counts.
+
 ## Borrow these two ideas instead
 
 1. **TT + null-move pruning** in `negamax`. That is where their node efficiency comes from; our search
