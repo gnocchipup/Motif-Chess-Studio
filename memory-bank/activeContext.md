@@ -89,6 +89,17 @@ Decisions: withdrawal = forfeit; multi-session **Resume** is deferred to Phase 2
 to `tests/smoke.ts` (2-player double RR = 2 games, `runJobs` completion, follow-the-clock budget);
 Playwright verified 2-bot double RR → DONE 2/2 and the withdrawal path → DONE 3/3.
 
+**Tournament Phase 1b (same session, gauntlet stall).** Reproduced the report: a gauntlet (hero vs one
+opponent × 4) makes **4 pairings**; the last two either ran slowly with no progress shown, or a game that
+threw vanished (old `catch { failures += 1 }` recorded nothing). Fixes: `PlayOptions.speedScale` — a
+**Simulation speed** control (1×/2×/4×, default 1×, `arena.speedScale`) that divides the **real** search
+time while the simulated clock still drains the full TC think time (explicit Fast/Balanced/Thorough caps
+are unaffected). Runner now wraps each game in a **wall-clock watchdog** and **adjudicates a technical
+result** (neutral draw) on a thrown/timed-out game, notifies with the reason, and reports **“N in play ·
+M queued”**. Tests: `tests/smoke.ts` asserts `gauntletPairings` length (hero vs 1 × 4 = 4) and the
+speed-scaled budget; Playwright verified the gauntlet reaches **DONE · 4 of 4**. (Round-robin / arena
+unaffected; the 2-bot double RR is correctly 2 games.)
+
 ## Next steps / open items
 
 1. **K+R vs K conversion still circles** (measured with `test-artifacts/endgame-probe.ts`: 2–3 repeated

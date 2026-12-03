@@ -174,6 +174,8 @@ export function pressureOf(board: Chess, side: 'w' | 'b') {
 export type PlayOptions = {
   white: Side; black: Side; books: BookRecord[]; control: TimeControl; engine: BrowserEngine;
   startFen?: string; searchCapMs: number; maxMoves: number; headers?: Record<string, string>; round?: number;
+  /** Real search time is divided by this so a simulation can run faster than its clocks (default 1). */
+  speedScale?: number;
   isStopped: () => boolean; waitIfPaused: () => Promise<void>;
 };
 
@@ -218,10 +220,11 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
     let source: GameMove['source'];
     let used: number;
     let tacticalNote: string | undefined;
-    // searchCapMs > 0 is an explicit per-move ceiling (Fast/Balanced/Thorough). When it is 0 the move
-    // budget follows the time control: thinkTimeMs already derives a sensible amount from the remaining
-    // clock, increments, phase and the bot's pace, and bounds it by maxThinkSeconds.
-    const moveBudget = (target: number) => (o.searchCapMs > 0 ? Math.min(o.searchCapMs, target * .86) : target * .86);
+    // Simulation speed scales the REAL search time; the simulated clock still drains the full think time,
+    // so a 2x/4x event finishes faster in wall-clock while keeping the time-control feel. Explicit caps
+    // (Fast/Balanced/Thorough) are already small and are left as-is.
+    const speedScale = Math.max(1, o.speedScale ?? 1);
+    const moveBudget = (target: number) => (o.searchCapMs > 0 ? Math.min(o.searchCapMs, target * .86) : (target * .86) / speedScale);
     try {
       if (player.kind === 'bot') {
         const target = thinkTimeMs(features, clocks[side], movesLeft, player.bot.tuning, moves.length);

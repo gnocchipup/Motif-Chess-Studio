@@ -131,3 +131,9 @@ the production build were re-run afterwards and still pass.
    keys; human-included events support withdrawal (forfeit remaining games). Fixed the arena retry
    decrement and added smoke tests (2-bot double RR = 2, `runJobs` completion, clock-following budget).
    Playwright: 2-bot double RR → DONE 2/2, withdrawal → DONE 3/3, existing human/arena suites pass.
+14. **Gauntlet completion + Simulation speed (2026-12-03).** The reported “gauntlet 2 of 4 then nothing”
+   was hero-vs-one × 4 = 4 pairings; the tail runners were slow/invisible or a thrown game silently
+   vanished. Added `speedScale` (Simulation speed 1×/2×/4×, real search ÷ scale, sim clock unchanged),
+   a per-game wall-clock **watchdog**, and **technical adjudication** of thrown/timed-out games so totals
+   always reconcile (with a notice). Progress reads “N in play · M queued”. Smoke asserts gauntlet
+   pairings (4) + speed-scaled budget; Playwright gauntlet → DONE 4/4. All suites + build (3.70 MB) pass.

@@ -5,7 +5,7 @@ import { parsePgnCollection, samplePlayerPositions, STARTER_PGN } from '../src/l
 import { initialClocks, finishMove, validateTimeControl } from '../src/lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_USER } from '../src/lib/types';
 import { profilePositions, MOTIFS, hangLoss } from '../src/lib/motifs';
-import { computeStandings, eloUpdate, playGame, roundRobin, runJobs, type Side } from '../src/lib/arena';
+import { computeStandings, eloUpdate, gauntletPairings, playGame, roundRobin, runJobs, type Side } from '../src/lib/arena';
 import type { BrowserEngine } from '../src/lib/engine';
 import type { EnginePool } from '../src/lib/enginePool';
 import type { PlayedGame } from '../src/lib/types';
@@ -75,6 +75,11 @@ async function main() {
   // Regression: two players in a double round robin play exactly two games, not four.
   assert.equal(roundRobin(['A', 'B'], false).length, 1);
   assert.equal(roundRobin(['A', 'B'], true).length, 2);
+  // Gauntlet: a hero vs one opponent for 4 games is 4 pairings, colours alternating.
+  const gauntlet = gauntletPairings('H', ['O'], 4);
+  assert.equal(gauntlet.length, 4);
+  assert.deepEqual(gauntlet.map((p) => `${p.white}${p.black}`), ['HO', 'OH', 'HO', 'OH']);
+  assert.equal(gauntletPairings('H', ['O1', 'O2'], 2).length, 4);
   const pairKeys = new Set(single.map((p) => [p.white, p.black].sort().join('-')));
   assert.equal(pairKeys.size, 6, 'each pair meets exactly once');
   const asWhite = ids.map((id) => single.filter((p) => p.white === id).length);
@@ -124,7 +129,7 @@ async function main() {
   const stopped = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: DEFAULT_TIME_CONTROL, engine: fakeEngine, searchCapMs: 100, maxMoves: 10, isStopped: () => true, waitIfPaused: async () => {} });
   assert.equal(stopped, null);
   // Follow-the-clock budget (searchCapMs 0) still completes a game (short control to keep the test quick).
-  const clocked = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 0.1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 0, maxMoves: 8, ...hooks });
+  const clocked = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 0.1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 0, speedScale: 4, maxMoves: 8, ...hooks });
   assert.ok(clocked && clocked.moves.length > 0, 'a clock-following budget plays normally');
 
   // ---- Selective Tactical Search Layer tests

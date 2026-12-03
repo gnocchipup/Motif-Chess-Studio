@@ -35,6 +35,7 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
   const [includeHuman, setIncludeHuman] = usePersistentState('arena.includeHuman', false);
   const [arenaGames, setArenaGames] = usePersistentState('arena.arenaGames', 20);
   const [speed, setSpeed] = usePersistentState('arena.budget', 0);
+  const [speedScale, setSpeedScale] = usePersistentState('arena.speedScale', 1);
   const [parallel, setParallel] = usePersistentState('arena.parallel', 2);
   const [maxMoves, setMaxMoves] = usePersistentState('arena.maxMoves', 100);
   const [control, setControl] = usePersistentState<TimeControl>('arena.control', {
@@ -74,20 +75,20 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
       if (!hero || opponents.length < 1) return notify('A gauntlet needs a hero and at least one opponent.', true);
       return runner.start({
         botIds: [hero.id, ...opponents], mode, heroId: hero.id, gamesPerOpponent: Math.max(1, gamesPerOpponent),
-        control, searchCapMs: speed, maxMoves: Math.max(10, Math.min(300, maxMoves)), concurrency: parallel,
+        control, searchCapMs: speed, maxMoves: Math.max(10, Math.min(300, maxMoves)), concurrency: parallel, speedScale,
       });
     }
     if (mode === 'arena') {
       if (selected.length < 2) return notify('Pick at least two bots for the arena.', true);
       return runner.start({
         botIds: selected, mode, arenaGames: Math.max(0, arenaGames),
-        control, searchCapMs: speed, maxMoves: Math.max(10, Math.min(300, maxMoves)), concurrency: parallel,
+        control, searchCapMs: speed, maxMoves: Math.max(10, Math.min(300, maxMoves)), concurrency: parallel, speedScale,
       });
     }
     if (selected.length < 2) return notify('Pick at least two bots.', true);
     runner.start({
       botIds: selected, mode, includeHuman: humanMode, humanControl,
-      control, searchCapMs: speed, maxMoves: Math.max(10, Math.min(300, maxMoves)), concurrency: parallel,
+      control, searchCapMs: speed, maxMoves: Math.max(10, Math.min(300, maxMoves)), concurrency: parallel, speedScale,
     });
   }
 
@@ -177,6 +178,7 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
             ) : <div className="arena-spacer" />}
             <label className="form-field"><span>MOVE LIMIT</span><input type="number" min="10" max="300" value={maxMoves} onChange={(event) => setMaxMoves(Number(event.target.value))} disabled={active} /></label>
             <label className="form-field"><span>BOT THINK TIME</span><select value={speed} onChange={(event) => setSpeed(Number(event.target.value))} disabled={active}>{SPEEDS.map((item) => <option key={item.ms} value={item.ms}>{item.ms === 0 ? 'Time control (use the clock)' : `${item.label} (${item.ms} ms cap)`}</option>)}</select></label>
+            <label className="form-field" title="Scales real search time only; the simulated clock still follows the time control."><span>SIMULATION SPEED</span><select value={speedScale} onChange={(event) => setSpeedScale(Number(event.target.value))} disabled={active}>{[1, 2, 4].map((n) => <option key={n} value={n}>{n}× real time</option>)}</select></label>
             <label className="form-field"><span>PARALLEL GAMES</span><select value={parallel} onChange={(event) => setParallel(Number(event.target.value))} disabled={active}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
           </div>
           {mode === 'gauntlet' && hero && (
@@ -222,7 +224,7 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
                 <span className={`status-pill ${tournament.status}`}>{active && <LoaderCircle size={12} className={tournament.status === 'running' ? 'spin' : ''} />} {tournament.status.toUpperCase()}</span>
                 <span>{tournament.games.length}{tournament.total > 0 ? ` of ${tournament.total}` : ''} games</span>
                 {active && runner.warming && <span className="study-hint"><LoaderCircle size={12} className="spin" /> Preparing engines…</span>}
-                {active && !runner.warming && (runner.activeGames ?? 0) > 0 && <span className="study-hint">{runner.activeGames} game{runner.activeGames === 1 ? '' : 's'} in play</span>}
+                {active && !runner.warming && <span className="study-hint">{runner.activeGames ?? 0} in play{tournament.total > 0 ? ` · ${Math.max(0, tournament.total - tournament.games.length - (runner.activeGames ?? 0))} queued` : ''}</span>}
                 {tournament.total > 0 && <div className="progress-track grow"><span style={{ width: `${Math.round(tournament.games.length / Math.max(1, tournament.total) * 100)}%` }} /></div>}
               </div>
               <div className="data-table standings" role="table" aria-label="Standings">

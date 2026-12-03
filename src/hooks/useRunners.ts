@@ -39,6 +39,8 @@ export type TournamentConfig = {
   searchCapMs: number;
   maxMoves: number;
   concurrency: number;
+  /** Divides real search time so a simulation can run faster than its clocks (1, 2 or 4). */
+  speedScale: number;
 };
 
 export function useTournamentRunner(deps: Deps) {
@@ -146,28 +148,61 @@ export function useTournamentRunner(deps: Deps) {
       depsRef.current.applyResult?.(forfeit.whiteId ?? '', forfeit.blackId ?? '', scoreOf(forfeit.result));
     };
 
+    // A technical failure (thrown search or a wall-clock watchdog trip) is recorded as a neutral draw so
+    // the pairing counts and the standings/progress totals always reconcile — a game never vanishes.
+    const adjudicate = (pairing: Pairing, white: BotProfile, black: BotProfile, termination: string): PlayedGame => {
+      const whiteName = botUsername(white);
+      const blackName = botUsername(black);
+      const pgn = `[Event "Motif Studio"]\n[Round "${pairing.round}"]\n[White "${whiteName}"]\n[Black "${blackName}"]\n[Result "1/2-1/2"]\n[Termination "${termination}"]\n\n1/2-1/2`;
+      return {
+        id: crypto.randomUUID(), round: pairing.round, white: whiteName, black: blackName,
+        whiteId: white.id, blackId: black.id, result: '1/2-1/2', termination,
+        startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', moves: [], pgn, control: initial.control,
+      };
+    };
+    const speedScale = Math.max(1, config.speedScale || 1);
+    // Generous guard against a genuinely stuck game; normal games are far shorter. It scales with the
+    // simulation speed so it never cuts off a legitimate fast-forwarded game.
+    const wallClockLimitMs = Math.max(120_000, Math.round((2 * initial.control.primary.minutes * 60000 + (initial.control.primary.moves !== 'G' ? 2 * initial.control.secondary.minutes * 60000 : 0)) / speedScale) + 90_000);
+
     const runBotPairing = async (pairing: Pairing, engine: import('../lib/engine').BrowserEngine) => {
       const { botsRef: bots_, booksRef, applyResult } = depsRef.current;
       const white = bots_.current.find((bot) => bot.id === pairing.white);
       const black = bots_.current.find((bot) => bot.id === pairing.black);
       if (!white || !black) return;
       let game: PlayedGame | null = null;
+      let failure: unknown = null;
+      let aborted = false;
       setActiveGames((n) => n + 1);
       try {
-        game = await playGame({
+        const gamePromise = playGame({
           white: { kind: 'bot', bot: structuredClone(white) }, black: { kind: 'bot', bot: structuredClone(black) },
           books: booksRef.current, control: initial.control, engine, searchCapMs: config.searchCapMs, maxMoves: config.maxMoves,
-          round: pairing.round,
+          speedScale, round: pairing.round,
           headers: {
             Event: config.mode === 'gauntlet' ? 'Gauntlet' : config.mode === 'arena' ? 'Bot Arena' : `Round robin ${config.mode === 'double' ? '(double)' : '(single)'}`,
             WhiteElo: String(Math.round(white.rating)), BlackElo: String(Math.round(black.rating)),
           },
-          isStopped: () => control.stop, waitIfPaused: () => waitIfPaused(control),
+          isStopped: () => control.stop || aborted, waitIfPaused: () => waitIfPaused(control),
         });
-      } catch { failures += 1; } finally { setActiveGames((n) => Math.max(0, n - 1)); }
-      if (!game) return;
+        void gamePromise.catch(() => {}); // if the watchdog wins, don't leave a dangling rejection
+        game = await Promise.race([
+          gamePromise,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), wallClockLimitMs)),
+        ]);
+        if (!game && !control.stop) { aborted = true; failure = new Error(`game exceeded ${Math.round(wallClockLimitMs / 1000)}s wall-clock`); }
+      } catch (error) {
+        failure = error;
+      } finally { setActiveGames((n) => Math.max(0, n - 1)); }
+      if (!game) {
+        if (control.stop) return;
+        aborted = true;
+        failures += 1;
+        game = adjudicate(pairing, white, black, 'Adjudicated draw (technical)');
+      }
       commit((previous) => ({ ...previous, games: [...previous.games, game!] }));
       applyResult?.(white.id, black.id, scoreOf(game.result));
+      if (failure) notify(`A game (${botUsername(white)} vs ${botUsername(black)}) was adjudicated: ${failure instanceof Error ? failure.message : String(failure)}`, true);
     };
 
     try {
