@@ -176,8 +176,10 @@ the production build were re-run afterwards and still pass.
     breadth change can index past them; the adjudication toast also logs the full failure to the console.
 18. **Bug reports identify themselves (2026-12-04).** The adjudication report was unfalsifiable: the toast is
     transient, reloading to open DevTools clears the console, and a cached single-file bundle looks identical
-    to a fresh one. `vite.config.ts` now injects `__BUILD_ID__` (local `YYYY-MM-DD HH:mm`), logged on boot and
-    shown in Data & storage; an adjudicated game stores `PlayedGame.technical = { message, stack }`, rendered
-    as a collapsible block with "Copy details" in the review panel.
+    to a fresh one. `vite.config.ts` now injects `__BUILD_ID__`, logged on boot and shown in Data & storage;
+    an adjudicated game stores `PlayedGame.technical = { message, stack }`, rendered as a collapsible block
+    with "Copy details" in the review panel. Follow-up minutes later: the stamp is `<short sha>[-dirty] ·
+    YYYY-MM-DD HH:mm ±hh:mm` rather than a bare local timestamp — the deployed Pages build runs on a UTC
+    runner, so a reported `2026-12-03 17:25` was 01:25 +08:00 on the reporter's clock and only *looked* stale.
 
 

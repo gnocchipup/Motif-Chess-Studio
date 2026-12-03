@@ -131,9 +131,10 @@ whole-game wall-clock cap, because on the clock at 1× a 3+2 game legitimately r
 
 ## Recurring patterns
 
-- **Bug reports carry their own evidence.** `__BUILD_ID__` (local `YYYY-MM-DD HH:mm`, injected by
-  `vite.config.ts`) is printed on boot and shown in Data & storage, and an adjudicated game stores
-  `PlayedGame.technical = { message, stack }` so the review panel can show and copy it after a reload.
+- **Bug reports carry their own evidence.** `__BUILD_ID__` is `<short sha>[-dirty] · YYYY-MM-DD HH:mm ±hh:mm`
+  (commit + offset made explicit, since the Pages build runs on a UTC runner), printed on boot and shown in
+  Data & storage, and an adjudicated game stores `PlayedGame.technical = { message, stack }` so the review
+  panel can show and copy it after a reload.
 - **Persisted state is always normalized.** `normalizeBot` clamps every tuning field and migrates
   legacy profiles (missing fields fall back to `DEFAULT_TUNING`, one flat breadth becomes a flat
   curve).

@@ -7,9 +7,11 @@ undefined (reading 'words')" toast again with an empty console. The bundle *did*
 (`+24`, no `+8`), so the likely causes are a stale `dist/index.html` (the single-file bundle is cached
 aggressively) or that opening DevTools reloaded the page and cleared the console. Two durable answers:
 
-- A **build stamp** (`__BUILD_ID__`, local `YYYY-MM-DD HH:mm`, injected by `vite.config.ts`) is logged as
-  `Motif Chess Studio · build …` on boot and shown in **Data & storage** ("Build … — quote this when
-  reporting a problem"), so a running copy can always identify itself.
+- A **build stamp** (`__BUILD_ID__`) is logged as `Motif Chess Studio · build …` on boot and shown in
+  **Data & storage** ("Build … — quote this when reporting a problem"), so a running copy can always identify
+  itself. It is `<short sha>[-dirty] · YYYY-MM-DD HH:mm ±hh:mm`: the commit maps onto `git log`, and the
+  offset is explicit because the GitHub Pages build runs on a UTC runner (a deployed `17:25 +00:00` is
+  01:25 +08:00, not a stale build). Without `.git` it falls back to the timestamp alone.
 - An adjudicated game now persists **`PlayedGame.technical = { message, stack }`**, and the game review shows
   an expandable "Adjudicated: …" box with the stack and a **Copy details** button — so the cause survives a
   reload even if the console was cleared. `useRunners` still logs `console.error('Adjudicated game', …)`.
