@@ -196,6 +196,28 @@ for (let trial = 0; trial < 12; trial++) {
     `the sampler must never hang the rook; chose ${sampled.chosen.san}`);
 }
 
+// The undo pool must cover the deepest line the search can reach: the nominal depth, the extra ply a
+// 6th/7th-rank pawn push buys (twice per pawn), quiescence and its checked escape. A pawn-rich position
+// at full depth used to index past the pool, which surfaced as "Cannot read properties of undefined
+// (reading 'words')" from gigachess and adjudicated a tournament game.
+const pawnStorm = {
+  ...attacker,
+  tuning: { ...attacker.tuning, tacticalDepth: MAX_TACTICAL_DEPTH, randomness: 0, attackAwareness: 90, defensiveAwareness: 85 },
+};
+for (const fen of [
+  '8/pppppppp/8/8/8/8/PPPPPPPP/4K2k w - - 0 1',
+  '4k3/pp3ppp/8/8/8/8/PP3PPP/4K3 w - - 0 25',
+  'r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1',
+]) {
+  const deep = await runSelectiveTacticalSearch(new Chess(fen), [], pawnStorm, {
+    deterministic: true, budgetMs: 3000, remainingClockMs: 120000,
+  });
+  assert.ok(deep.chosen && Number.isFinite(deep.chosenVariation.tacticalScore),
+    `a full-depth search must stay inside its undo pool (${fen})`);
+  // The ply cap must not fire in the middle of a searchable position, or the extra undo slots buy nothing.
+  assert.ok(deep.completedDepth >= 4, `a full-depth search must still search, not stop at the ply cap (${fen}: ${deep.completedDepth}/${deep.effectiveDepth})`);
+}
+
 const stalledRanker = { search: () => new Promise<string[]>(() => {}) } as unknown as BrowserEngine;
 const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });

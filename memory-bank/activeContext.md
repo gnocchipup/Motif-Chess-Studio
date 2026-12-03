@@ -2,6 +2,23 @@
 
 ## Current focus (as of 2026-12-04)
 
+**Adjudicated gauntlet game: "Cannot read properties of undefined (reading 'words')".** That message is
+gigachess, not our copy: `Board96.makeMove(word, prior)` calls `this.copyInto(prior)`, and
+`copyInto(target) { target.words.set(...) }` throws exactly that when the *undo slot* is missing. The
+search's packed-board undo pools were `MAX_TACTICAL_DEPTH + 8` = **19 slots (indices 0-18)**, but a line
+nests deeper than the nominal depth: a pawn push onto its 6th/7th rank adds a ply (twice per pawn) and
+quiescence adds `qPlies` plus one checked ply. Measured with an instrumented `makeMove`/`unmakeMove`
+wrapper (`test-artifacts/undo-trace2.ts`): `r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq -` at
+`tacticalDepth` 11 / 4 s already nests **20** moves, so `undos[19]` was `undefined` and the game threw ->
+the runner adjudicated a technical draw. Fixes: `MAX_SEARCH_PLY = MAX_TACTICAL_DEPTH + 24` (35 slots) for
+both pools, plus a `ply >= MAX_SEARCH_PLY - 1` guard in `negamax`, `quiesce` and `proveMate` that returns a
+static evaluation, so no future depth/breadth change can index past the pool. The runner also prints the
+full failure to the console (`console.error('Adjudicated game', …)`) so a report of "a game was adjudicated"
+is diagnosable. Regression: `tests/tactics.ts` runs three pawn-rich/middlegame FENs at full depth and
+asserts the search completes (and still reaches ≥ 4 plies, i.e. the cap is not firing early).
+
+## Earlier focus (2026-12-04)
+
 **Gauntlet that "only played game 1" + two material blunders in one game.** Both were diagnosed from the
 reported PGN (`mbot_hikaru_v2` vs `mbot_fh2411`, gauntlet, 3+2, clock-following think time) and fixed.
 

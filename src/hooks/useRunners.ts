@@ -214,7 +214,12 @@ export function useTournamentRunner(deps: Deps) {
       }
       commit((previous) => ({ ...previous, games: [...previous.games, game!] }));
       applyResult?.(white.id, black.id, scoreOf(game.result));
-      if (failure) notify(`A game (${botUsername(white)} vs ${botUsername(black)}) was adjudicated: ${failure instanceof Error ? failure.message : String(failure)}`, true);
+      if (failure) {
+        // Keep the full failure in the console: the toast has to stay short, but a report of "a game was
+        // adjudicated" needs the stack to be diagnosable.
+        console.error('Adjudicated game', { pairing, failure });
+        notify(`A game (${botUsername(white)} vs ${botUsername(black)}) was adjudicated: ${failure instanceof Error ? failure.message : String(failure)}`, true);
+      }
     };
 
     try {

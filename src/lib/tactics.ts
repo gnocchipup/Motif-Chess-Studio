@@ -117,6 +117,16 @@ const TT_HALFMOVE_LIMIT = 80;
  */
 const NODES_PER_MS = 92;
 const MAX_SEARCH_NODES = 420000;
+/**
+ * Undo slots for the packed board. A line can nest deeper than the nominal depth: a pawn push onto its
+ * 6th/7th rank is extended a ply (twice per pawn), and quiescence adds `qPlies` plus one checked ply. The
+ * old `MAX_TACTICAL_DEPTH + 8` pool (19 slots) was reachable in pawn-rich positions, and an out-of-range
+ * slot makes gigachess' `makeMove` read `undefined.words` — which is the "Cannot read properties of
+ * undefined (reading 'words')" crash that adjudicated a tournament game.
+ */
+const MAX_SEARCH_PLY = MAX_TACTICAL_DEPTH + 24;
+/** Static score used when a line reaches the ply cap: no more searching below this point. */
+const PLY_CAP_LINE = (work: Board, pieces: Uint8Array): Line => ({ score: tacticalStatic(work, pieces), path: [], proven: false });
 /** Static penalty for a position that has already occurred in this line: stop shuffling, keep progressing. */
 const REPEAT_PENALTY = 0.18;
 
@@ -308,13 +318,13 @@ export async function runSelectiveTacticalSearch(
   const orderUndo = work.clone();
   const nullUndo = work.clone();
   const repliesUndo = work.clone();
-  const undos = Array.from({ length: MAX_TACTICAL_DEPTH + 8 }, () => work.clone());
+  const undos = Array.from({ length: MAX_SEARCH_PLY }, () => work.clone());
   const pieces = new Uint8Array(64);
   const before = new Uint8Array(64);
   const rootStatic = tacticalStatic(work, pieces);
   const hints = new Map<string, number>();
   const repetitions = new Map<string, number>();
-  const nullUndos = Array.from({ length: MAX_TACTICAL_DEPTH + 8 }, () => work.clone());
+  const nullUndos = Array.from({ length: MAX_SEARCH_PLY }, () => work.clone());
   let lastYield = started;
   let proofDeadline = Infinity;
   let proofNodeLimit = Infinity;
@@ -444,6 +454,7 @@ export async function runSelectiveTacticalSearch(
   }
 
   async function quiesce(alpha: number, beta: number, ply: number, left: number, lastTo: number): Promise<Line> {
+    if (ply >= MAX_SEARCH_PLY - 1) return PLY_CAP_LINE(work, pieces);
     const pause = visit(true);
     if (pause) await pause;
     const legalWords = work.legalMoves();
@@ -489,6 +500,7 @@ export async function runSelectiveTacticalSearch(
   }
 
   async function negamax(depth: number, alpha: number, beta: number, ply: number, lastTo: number): Promise<Line> {
+    if (ply >= MAX_SEARCH_PLY - 1) return PLY_CAP_LINE(work, pieces);
     if (depth === 0) return quiesce(alpha, beta, ply, budget.qPlies, lastTo);
     const pause = visit();
     if (pause) await pause;
@@ -576,6 +588,7 @@ export async function runSelectiveTacticalSearch(
 
   const noMateByDepth = new Map<string, number>();
   async function proveMate(left: number, ply: number, lastTo: number, replies?: Line[]): Promise<number[] | null> {
+    if (ply >= MAX_SEARCH_PLY - 1) return null;
     const pause = visit();
     if (pause) await pause;
     const checked = work.inCheck();

@@ -33,7 +33,7 @@
 | `tsc --noEmit` | clean |
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier) |
 | `tests/features2.ts` | pass (search-ply breadth curve, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
-| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, gauntlet fork fixture: 29.Bxe3 over Kf3/Kf2, unsearched-root honesty, clock/cancel) |
+| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, gauntlet fork fixture: 29.Bxe3 over Kf3/Kf2, full-depth undo-pool stress, unsearched-root honesty, clock/cancel) |
 | `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |
@@ -157,6 +157,16 @@ the production build were re-run afterwards and still pass.
     3+2) could adjudicate a healthy long game. The cap is now a progress watchdog (`gameStallLimitMs`,
     re-armed by `playGame`'s `onMove`) and the panel shows "in play · move N · M queued". The two reported
     "material blunders" were band selections over roots the search had already refuted (`refuted by Rxc3+`,
+17. **Undo pool sized past the real search depth (2026-12-04).** A tournament game was adjudicated with
+    "Cannot read properties of undefined (reading 'words')". That text is gigachess:
+    `makeMove(word, prior)` -> `copyInto(prior)` -> `target.words.set(...)`, so it fires when the packed
+    board is handed a missing undo slot. The pools were `MAX_TACTICAL_DEPTH + 8` (19 slots) while a line
+    nests past that — measured 20 nested moves at `tacticalDepth` 11 in
+    `r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq -` — because a 6th/7th-rank pawn push extends the
+    search and quiescence adds `qPlies` + 1. Pools are now `MAX_SEARCH_PLY` (depth + 24) with a
+    `MAX_SEARCH_PLY - 1` guard returning a static score in `negamax`/`quiesce`/`proveMate`, so no depth or
+    breadth change can index past them; the adjudication toast also logs the full failure to the console.
+
     `loses material after Nxd1+`): only mate was hard-excluded, and `blunderGuard` only scaled the band's
     weight. It now also bounds severity (`blunderReach` = 15–45 win%), and a researched material verdict
     (`safety.materialLoss ≥ 2`) is never chosen while a safe candidate exists. Supporting: the recapture

@@ -83,6 +83,10 @@ population. A bare player-name string is still accepted as `{ mode: 'player' }`.
   Mate-range scores are never cached, and ply 1 never takes a table hit, so proven lines keep their
   paths and the reply tree stays intact.
 - `quiesce` continues captures, promotions and checks past the nominal horizon.
+- The packed board needs one reusable undo clone per nested ply. The pool is `MAX_SEARCH_PLY`
+  (`MAX_TACTICAL_DEPTH + 24`) and every recursive routine stops at `MAX_SEARCH_PLY - 1` with a static
+  score — the cell count must exceed depth + pawn-push extensions + quiescence, or gigachess'
+  `makeMove(word, undefined)` crashes with "Cannot read properties of undefined (reading 'words')".
 - `proveMate` is a separate, check-only proof search that reports a mate only after verifying every
   legal defence (null moves are cues, never proof).
 - Any limit/timeout raises a `LIMIT`/`PROOF_LIMIT` sentinel; partial passes are never mixed into
