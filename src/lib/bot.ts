@@ -1,7 +1,8 @@
 import { Chess, type Move } from 'chess.js';
 import type { BrowserEngine } from './engine';
 import { bookMove } from './polyglot';
-import { runSelectiveTacticalSearch, type TacticalSearchResult } from './tactics';
+import { blunderReach } from './selection';
+import { measuredLossLookup, runSelectiveTacticalSearch, type TacticalSearchResult } from './tactics';
 import { DEFAULT_TUNING, type BookRecord, type BotProfile } from './types';
 
 export const uci = (move: Pick<Move, 'from' | 'to' | 'promotion'>) => `${move.from}${move.to}${move.promotion || ''}`;
@@ -122,10 +123,19 @@ export async function decideBotMove(
     ? [...ordered.slice(0, keptCount), ...ordered.slice(-2)]
     : ordered.slice(0, keptCount);
 
+  // Spend the tactical budget on moves that can still be played. Anything the engine already measured as
+  // costing more than the blunder guard reaches is unreachable for both selection paths, so searching it
+  // only costs depth on the candidates that matter. Two keep the choice alive; the tail slots (which exist
+  // to feed the blunder band) are the first to go, since a move past the reach can never be chosen.
+  const lossOf = measuredLossLookup(pass.scores, board.turn() === 'w' ? 1 : 0);
+  const reach = blunderReach(bot.tuning.blunderGuard);
+  const withinReach = pool.filter((move) => (lossOf(uci(move)) ?? 0) <= reach);
+  const searchPool = withinReach.length >= 2 ? withinReach : pool;
+
   const elapsed = performance.now() - started;
   const tactical = await runSelectiveTacticalSearch(
     board,
-    pool,
+    searchPool,
     bot,
     {
       legalMoves: legal,
