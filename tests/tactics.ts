@@ -131,6 +131,32 @@ const banded = await decideBotMove(new Chess('8/8/8/4k3/8/8/4P3/4K3 w - - 0 1'),
 assert.ok(banded.tactical?.chosenVariation.quality, 'the chosen move carries the band it came from');
 assert.equal(banded.tactical?.chosenVariation.examined, true);
 
+// Regression for the hikaru_v2 endgame: a won K+P ending where only one king move converts. The
+// search must see the promotion race (quiet pawn push -> g1=Q) and pick the escorting king move
+// (74...Kf3), not a more central but drawing one (74...Kf4). See motif-studio gauntlet 2026.12.03.
+const onlyKf3 = await runSelectiveTacticalSearch(
+  new Chess('8/8/8/8/8/4k1p1/8/7K b - - 0 75'), [], endgameBot, { deterministic: true, budgetMs: 2600 },
+);
+assert.equal(onlyKf3.chosen.san, 'Kf3', `only Kf3 wins the K+P ending; chose ${onlyKf3.chosen.san}`);
+const kf3Variation = onlyKf3.variations.find((variation) => variation.san === 'Kf3');
+const kf4Variation = onlyKf3.variations.find((variation) => variation.san === 'Kf4');
+assert.ok(kf3Variation && kf4Variation && kf3Variation.tacticalScore > kf4Variation.tacticalScore + 3,
+  'the winning Kf3 must clearly outscore the drawing Kf4');
+
+// With the king already on f3, the pawn must be pushed and only then promoted (g2, Kh2, Kf2, g1=Q):
+// a premature g1=Q hangs the queen to Kxg1 and draws.
+const pushThenSupport = await runSelectiveTacticalSearch(
+  new Chess('8/8/8/8/8/5kp1/8/6K1 b - - 1 76'), [], endgameBot, { deterministic: true, budgetMs: 2600 },
+);
+assert.equal(pushThenSupport.chosen.san, 'g2', `the passer must be pushed before promoting; chose ${pushThenSupport.chosen.san}`);
+
+// A meaningless tempo check in a pure pawn ending must not outrank the quiet winning king move (the
+// game's 72...h2+ that walked the White king toward the corner).
+const avoidTempoCheck = await runSelectiveTacticalSearch(
+  new Chess('8/8/8/8/8/4k1pp/8/6K1 b - - 3 72'), [], endgameBot, { deterministic: true, budgetMs: 2600 },
+);
+assert.notEqual(avoidTempoCheck.chosen.san, 'h2+', `a tempo check must not outrank the winning move; chose ${avoidTempoCheck.chosen.san}`);
+
 const stalledRanker = { search: () => new Promise<string[]>(() => {}) } as unknown as BrowserEngine;
 const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });

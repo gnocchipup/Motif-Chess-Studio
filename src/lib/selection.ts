@@ -66,10 +66,17 @@ export function candidateLoss(
 ): number {
   const ownLoss = searchWinLoss(bestScore, candidate.score);
   if (!profile || candidate.rank === undefined) return ownLoss;
-  // Stockfish ranks say the least in endgames, where every quiet move evaluates the same.
-  const confidence = phase === 'endgame' ? 0.45 : 1;
-  const weight = clamp(sfShare * confidence, 0, 1);
-  return Math.max(0, weight * rankLossOf(profile, candidate.rank) + (1 - weight) * ownLoss);
+  const rankLoss = rankLossOf(profile, candidate.rank);
+  const weight = clamp(sfShare, 0, 1);
+  // A rank→loss curve is a global average, so it compresses the huge swings of an endgame (a win and
+  // a draw are often just rank #1 vs #2). Averaging it with our own search used to dilute a confident
+  // result — a win we saw clearly could be re-graded as a small loss by a compressed rank curve. In an
+  // endgame take the more pessimistic of the two: our own score is never talked down, and the engine's
+  // rank order is trusted at full `sfPreference` strength instead of the old 0.45 factor. (A true
+  // win-vs-draw gap at adjacent ranks still needs the cp score or a tablebase; rank order can only
+  // order, not measure, it.)
+  if (phase === 'endgame') return Math.max(0, Math.max(ownLoss, weight * rankLoss));
+  return Math.max(0, weight * rankLoss + (1 - weight) * ownLoss);
 }
 
 /** Band width in pawns used for the quality term inside a band (a band spans up to ~2.5 pawns). */

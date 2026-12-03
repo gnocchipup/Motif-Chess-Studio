@@ -4,7 +4,7 @@ import {
   bandDistance, bandForLoss, mixBandWeights, phaseOf, rankLossOf, summarizeQuality,
   timePressureOf, type QualitySample,
 } from '../src/lib/playerQuality';
-import { chooseBandCandidate, searchWinLoss, type BandCandidate } from '../src/lib/selection';
+import { candidateLoss, chooseBandCandidate, searchWinLoss, type BandCandidate } from '../src/lib/selection';
 import { normalizeBot, normalizeQuality } from '../src/lib/storage';
 import { tacticalStatic } from '../src/lib/tacticalGeometry';
 import { classifyWinDrop, moverWinPercent, whiteWinPercent } from '../src/lib/winPercent';
@@ -93,6 +93,18 @@ async function main() {
   assert.equal(rankLossOf(graded, 0), 0, 'the best rank costs nothing');
   assert.ok(rankLossOf(graded, 5) > rankLossOf(graded, 1), 'deeper ranks cost more');
   assert.equal(rankLossOf(graded, undefined), graded.outsideLoss);
+
+  // ---- In an endgame a confident loss is not diluted by the compressed rank→loss curve (a win and a
+  //      draw are often rank #1 vs #2), and a rank tie is lifted out of the top band by rank order.
+  const behind: BandCandidate = { uci: 'kf4', score: 1.7, style: 0, rank: 1, allowsMate: false, examined: true };
+  const confidentLoss = searchWinLoss(9.5, behind.score);
+  const endLoss = candidateLoss(behind, 9.5, graded, 0.9, 'endgame');
+  const midLoss = candidateLoss(behind, 9.5, graded, 0.9, 'middlegame');
+  assert.ok(endLoss >= confidentLoss - 1e-9, `a confident endgame loss is not diluted (${endLoss.toFixed(2)} >= ${confidentLoss.toFixed(2)})`);
+  assert.ok(endLoss > midLoss, 'endgames trust the search where the middlegame blend would understate it');
+  const rankTie: BandCandidate = { uci: 'tie', score: 9.5, style: 0, rank: 1, allowsMate: false, examined: true };
+  assert.equal(bandForLoss(candidateLoss(rankTie, 9.5, graded, 0.9, 'endgame')), 'within5',
+    'rank order lifts a search-tied rank-1 move out of the top band');
 
   // A small sample cannot claim an extreme blunder rate: the Dirichlet prior pulls it in.
   const tiny = summarizeQuality([sample(4, [0, -300])]);

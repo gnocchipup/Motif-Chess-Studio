@@ -66,7 +66,11 @@ export type TacticalSearchResult = {
   debug?: { ttHits: number; nullCuts: number; ttStores: number; ttSize: number };
 };
 
-type RankedMove = { word: number; to: number; noisy: boolean; check: boolean; forcing: boolean; priority: number };
+type RankedMove = {
+  word: number; to: number; noisy: boolean; check: boolean; forcing: boolean; priority: number;
+  /** Advancement (0-7) of a non-capturing pawn push; 0 when the move is not a pawn push. */
+  push: number;
+};
 type Line = { score: number; path: number[]; proven: boolean; replies?: Line[] };
 type Root = { variation: TacticalVariation; word: number; priority: number; selected: boolean; mateThreat: boolean; staticAfter: number; line?: Line };
 
@@ -364,6 +368,34 @@ export async function runSelectiveTacticalSearch(
     if (seeThreats) work.readPieces(before);
     const tacticalAwareness = mover === rootColor ? attack : defense;
     const ordered: RankedMove[] = [];
+    // In an endgame the winning king move is the one that steps in front of its passed pawn to
+    // shepherd it toward promotion (the square it will push to next). Centrality ordering ranks that
+    // quiet move low, so without this it gets pruned at interior nodes and the search only sees greedy
+    // promotions that walk into a draw. Only advanced, passed pawns contribute, so the middlegame is
+    // untouched.
+    const escortSquares: number[] = [];
+    if (phase === 'endgame') {
+      work.readPieces(pieces);
+      for (let square = 0; square < 64; square++) {
+        const piece = pieces[square];
+        if (!piece || (piece - 1) % 6 !== 0 || (piece <= 6 ? 1 : 0) !== mover) continue;
+        const rank = square >> 3, file = square & 7;
+        const advance = mover === 1 ? rank : 7 - rank;
+        if (advance < 4) continue;
+        const pushRank = mover === 1 ? rank + 1 : rank - 1;
+        if (pushRank < 0 || pushRank > 7) continue;
+        let passed = true;
+        for (let f = Math.max(0, file - 1); f <= Math.min(7, file + 1) && passed; f++) {
+          for (let r = pushRank; r >= 0 && r <= 7; r += mover === 1 ? 1 : -1) {
+            const other = pieces[f + r * 8];
+            if (other && (other <= 6 ? 1 : 0) !== mover && (other - 1) % 6 === 0) { passed = false; break; }
+          }
+        }
+        if (passed) escortSquares.push(file + pushRank * 8);
+      }
+    }
+    const escorts = (square: number) => escortSquares.some((s) =>
+      s !== square && Math.abs((square & 7) - (s & 7)) <= 1 && Math.abs((square >> 3) - (s >> 3)) <= 1);
     for (const word of words) {
       const { from, to, promo } = unpackMove(word);
       const role = work.roleAt(from);
@@ -381,11 +413,19 @@ export async function runSelectiveTacticalSearch(
       }
       const capture = taken >= 0 ? 2.5 + MATERIAL[taken] * 1.2 - (role === 5 ? .05 : MATERIAL[role] * .23) + (lastTo === to ? 1.2 : 0) : 0;
       const center = 7 - Math.abs((to & 7) - 3.5) - Math.abs((to >> 3) - 3.5);
+      // A quiet pawn push onto its 6th or 7th rank is the engine of every pawn endgame. It is neither a
+      // capture nor a check, so ordinary breadth pruning used to drop it and the search never reached
+      // the promotion it forces — which is exactly why a won K+P ending scored every king move the same.
+      const push = role === 0 && taken < 0 && !promo ? (mover === 1 ? to >> 3 : 7 - (to >> 3)) : 0;
+      const nearPromotion = push >= 5;
+      const supports = role === 5 && escorts(to);
       const priority = (mate ? 90 : 0) + (word === hint ? 25 : 0) + capture + (promo ? 6 + MATERIAL[promo] : 0)
-        + (check ? 3.5 + tacticalAwareness * 2.5 : 0) + threat * tacticalAwareness + center * .035;
-      // Forcing moves survive ordinary breadth pruning: mate, check, promotion, or a capture that wins material.
-      const forcing = mate || check || promo !== 0 || (taken >= 0 && MATERIAL[taken] >= MATERIAL[role] - .05);
-      ordered.push({ word, to, noisy: taken >= 0 || promo !== 0, check, forcing, priority });
+        + (check ? 3.5 + tacticalAwareness * 2.5 : 0) + threat * tacticalAwareness + center * .035
+        + (nearPromotion ? 3.4 : 0) + (supports ? 3.6 : 0);
+      // Forcing moves survive ordinary breadth pruning: mate, check, promotion, a material-winning
+      // capture, a near-promotion pawn push, or the king stepping in front of its passer to escort it.
+      const forcing = mate || check || promo !== 0 || (taken >= 0 && MATERIAL[taken] >= MATERIAL[role] - .05) || nearPromotion || supports;
+      ordered.push({ word, to, noisy: taken >= 0 || promo !== 0, check, forcing, priority, push });
     }
     return ordered.sort((a, b) => b.priority - a.priority);
   }
@@ -411,7 +451,7 @@ export async function runSelectiveTacticalSearch(
     const moves = orderMoves(legalWords, lastTo, undefined, false, checked || left === budget.qPlies);
     // Quiescence keeps its own width, taken from the breadth configured for the horizon of this search.
     const selected = checked ? moves
-      : moves.filter((move) => move.noisy || (left === budget.qPlies && move.check)).slice(0, budget.quiescenceWidth);
+      : moves.filter((move) => move.noisy || move.push >= 5 || (left === budget.qPlies && move.check)).slice(0, budget.quiescenceWidth);
     let visited = 0, allMated = true;
     const replies: Line[] | undefined = ply === 1 ? [] : undefined;
     pushKey(key);
@@ -481,7 +521,8 @@ export async function runSelectiveTacticalSearch(
       for (const move of selected) {
         work.makeMove(move.word, undos[ply]);
         let child: Line;
-        try { child = await negamax(depth - 1, -beta, -alpha, ply + 1, move.to); }
+        // Extend a near-promotion pawn push by one ply so the promotion it forces stays inside the horizon.
+        try { child = await negamax(depth - 1 + (move.push >= 5 ? 1 : 0), -beta, -alpha, ply + 1, move.to); }
         finally { work.unmakeMove(undos[ply]); }
         const score = -child.score;
         const line: Line = { score, path: [move.word, ...child.path], proven: child.proven && score >= MATE_BAND };
@@ -607,6 +648,10 @@ export async function runSelectiveTacticalSearch(
       if (role !== 0 && role !== 5) nonPawnMaterial += MATERIAL[role];
     }
     phase = phaseOf(nonPawnMaterial, board.moveNumber());
+    // A pure pawn ending: no non-pawn material for either side. Checks here are frequently just tempo
+    // moves that walk the defender's king toward the corner it can draw from, so their style bonus is
+    // suppressed below. The search score still decides; a real tactical check keeps its value.
+    const pawnEnding = nonPawnMaterial <= 0.001;
     complexity = forcingComplexity(legal.filter(isForcingMove).length, legal.length);
     const priorityMoves = [...legal].sort((a, b) => Number(isForcingMove(b)) - Number(isForcingMove(a))
       || (options.ranks?.get(uciOf(a)) ?? 100) - (options.ranks?.get(uciOf(b)) ?? 100));
@@ -640,13 +685,14 @@ export async function runSelectiveTacticalSearch(
 
       const after = new Chess(move.after);
       variation.motifScore = motifAlignment(after, move, bot);
-      variation.salienceScore = moveSalience(board, move, options.previousMove);
+      const meaninglessCheck = pawnEnding && move.san.endsWith('+') && !move.captured && !move.promotion;
+      variation.salienceScore = moveSalience(board, move, options.previousMove) - (meaninglessCheck ? 1.45 : 0);
       const hanging = hangingValues(after, move.color);
       const gain = move.captured ? MATERIAL['pnbrqk'.indexOf(move.captured)] : 0;
       variation.safety.hangingLoss = Math.max(0, (hanging.length ? Math.max(...hanging) : 0) - gain);
       const rank = options.ranks?.get(variation.uci);
       const rankBonus = (rank === undefined ? 0 : 1.25 / (1 + rank * .19)) * sfW;
-      const priority = Number(move.san.endsWith('+')) * (2.7 + attack * 1.5) + Number(!!move.promotion) * 6
+      const priority = (meaninglessCheck ? 0 : Number(move.san.endsWith('+')) * (2.7 + attack * 1.5)) + Number(!!move.promotion) * 6
         + (move.captured ? 2 + gain * .65 : 0) + attack * (variation.attackHint * 1.7 + Number(quietMateThreat) * 11)
         + variation.salienceScore * .35 + clamp(variation.motifScore, -4, 4) * .55 * motifW + rankBonus - guard * variation.safety.hangingLoss * .45
         - (backtracks ? 1.1 : 0);
