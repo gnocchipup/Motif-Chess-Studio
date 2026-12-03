@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { ChevronDown, LoaderCircle, Swords, X } from 'lucide-react';
-import { runSelectiveTacticalSearch, type TacticalSearchResult } from '../lib/tactics';
+import { runBotTacticalSearch } from '../lib/tactical';
+import type { TacticalSearchResult } from '../lib/tactics';
 import type { BotProfile } from '../lib/types';
 
 const EXAMPLE = '7k/8/5K2/8/8/2Q5/8/8 w - - 0 1';
@@ -33,7 +34,7 @@ export default function PuzzleCheck({ bot }: { bot: BotProfile }) {
     const attempt = ++run.current;
     setBusy(true);
     try {
-      const search = await runSelectiveTacticalSearch(board, [], bot, {
+      const search = await runBotTacticalSearch(board, [], bot, {
         budgetMs: Math.min(5000, Math.max(100, (bot.tuning.maxThinkSeconds || 12) * 1000)),
         shouldAbort: () => run.current !== attempt,
         deterministic: true,

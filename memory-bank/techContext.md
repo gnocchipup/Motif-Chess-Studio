@@ -22,6 +22,7 @@ node node_modules/vite/bin/vite.js build               # production single-file 
 node node_modules/vite/bin/vite.js preview --port 4319 # serve dist/ for browser tests
 node node_modules/tsx/dist/cli.mjs tests/smoke.ts      # unit suites (one per file)
 node node_modules/tsx/dist/cli.mjs tests/quality.ts    # band model + sampler
+node node_modules/tsx/dist/cli.mjs tests/material.ts   # option B: material gate + port fidelity
 node tests/layout.mjs                                  # Playwright suite (needs a server; TEST_URL env)
 ```
 
@@ -42,6 +43,10 @@ Playwright output goes to `test-artifacts/` (gitignored).
   persistence/clamping, and the endgame static eval.
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
+- `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),
+  breadth mapping (100 = Infinity / no pruning, monotone widths, 12-ply ceiling), clock budget,
+  nonsense gating (Qc2 gated, material-neutral Rf4 kept), attack/defense thresholds, Stockfish
+  exemption, mate-in-one, cancellation, and the legacy → A / new → B migration.
 - `tests/features2.ts` — premove resolution, **search-ply breadth curve**, **long-clock search budget**
   (11 s buys a bigger `maxNodes` and a deeper plan; a 200 ms cap is unchanged), arena pairing,
   Lichess/Chess.com API filters, 3-ply rollouts, legacy bot migration.

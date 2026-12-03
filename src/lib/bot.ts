@@ -2,7 +2,8 @@ import { Chess, type Move } from 'chess.js';
 import type { BrowserEngine } from './engine';
 import { bookMove } from './polyglot';
 import { blunderReach } from './selection';
-import { measuredLossLookup, runSelectiveTacticalSearch, type TacticalSearchResult } from './tactics';
+import { measuredLossLookup, type TacticalSearchResult } from './tactics';
+import { runBotTacticalSearch, tacticalEngineOf } from './tactical';
 import { DEFAULT_TUNING, type BookRecord, type BotProfile } from './types';
 
 export const uci = (move: Pick<Move, 'from' | 'to' | 'promotion'>) => `${move.from}${move.to}${move.promotion || ''}`;
@@ -135,10 +136,17 @@ export async function decideBotMove(
   const lossOf = measuredLossLookup(pass.scores, board.turn() === 'w' ? 1 : 0);
   const reach = blunderReach(bot.tuning.blunderGuard);
   const withinReach = pool.filter((move) => (lossOf(uci(move)) ?? 0) <= reach);
-  const searchPool = withinReach.length >= 2 ? withinReach : pool;
+  let searchPool = withinReach.length >= 2 ? withinReach : pool;
+  // Option B's gate exempts the engine's first choice, so it has to reach the gate even when the scored
+  // pass measured it past the guard's reach: a sacrifice can look lost for several plies and still be
+  // the best move. Option A's pool is untouched.
+  if (tacticalEngineOf(bot) === 'B' && ranking.length) {
+    const engineChoice = legal.find((move) => uci(move) === ranking[0]);
+    if (engineChoice && !searchPool.includes(engineChoice)) searchPool = [engineChoice, ...searchPool];
+  }
 
   const elapsed = performance.now() - started;
-  const tactical = await runSelectiveTacticalSearch(
+  const tactical = await runBotTacticalSearch(
     board,
     searchPool,
     bot,

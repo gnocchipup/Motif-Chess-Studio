@@ -54,18 +54,35 @@ They agree on the move in 4 of 5 cases. Theirs reports a clean "material at stak
 `mp0` (static material parity) is compared with a *searched* score — it sees future material wins;
 ours reports which pieces are hanging *now* (static attack analysis) and needs the tree for the rest.
 
-## Verdict — do not replace
+## Verdict — not the decision layer (and now an opt-in gate)
 
 1. **It is not the same component.** Ours is the bot's decision layer: motif-weighted candidate
    scoring, salience, per-ply breadth curve, verified mate proof (every defence checked), trapping of
    partial passes, safety/`refutationSwing` objects, zobrist repetition + 50-move + insufficient
    material, and async checkpoints that yield to the browser every 8 ms. Theirs scores material only;
-   dropping it in would remove the product's features, not speed them up.
-2. **It would block the UI.** Synchronous `think()` on the main thread freezes React; it would need a
-   worker plus a second board representation (0x88) alongside chess.js and GigaChess.
+   dropping it in as the decision layer would remove the product's features, not speed them up.
+2. **It would block the UI.** Synchronous `think()` on the main thread freezes React; it needs a worker
+   or the async port this repo now has (`src/lib/materialEngine.ts` yields every 8 ms).
 3. **It is not more tactically accurate.** At equal time our search located every puzzle solution
    theirs did, plus the two theirs missed, with far fewer nodes — and our bounded node budget means
    the bot never eats the player's clock.
+
+## Adopted 2026-12-04 — as option B, the material gate
+
+The comparison above still stands, but the engine is now shipped as a *second* tactical engine rather
+than a replacement. `src/lib/materialEngine.ts` is a faithful TS port (identical node counts and scores
+at d4/d6/d8/d10/d12 on five positions; perft 1-3 = 20/400/8902), and `src/lib/materialGate.ts` uses it
+to score every candidate move from the mover's material parity:
+
+- defense rejects a move whose searched material outcome is worse than `0.5 + (1−defense)·4` pawns;
+- attack (at ≥70) also rejects leaving a decisive win on the board;
+- the Stockfish first choice is never gated (a sacrifice is not a blunder).
+
+Why the port earns its place even though it is the weaker *player*: it is 8-20× cheaper per node, so a
+15+10 clock reaches 12 plies on quiet/sharp positions at default breadth, and its whole job is a
+cheap, decisive "does this move hang material in the next 3-4 plies?" A bot on B will not hand over a
+piece; a bot on A will calculate positional refutations B cannot see (28.Rf4/…Qd5 is the canonical
+example — the material engine rates Rf4 at material parity through six plies).
 
 ## Ported: transposition table + null-move pruning
 

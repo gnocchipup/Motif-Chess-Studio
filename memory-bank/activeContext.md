@@ -1,6 +1,62 @@
 # Active Context
 
-## Current focus (as of 2026-12-04, Phase 0 of the search-depth plan)
+## Current focus (2026-12-04, option B — the material gate)
+
+**The bot builder now has two tactical engines, and a saved profile can be either.** `tuning.tacticalEngine`
+is `'A'` (the selective search, unchanged) or `'B'` (new, the material gate). A profile saved before the
+field existed migrates to **A** — loading an old bot never changes how it plays — while new bots start on
+B. `bot.ts`, `PuzzleCheck`, calibration and the puzzle suite all go through `runBotTacticalSearch`
+(`src/lib/tactical.ts`), so a bot behaves the same everywhere it is used.
+
+- `src/lib/materialEngine.ts` — a TypeScript port of Chess-Analysis-Lite's `engine.js` (same author):
+  0x88, material-only eval, alpha-beta + ID, 2^19 TT, null move, killers, MVV-LVA, check extension,
+  captures-only quiescence. Faithful: **identical node counts and scores** to the original at
+  d4/d6/d8/d10/d12 on five positions (start d12 = 147,789 vs 148,193 nodes, both score 0; the original's
+  7.6 M-node run was just its random root shuffle), and perft 1-3 matches chess.js (20/400/8902).
+  Added: async checkpoints (deadline + `shouldAbort` + 8 ms yields), per-ply width caps
+  (`Infinity` = the original), and `shuffle: false` for determinism.
+- `src/lib/materialGate.ts` — the gate. Per root: `parity` (static material), `searched` (material after
+  best play to `ply−1`), `loss`, `gain`, `missed`. **Defense** rejects `loss > 0.5 + (1−defense)·4`
+  pawns; **attack** (only at ≥70) additionally rejects a decisive miss
+  (`best − parity ≥ 1.5` and `missed > 1.5 + (1−attack)·2`). The Stockfish first choice and mate-in-one
+  are never gated, and exempt roots bypass the sampler's material tier (`BandCandidate.exempt`).
+- Breadth: the four sliders keep their names/anchors but use B's 1..12 skeleton and treat **100 as "no
+  pruning"** (the reference setting). `MAX_MATERIAL_PLY = 12`; A keeps `MAX_TACTICAL_DEPTH = 11`, and
+  `normalizeBot` clamps per engine.
+- Search shape: a shallow screen at `min(ply−1, 3)` for every gated root, then a **global** iterative
+  deepening (one pass per depth over all survivors) so candidates stay comparable and the clock cannot be
+  eaten by one root. The note reports the reached depth, never the ceiling.
+
+**Measured through `decideBotMove` (no Stockfish pass, deterministic, Node on this machine)**
+
+| position | settings | wall | reached | nodes | move |
+| --- | --- | --- | --- | --- | --- |
+| 28.Qxh5 FEN | d5, all breadth 100 | 365 ms | 5/5 | 304 k | Qxh5 (avoided Qc2: loses 9) |
+| 28.Qxh5 FEN | d12, all 100, 15+10 | 12.2 s | 9/12 | 11.4 M | Qxh5 |
+| 28.Qxh5 FEN | d12, default 65, 15+10 | 9.0 s | **12/12** | 6.2 M | Bb4+ |
+| start | d12, default 65, 15+10 | 2.1 s | 12/12 | 1.5 M | Na3 |
+| middlegame | d12, default 65, 15+10 | 12.1 s | **11/12** | 7.5 M | Qb1 |
+| 28.Qxh5 FEN | d7, default, 3+2 | 240 ms | 7/7 | 202 k | Bb4+ |
+
+So the "12 plies on a slow clock" claim holds at default breadth (and reaches 9 of 12 even at full
+width); a 3+2 clock still answers in a quarter of a second. The global deepening is what makes the
+middlegame case work: the earlier per-root loop let the first candidate eat the clock and reported d4.
+
+**The limitation that matters:** `28.Rf4??` is refuted by `…Qd5`, which the material engine rates as
+material **parity** through six plies, so option B keeps that move while option A's search rejects it.
+B is a nonsense filter, not a replacement for positional calculation — the README says so explicitly,
+and `tests/material.ts` asserts it (`f1f4` safe, `d1c2` gated).
+
+Tests: new `tests/material.ts` (port fidelity, breadth mapping incl. 100 = Infinity, clock budget,
+nonsense gating, attack/defense thresholds, SF exemption, mate-in-one, cancellation, migration,
+deterministic replay). `tests/layout.mjs` now asserts the engine switch exists. The A suites are
+unchanged and pass.
+
+Next: run the 32-puzzle suite with B on a measured bot (does the band sampler still pick the puzzle
+solution when the gate keeps it?), and consider a node-per-root budget so the quiet-middlegame case
+fails faster instead of spending the full clock.
+
+## Earlier focus (2026-12-04, Phase 0 of the search-depth plan)
 
 **The budget is honest now: the clock decides, and the search reports where its nodes went.** Phase 0 of
 the plan in this file's "next steps" (pruning plan). It found a *third* cap nobody had counted.

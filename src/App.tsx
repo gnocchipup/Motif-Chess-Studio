@@ -26,7 +26,7 @@ import { bookMove, createBook, inspectBook } from './lib/polyglot';
 import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
 import { type BackupHandle, clearBackupHandle, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, markInitialized, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, saveUser, starterBots } from './lib/storage';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
-import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
+import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
 import { findPremoveMove, type Premove } from './lib/premove';
 import type { PendingHumanGame } from './hooks/useRunners';
 import { botUsername, rateFullGame, validUsername } from './lib/identity';
@@ -34,7 +34,8 @@ import { buildSfFitSamples, fitSfSliders } from './lib/sfFit';
 import { QUALITY_BAND_LABEL, QUALITY_BANDS, summarizeQuality } from './lib/playerQuality';
 import { collectQualitySamples, QUALITY_DEPTH, QUALITY_LINES } from './lib/qualityAssess';
 import { PUZZLES, PUZZLE_SOURCE, runPuzzleSuite } from './lib/puzzleSuite';
-import { branchWidthAtPly, breadthAnchorPlies, breadthAtPly, rootWidthFromBreadth } from './lib/tactics';
+import { branchWidthAtPly, breadthAnchorPlies, breadthAtPly, rootWidthFromBreadth, type BreadthKey } from './lib/tactics';
+import { materialRootWidth, materialWidthAtPly } from './lib/materialGate';
 
 type GameState = 'setup' | 'playing' | 'paused' | 'finished';
 
@@ -130,33 +131,45 @@ function Slider({ label, value, min = 0, max = 100, display, hint, onChange }: {
 
 /**
  * The four breadth sliders describe the shape of the search tree, not the phase of the chess game.
- * Their anchors are plies 1 / 4 / 8 / 11 of the 1-11 depth skeleton, rescaled to the configured depth.
+ * Their anchors are plies 1 / 4 / 8 and the horizon of the configured depth, rescaled to that depth.
+ *
+ * Option A buys 2..14 replies per move. Option B's material gate treats 100 as "no pruning at all",
+ * which is the setting where its verdict is exactly the unmodified material engine's.
  */
-function BreadthControls({ tuning, onChange }: { tuning: BotProfile['tuning']; onChange: (key: keyof BotProfile['tuning'], value: number) => void }) {
-  const depth = Math.max(1, Math.min(MAX_TACTICAL_DEPTH, Math.round(tuning.tacticalDepth ?? DEFAULT_TUNING.tacticalDepth)));
-  const anchors = breadthAnchorPlies(depth);
+function BreadthControls({ tuning, engine, onChange }: { tuning: BotProfile['tuning']; engine: 'A' | 'B'; onChange: (key: keyof BotProfile['tuning'], value: number) => void }) {
+  const ceiling = engine === 'B' ? MAX_MATERIAL_PLY : MAX_TACTICAL_DEPTH;
+  const depth = Math.max(1, Math.min(ceiling, Math.round(tuning.tacticalDepth ?? DEFAULT_TUNING.tacticalDepth)));
+  const anchors = breadthAnchorPlies(depth, ceiling);
   const [root, shallow, deep, horizon] = anchors;
   const ply = (value: number) => Number.isInteger(value) ? `ply ${value}` : `ply ${value.toFixed(1)}`;
   const short = (value: number) => Number.isInteger(value) ? `P${value}` : `P${value.toFixed(1)}`;
-  const samples = Array.from({ length: 13 }, (_, index) => breadthAtPly(tuning, 1 + (index / 12) * Math.max(1, depth - 1), depth));
-  const x = (ply: number) => 4 + ((ply - 1) / Math.max(1, depth - 1)) * 92;
+  const samples = Array.from({ length: 13 }, (_, index) => breadthAtPly(tuning, 1 + (index / 12) * Math.max(1, depth - 1), depth, ceiling));
+  const x = (plyValue: number) => 4 + ((plyValue - 1) / Math.max(1, depth - 1)) * 92;
   const y = (breadth: number) => 27 - (breadth / 100) * 24;
-  const read = (key: keyof BotProfile['tuning']) => Math.round(tuning[key] ?? 65);
-  // State the reply counts the sliders actually buy: "100" used to mean seven replies, which read as
-  // "calculates widely" while the search was still narrow.
-  const replies = (plyValue: number) => branchWidthAtPly(tuning, plyValue, depth);
+  const read = (key: BreadthKey) => Math.round(tuning[key] ?? 65);
+  const replyLabel = (plyValue: number) => {
+    if (engine !== 'B') return `${branchWidthAtPly(tuning, plyValue, depth)} replies per move`;
+    const width = materialWidthAtPly(tuning, plyValue, depth);
+    return Number.isFinite(width) ? `${Math.round(width)} replies per move` : 'no pruning at this ply';
+  };
+  const rootWidth = materialRootWidth(tuning, depth);
+  const rootsEntering = engine === 'B'
+    ? (Number.isFinite(rootWidth) ? `${Math.round(rootWidth)} of the legal moves` : 'every legal move')
+    : `${rootWidthFromBreadth(read(root.key))} of the legal moves`;
+  const noun = engine === 'B' ? 'material gate' : 'search';
+  const unpruned = ' At 100 nothing is pruned, so the gate reaches exactly the material engine\'s conclusion — it may just not fit the clock.';
   return (
     <>
-      <Slider label={`Breadth at root (${ply(root.ply)})`} value={read(root.key)} hint={`Your depth is ${depth} plies. How many root moves enter the search — currently ${rootWidthFromBreadth(read(root.key))} of the legal moves. A low value prunes hard near the root.`} onChange={(value) => onChange(root.key, value)} />
-      <Slider label={`Breadth ${ply(shallow.ply)}`} value={read(shallow.key)} hint={`Branching kept ${ply(shallow.ply)} of the ${depth}-ply search — currently ${replies(shallow.ply)} replies per move. The first half of the tree stays wide when this is high.`} onChange={(value) => onChange(shallow.key, value)} />
-      <Slider label={`Breadth ${ply(deep.ply)}`} value={read(deep.key)} hint={`Branching kept ${ply(deep.ply)} — currently ${replies(deep.ply)} replies. Lower it to tighten the tree as the search approaches the horizon.`} onChange={(value) => onChange(deep.key, value)} />
-      <Slider label={`Breadth at horizon (${ply(horizon.ply)})`} value={read(horizon.key)} hint={`Branching kept at the last ply of the ${depth}-ply search — currently ${replies(horizon.ply)} replies. Wide costs depth: the search gives up a ply rather than spread itself too thin.`} onChange={(value) => onChange(horizon.key, value)} />
+      <Slider label={`Breadth at root (${ply(root.ply)})`} value={read(root.key)} hint={`Your depth is ${depth} plies. How many candidate moves enter the ${noun} — currently ${rootsEntering}. A low value prunes hard near the root.${engine === 'B' ? unpruned : ''}`} onChange={(value) => onChange(root.key, value)} />
+      <Slider label={`Breadth ${ply(shallow.ply)}`} value={read(shallow.key)} hint={`Branching kept ${ply(shallow.ply)} of the ${depth}-ply ${noun} — currently ${replyLabel(shallow.ply)}. The first half of the tree stays wide when this is high.`} onChange={(value) => onChange(shallow.key, value)} />
+      <Slider label={`Breadth ${ply(deep.ply)}`} value={read(deep.key)} hint={`Branching kept ${ply(deep.ply)} — currently ${replyLabel(deep.ply)}. Lower it to tighten the tree as the ${noun} approaches the horizon.`} onChange={(value) => onChange(deep.key, value)} />
+      <Slider label={`Breadth at horizon (${ply(horizon.ply)})`} value={read(horizon.key)} hint={`Branching kept at the last ply of the ${depth}-ply ${noun} — currently ${replyLabel(horizon.ply)}.${engine === 'B' ? '' : ' Wide costs depth: the search gives up a ply rather than spread itself too thin.'}`} onChange={(value) => onChange(horizon.key, value)} />
       <div className="breadth-curve">
-        <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={`Branching width at each ply of the ${depth}-ply search`}>
+        <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={`Branching width at each ply of the ${depth}-ply ${noun}`}>
           <polyline points={samples.map((value, index) => `${4 + (index / (samples.length - 1)) * 92},${y(value)}`).join(' ')} fill="none" stroke="var(--gold)" strokeWidth="1.6" />
-          {anchors.map(({ key, ply: anchorPly }) => <circle key={key} cx={x(anchorPly)} cy={y(breadthAtPly(tuning, anchorPly, depth))} r="2" fill="var(--gold-light)" />)}
+          {anchors.map(({ key, ply: anchorPly }) => <circle key={key} cx={x(anchorPly)} cy={y(breadthAtPly(tuning, anchorPly, depth, ceiling))} r="2" fill="var(--gold-light)" />)}
         </svg>
-        <span>Root {short(root.ply)} → {short(shallow.ply)} → {short(deep.ply)} → horizon {short(horizon.ply)} · forcing moves kept</span>
+        <span>Root {short(root.ply)} → {short(shallow.ply)} → {short(deep.ply)} → horizon {short(horizon.ply)} · {engine === 'B' ? 'Checks, captures and promotions lead the order' : 'forcing moves kept'}</span>
       </div>
     </>
   );
@@ -239,6 +252,8 @@ export default function App() {
    */
   const sampleSelector: SampleSelector = sampleMode === 'player' ? { mode: 'player', name: targetPlayer } : { mode: sampleMode };
   const sampleLabel = sampleSelectorLabel(sampleSelector);
+  /** The draft's tactical machinery: `B` is the material gate, `A` is the selective tactical search. */
+  const tacticalEngine: 'A' | 'B' = draft?.tuning.tacticalEngine === 'B' ? 'B' : 'A';
 
   const [creatorPgn, setCreatorPgn] = useState('');
   const [creatorLabel, setCreatorLabel] = useState('');
@@ -932,6 +947,20 @@ export default function App() {
   function startNewBot() { setDraft(blankBot()); setBuilderMode('create'); setShowAllMotifs(false); setView('builder'); }
   function updateDraft(updates: Partial<BotProfile>) { setDraft((current) => current ? { ...current, ...updates } : current); }
   function updateTuning(key: keyof BotProfile['tuning'], value: number) { setDraft((current) => current ? { ...current, tuning: { ...current.tuning, [key]: value } } : current); }
+  /**
+   * Switching the tactical engine re-clamps the depth too: option B may search 12 plies, option A stops
+   * at 11. Doing it here keeps the slider, the draft and the saved profile in agreement.
+   */
+  function setTacticalEngine(engine: 'A' | 'B') {
+    setDraft((current) => current ? {
+      ...current,
+      tuning: {
+        ...current.tuning,
+        tacticalEngine: engine,
+        tacticalDepth: Math.max(1, Math.min(engine === 'B' ? MAX_MATERIAL_PLY : MAX_TACTICAL_DEPTH, current.tuning.tacticalDepth)),
+      },
+    } : current);
+  }
 
   async function saveDraft() {
     if (!draft) return;
@@ -1788,13 +1817,20 @@ export default function App() {
                             <Slider label="Play better than them" value={draft.tuning.qualityShift} display={`${draft.tuning.qualityShift}%`} hint="Tilts the measured mix toward their best moves. 50 is neutral; higher keeps their style but makes fewer errors." onChange={(value) => updateTuning('qualityShift', value)} />
                             <Slider label="Blunder realism" value={draft.tuning.blunderFidelity} display={`${draft.tuning.blunderFidelity}%`} hint="How often a real slip worse than -15% win is allowed. Near-misses are far likelier than collapses, and a short clock makes them more likely. 0 never blunders." onChange={(value) => updateTuning('blunderFidelity', value)} />
                           </div>
-                          <h3 className="eyebrow tactical-label">TACTICAL SEARCH</h3>
-                          <p className="tactical-note">The breadth curve shapes the search tree, not the game phase: the four values set how many candidate moves survive at the root, mid-search and the horizon of the configured depth (1-11 plies). Checks, forced evasions, promotions and material-winning captures always survive this pruning.</p>
+                          <h3 className="eyebrow tactical-label">TACTICAL ENGINE</h3>
+                          <div className="segmented tactical-engine-toggle" role="tablist" aria-label="Tactical engine">
+                            <button type="button" role="tab" aria-selected={tacticalEngine === 'A'} className={tacticalEngine === 'A' ? 'active' : ''} onClick={() => setTacticalEngine('A')}>A · Selective search</button>
+                            <button type="button" role="tab" aria-selected={tacticalEngine === 'B'} className={tacticalEngine === 'B' ? 'active' : ''} onClick={() => setTacticalEngine('B')}>B · Material gate</button>
+                          </div>
+                          <p className="tactical-note">{tacticalEngine === 'B'
+                            ? `B scores every candidate move with a fast material-only search and discards the ones that lose material inside ${draft.tuning.tacticalDepth} plies. It is the strict nonsense filter: checks, captures and promotions lead its move order, and the Stockfish first choice is never gated, so a real sacrifice survives.`
+                            : 'A runs the selective tactical search: quiescence, opponent replies, verified mate proof and endgame terms. It sees positional refutations the material gate cannot, and every profile saved before the switch keeps it.'}</p>
+                          <p className="tactical-note">The breadth curve shapes the {tacticalEngine === 'B' ? 'gate' : 'search tree'}, not the game phase: the four values set how many candidate moves survive at the root, mid-search and the horizon of the configured depth (1-{tacticalEngine === 'B' ? MAX_MATERIAL_PLY : MAX_TACTICAL_DEPTH} plies). {tacticalEngine === 'B' ? 'At 100 nothing is pruned, which is the setting where the gate matches the material engine exactly.' : 'Checks, forced evasions, promotions and material-winning captures always survive this pruning.'}</p>
                           <div className="slider-grid">
-                            <Slider label="Tactical depth" value={draft.tuning.tacticalDepth} min={1} max={MAX_TACTICAL_DEPTH} display={`Up to ${draft.tuning.tacticalDepth} plies`} hint="Depth ceiling before quiescence. Available time and branching decide how far the bot actually gets." onChange={(value) => updateTuning('tacticalDepth', value)} />
-                            <Slider label="Attack awareness" value={draft.tuning.attackAwareness} hint="Look harder for forks, king attacks, and quiet mating threats. Clear calculated gains can take priority over style." onChange={(value) => updateTuning('attackAwareness', value)} />
-                            <BreadthControls tuning={draft.tuning} onChange={updateTuning} />
-                            <Slider label="Defensive awareness" value={draft.tuning.defensiveAwareness ?? 68} display={`${draft.tuning.defensiveAwareness ?? 68}%`} hint="How reliably the bot spots opponent threats, counter-punches, and quiet defensive resources." onChange={(value) => updateTuning('defensiveAwareness', value)} />
+                            <Slider label="Tactical depth" value={draft.tuning.tacticalDepth} min={1} max={tacticalEngine === 'B' ? MAX_MATERIAL_PLY : MAX_TACTICAL_DEPTH} display={`Up to ${draft.tuning.tacticalDepth} plies`} hint={tacticalEngine === 'B' ? 'How many plies the material gate sees. A slow clock (15+10) can reach 12; fast controls stop earlier and the move note says how far it actually got.' : 'Depth ceiling before quiescence. Available time and branching decide how far the bot actually gets.'} onChange={(value) => updateTuning('tacticalDepth', value)} />
+                            <Slider label="Attack awareness" value={draft.tuning.attackAwareness} hint={tacticalEngine === 'B' ? 'How hard the bot punishes material mistakes. At 70%+ it refuses a move that leaves a decisive material win on the board; below that it only leans toward the win. The Stockfish first choice is exempt.' : 'Look harder for forks, king attacks, and quiet mating threats. Clear calculated gains can take priority over style.'} onChange={(value) => updateTuning('attackAwareness', value)} />
+                            <BreadthControls tuning={draft.tuning} engine={tacticalEngine} onChange={updateTuning} />
+                            <Slider label="Defensive awareness" value={draft.tuning.defensiveAwareness ?? 68} display={`${draft.tuning.defensiveAwareness ?? 68}%`} hint={tacticalEngine === 'B' ? 'How much material the bot will hand over. 100 refuses even a pawn; lower values let it hang a piece the way its player would. The gate discards moves that lose more than this.' : 'How reliably the bot spots opponent threats, counter-punches, and quiet defensive resources.'} onChange={(value) => updateTuning('defensiveAwareness', value)} />
                             <Slider label="Blunder guard" value={draft.tuning.blunderGuard} display={`${draft.tuning.blunderGuard}%`} hint="Pre-commit safety gate against hanging pieces, mate threats, and tactical refutations." onChange={(value) => updateTuning('blunderGuard', value)} />
                           </div>
                           <div className="timing-options"><div><strong>Time management</strong><span>Calculation depth, breadth, and budget adapt to remaining clock and tactical tension.</span></div><label className="mini-field">MAX THINK <input type="number" min="1" max="90" value={draft.tuning.maxThinkSeconds} onChange={(event) => updateTuning('maxThinkSeconds', Math.max(1, Number(event.target.value)))} /> SEC</label><label className="mini-field">TROUBLE BELOW <input type="number" min="5" max="120" value={draft.tuning.troubleSeconds} onChange={(event) => updateTuning('troubleSeconds', Math.max(5, Number(event.target.value)))} /> SEC</label></div>

@@ -12,9 +12,14 @@
   outside-list rate, a per-phase breakdown and the rank → win%-loss curve; the bot samples that mix at
   play time with `qualityFidelity` / `qualityShift` / `blunderFidelity`, and calibration compares the
   player's and the bot's realized mixes.
-- **Search:** GigaChess-backed selective tactical search with quiescence, verified mate proof,
-  blunder guard, clock-aware budgets and cancellation; **per-ply breadth curve** (root → horizon);
-  transposition table and null-move pruning inside `negamax`.
+- **Search:** two selectable tactical engines per bot. **A** is the GigaChess-backed selective search
+  with quiescence, verified mate proof, blunder guard, clock-aware budgets and cancellation, a
+  **per-ply breadth curve** (root → horizon), a transposition table and null-move pruning. **B** is the
+  **material gate**: a material-only 0x88 search (port of Chess-Analysis-Lite) that scores every
+  candidate move from the mover's material parity, discards moves that lose material (defense
+  tolerance) or leave a decisive win on the board (attack, at ≥70), never gates the Stockfish first
+  choice, and reaches 12 plies on a slow clock. `tuning.tacticalEngine` persists the choice; old
+  profiles load as A.
 - **Books:** Polyglot `.bin` read/write, per-bot attachment, folder import, downloads.
 - **Analysis:** Stockfish 19 depth-20 post-game report (ACPL, Lichess accuracy, `?!`/`?`/`??`),
   annotated PGN export, clickable eval/time charts.
@@ -34,10 +39,11 @@
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
+| `tests/material.ts` | pass (option B: perft 20/400/8902 vs chess.js, identical scores at d5, determinism, 100 = no pruning, 12-ply clamp, clock budget, Qc2 gated / Rf4 kept, attack + defense thresholds, SF #1 exemption, mate-in-one, cancellation, legacy → A / new → B, replay determinism) |
 | `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |
-| `vite build` | pass, single-file `dist/index.html` ≈ 3.71 MB |
+| `vite build` | pass, single-file `dist/index.html` ≈ 3.74 MB |
 | Playwright `test-artifacts/gauntlet-clock.mjs` | pass — clock mode, hero vs 1 opponent × 4 → "2 in play · move 9 · 2 queued" heartbeat → DONE 4 of 4 in 18 s at 4×, 4 review rows, no stall (re-run with the 12 s search ceiling: fast events keep their behaviour) |
 | Playwright `test-artifacts/adjudication-report.mjs` | pass — boot build stamp, Data & storage stamp, seeded adjudicated game shows the message + stack and the copy button |
 | Playwright `tests/browser.mjs` | pass — live play (book move + motif move with its note), PGN `[%clk]`/`[%emt]`, calibration report, builder profile, book attach, backup, IndexedDB reload, Black-side book opening, clock forfeit; no page errors. Two stale assertions fixed first: `.calib-report .calib-stats` matches three blocks since the band comparison landed (needs `.first()`), and two `page.goto` calls hard-coded `:5173` instead of `TEST_URL` |

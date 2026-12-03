@@ -2,7 +2,7 @@ import { openDB, type DBSchema } from 'idb';
 import { MOTIFS } from './motifs';
 import { QUALITY_BANDS } from './playerQuality';
 import { inspectBook } from './polyglot';
-import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type BotTuning, type QualityBand, type QualityProfile, type TournamentState, type UserProfile } from './types';
+import { DEFAULT_TUNING, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type BotTuning, type QualityBand, type QualityProfile, type TournamentState, type UserProfile } from './types';
 import { normalizeUser } from './identity';
 
 interface StudioDB extends DBSchema {
@@ -62,24 +62,32 @@ export async function loadUser(): Promise<UserProfile> {
   try { return normalizeUser(raw ? JSON.parse(raw) : null); } catch { return normalizeUser(null); }
 }
 
+type NumericTuningKey = { [K in keyof BotTuning]: BotTuning[K] extends number ? K : never }[keyof BotTuning];
+
 export function normalizeBot(bot: BotProfile): BotProfile {
   const tuning = { ...DEFAULT_TUNING, ...bot.tuning };
+  // A profile saved before the tactical-engine switch existed keeps option A: loading an old bot must
+  // never silently change how it plays. New bots (built from DEFAULT_TUNING) start on B.
+  const savedEngine = (bot.tuning as Partial<BotTuning> | undefined)?.tacticalEngine;
+  tuning.tacticalEngine = savedEngine === 'B' ? 'B' : 'A';
   tuning.sfPreference = Number.isFinite(tuning.sfPreference) ? Math.min(100, Math.max(0, tuning.sfPreference)) : DEFAULT_TUNING.sfPreference;
   tuning.attackAwareness = Number.isFinite(tuning.attackAwareness) ? Math.min(100, Math.max(0, tuning.attackAwareness)) : DEFAULT_TUNING.attackAwareness;
-  tuning.tacticalDepth = Number.isFinite(tuning.tacticalDepth) ? Math.min(MAX_TACTICAL_DEPTH, Math.max(1, Math.round(tuning.tacticalDepth))) : DEFAULT_TUNING.tacticalDepth;
-  const qualityKeys: (keyof BotTuning)[] = ['qualityFidelity', 'qualityShift', 'blunderFidelity'];
+  // Option B's gate searches one ply deeper than option A by design, so the clamp follows the engine.
+  const depthCeiling = tuning.tacticalEngine === 'B' ? MAX_MATERIAL_PLY : MAX_TACTICAL_DEPTH;
+  tuning.tacticalDepth = Number.isFinite(tuning.tacticalDepth) ? Math.min(depthCeiling, Math.max(1, Math.round(tuning.tacticalDepth))) : DEFAULT_TUNING.tacticalDepth;
+  const qualityKeys: NumericTuningKey[] = ['qualityFidelity', 'qualityShift', 'blunderFidelity'];
   for (const key of qualityKeys) {
     const value = tuning[key];
-    tuning[key] = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : DEFAULT_TUNING[key] as number;
+    tuning[key] = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : DEFAULT_TUNING[key];
   }
-  const curve: (keyof BotTuning)[] = ['breadthEarly', 'breadthMidEarly', 'breadthMidLate', 'breadthLate'];
+  const curve: NumericTuningKey[] = ['breadthEarly', 'breadthMidEarly', 'breadthMidLate', 'breadthLate'];
   // One flat breadth (the pre-curve setting) becomes a flat search-ply curve; it no longer varies by game phase.
   const legacyBreadth = Number.isFinite(tuning.tacticalBreadth) ? Math.min(100, Math.max(0, tuning.tacticalBreadth)) : DEFAULT_TUNING.tacticalBreadth;
   for (const key of curve) {
     const value = tuning[key];
     tuning[key] = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : legacyBreadth;
   }
-  tuning.tacticalBreadth = Math.round(curve.reduce((sum, key) => sum + (tuning[key] as number), 0) / curve.length);
+  tuning.tacticalBreadth = Math.round(curve.reduce((sum, key) => sum + tuning[key], 0) / curve.length);
   const quality = normalizeQuality(bot.quality);
   return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning, quality };
 }

@@ -8,8 +8,11 @@ src/
   components/             # ChessBoard, GameCharts, ReviewPanel, StudyLab, TournamentView, PuzzleCheck, ui atoms
   hooks/                  # usePersistentState, useRunners (tournament + study runners)
   lib/                    # all decision logic — no React imports, unit-testable
-    bot.ts                # bot decision pipeline (book -> SF ranks -> tactical search -> band sampling)
-    tactics.ts            # selective tactical search: budget, per-ply breadth, alpha-beta, quiescence, mate proof
+    bot.ts                # bot decision pipeline (book -> SF ranks -> tactical layer -> band sampling)
+    tactical.ts           # dispatcher: option A (selective search) or B (material gate) by tuning
+    tactics.ts            # option A: selective search — budget, per-ply breadth, alpha-beta, quiescence, mate proof
+    materialEngine.ts     # option B: material-only 0x88 port (Chess-Analysis-Lite), width caps + async yields
+    materialGate.ts       # option B: parity gate, attack/defense thresholds, SF exemption, band hand-off
     selection.ts          # band assignment + two-stage sampler (pure, injectable RNG)
     playerQuality.ts      # Lichess win% bands, rank-loss curve, band mixture (pure)
     qualityAssess.ts      # assessment pass: scored MultiPV per sampled position (analysis worker only)
@@ -37,12 +40,56 @@ memory-bank/              # this documentation
    The candidate filter trims the tail but keeps at least six survivors plus the two worst-ranked moves;
    candidates the engine measured as costing more than `blunderReach` are dropped from the search pool
    (the tail slots first) while at least two remain, so the tactical budget goes to playable moves.
-3. `runSelectiveTacticalSearch` scores the survivors, runs the tree, then selects:
+   For option B the engine's first choice is pinned back into the pool (the gate exempts it).
+3. `runBotTacticalSearch` (`src/lib/tactical.ts`) dispatches on `tuning.tacticalEngine`:
+   - **A** (`runSelectiveTacticalSearch`, `tactics.ts`) — the selective search described below.
+   - **B** (`runMaterialGate`, `materialGate.ts`) — the material gate described below.
+   Both return the same `TacticalSearchResult`, then selection is identical:
    - **measured bot** (`bot.quality` set): `chooseBandCandidate` samples a band from the player's mix
      (`mixBandWeights`), then style — motifs, salience, attack hint, static progress — picks inside it.
    - **unmeasured bot**: the pre-quality path (safety filter, then a softmax over `combinedScore`). Both
      paths treat an engine-graded loss past the guard's reach as unsafe.
    - No engine ⇒ `scores` is empty, `sfLoss` is undefined, and both paths behave exactly as before.
+
+**Option B — the material gate** (`materialEngine.ts` + `materialGate.ts`)
+- `materialEngine.ts` is a faithful TypeScript port of Chess-Analysis-Lite's `engine.js` (same author,
+  zero dependencies): 0x88 board, material-only eval, alpha-beta + iterative deepening, 2^19-entry
+  Zobrist table, null-move pruning, killers, MVV-LVA ordering, check extension, captures-only
+  quiescence, mate from "no legal move". Verified against the original: identical node counts and
+  scores at d4/d6/d8/d10/d12 on five positions, and perft 1-3 matches chess.js (20 / 400 / 8902).
+  Three additions the app needs: **async checkpoints** (deadline + `shouldAbort` + an 8 ms yield every
+  1024 nodes, so React stays responsive and the search aborts cleanly), **per-ply width caps**
+  (`widthAtPly` / `quiescenceWidthAtPly`, `Infinity` = the original engine), and **determinism**
+  (`shuffle: false` instead of the original's `Math.random()` root shuffle).
+- The gate scores **each root move separately** (`scoreRoot`: make, search, negate) so every candidate
+  has an *exact* score — a MultiPV pass would only give null-window bounds for the non-best moves.
+  `parity` = static material at the root (mover POV); `loss = max(0, parity − searched)`;
+  `gain = max(0, searched − parity)`; `missed = max(0, bestSearched − searched)` where `bestSearched`
+  is the max over the **deepest completed cohort** (a one-ply screen has not seen the reply yet).
+- **Defense** (hard, every root): reject when `loss > 0.5 + (1 − defense) · 4` pawns. This is how a bot
+  reproduces a player who makes the same tactical mistakes; 100 refuses even a pawn.
+- **Attack** (hard only at `attack ≥ 0.70`, and only when a decisive win existed):
+  reject when `bestSearched − parity ≥ 1.5` **and** `missed > 1.5 + (1 − attack) · 2`. Below 0.70 it is
+  a style preference only, so a material-engine hallucination cannot discard a positional move.
+- **Exemptions:** the Stockfish first choice (rank 0) and mate-in-one are never rejected; exempt roots
+  carry `exempt: true`, `materialLoss: 0`, and `chooseBandCandidate` never applies its material tier to
+  them (that is what keeps a legitimate sacrifice alive). No engine pass ⇒ no exemption.
+- Two passes: a shallow screen at `min(ply − 1, 3)` for every gated root (the 3-4 ply nonsense catch),
+  then survivors are deepened to `ply − 1` in screen-score order while the clock allows. The move note
+  reports the reached depth (`material d9/12 × ~10`), never the ceiling.
+- **Breadth semantics differ from A:** the four controls keep their names and 1/4/8/horizon anchors,
+  but use the gate's own 1..12 skeleton (`breadthAtPly(..., skeleton)`), and **100 means "no pruning"**
+  — the reference setting where the verdict equals the unmodified engine. Lower values cap children
+  (2..14) and root candidates (4..20). `materialRootWidth` / `materialWidthAtPly` /
+  `materialQuiescenceWidth` / `meanMaterialWidth` are the single source of that mapping.
+- `normalizeBot` migrates a profile saved without the field to **A** (loading never changes play) and
+  clamps `tacticalDepth` to 12 for B, 11 for A. New bots start on B.
+- Measured (Node, this machine): qhx5 FEN, 30 legal moves — d5 all-high 365 ms / 304 k nodes;
+  d12 default breadth 9.0 s, **reaching d12 of 12**; d12 full width 12.2 s, reaching **9 of 12**
+  (honest: full width at 12 plies does not fit a 12 s clock in that position). A quiet middlegame
+  reaches 11 of 12 in 12 s at default breadth, but only after the deepening loop became **global**
+  (one pass per depth over all roots): the per-root version let the first candidate eat the clock and
+  reported d4.
 
 **Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
 `loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,
@@ -75,7 +122,7 @@ population. A bare player-name string is still accepted as `{ mode: 'player' }`.
 - Blunders are shaped to look human: `exp(-(loss-15)/8)` favours near-misses, and sharp positions or a
   short clock make them likelier. The move note names the band it was played from when it is not `top`.
 
-**Selective tactical search** (`src/lib/tactics.ts`)
+**Option A — selective tactical search** (`src/lib/tactics.ts`)
 - `computeSearchBudget` derives `effectiveDepth`, `budgetMs`, `rootBreadth`, `quiescenceWidth`,
   `qPlies`, `maxNodes` from the tuning block + remaining clock + position complexity.
 - **The clock is the budget.** `budgetMs` is
@@ -156,8 +203,12 @@ The four tuning fields `breadthEarly / breadthMidEarly / breadthMidLate / breadt
 - `selectBranchChildren` is the only ordinary pruning helper — it keeps the ranked head, every
   `forcing` move (`mate || check || promotion || capture that wins material`) and up to three `escaping`
   moves (a quiet move that takes an attacked piece to a safe square).
+- `breadthAnchorPlies(depth, skeleton)` / `breadthAtPly(tuning, ply, depth, skeleton)` take the depth
+  skeleton as an optional parameter (default `MAX_TACTICAL_DEPTH`, so A is byte-identical). Option B
+  passes `MAX_MATERIAL_PLY` (12) and re-interprets 100 as "no pruning" — see the option-B notes above.
 - Do **not** reintroduce `fullmove`-based breadth. Labels/tooltips live in `BreadthControls` in
-  `src/App.tsx` and must state the resolved ply numbers **and** the resolved reply counts.
+  `src/App.tsx` and must state the resolved ply numbers **and** the resolved reply counts; the component
+  takes the engine so B's labels say "material gate" and "no pruning" at 100.
 
 **Tournaments / arena** (`hooks/useRunners.ts` + `lib/arena.ts`): jobs run through `runJobs` with a
 concurrency limit and an `EnginePool`; `waitIfPaused` supports pause/stop; results commit through a

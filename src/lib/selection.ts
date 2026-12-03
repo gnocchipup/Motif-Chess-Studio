@@ -35,6 +35,8 @@ export type BandCandidate = {
    * Lichess curve the profile was built with. Undefined when no engine pass ran.
    */
   sfLoss?: number;
+  /** Option B: the engine's first choice, exempt from the gate and from the material tier. */
+  exempt?: boolean;
 };
 
 export type BandOptions = {
@@ -145,7 +147,7 @@ export function chooseBandCandidate(candidates: BandCandidate[], options: BandOp
   // is not played while something materially safe is available. The measured mixture may still choose
   // a loose move — that is the personality — but "hangs a piece" is not a style choice, and the band
   // weights alone were never enough to stop it (a fat blunder share reproduced exactly that).
-  const materialSafe = reachable.filter(({ candidate }) => (candidate.materialLoss ?? 0) < 2);
+  const materialSafe = reachable.filter(({ candidate }) => candidate.exempt || (candidate.materialLoss ?? 0) < 2);
   const finalists = materialSafe.length ? materialSafe : reachable;
 
   const losses = finalists.map((entry) => entry.loss);

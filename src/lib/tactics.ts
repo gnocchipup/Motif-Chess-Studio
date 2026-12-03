@@ -33,6 +33,8 @@ export type TacticalVariation = {
   examined: boolean;
   /** Quality band this move fell into, once the quality mixture has been applied. */
   quality?: { band: QualityBand; loss: number };
+  /** Option B: the engine's first choice is exempt from the material gate (a sacrifice is not a blunder). */
+  exempt?: boolean;
   pv: string[];
   replyTree: { replySan: string; score: number; line: string[] }[];
   safety: {
@@ -117,6 +119,8 @@ export type TacticalSearchResult = {
     qShare: number;
     /** Measured throughput of this search (nodes per millisecond). */
     nodesPerMs: number;
+    /** Option B telemetry: candidate moves fed to the material gate, and how many were scored. */
+    gate?: { roots: number; examined: number };
   };
 };
 
@@ -139,13 +143,18 @@ type TTEntry = { depth: number; score: number; flag: TTFlag; move: number };
  * Their anchors are plies 1, 4, 8 and MAX_TACTICAL_DEPTH on the 1..11 depth skeleton; the curve
  * is rescaled to the depth actually searched, so the last control always describes the horizon.
  */
-const BREADTH_ANCHORS: { ply: number; key: keyof BotProfile['tuning'] }[] = [
+/**
+ * The four numeric breadth controls. The tuning block also holds the tactical-engine choice and other
+ * settings, so helpers that interpolate the curve narrow to these keys instead of `keyof BotTuning`.
+ */
+export type BreadthKey = 'breadthEarly' | 'breadthMidEarly' | 'breadthMidLate' | 'breadthLate';
+
+const BREADTH_ANCHORS: { ply: number; key: BreadthKey }[] = [
   { ply: 1, key: 'breadthEarly' },
   { ply: 4, key: 'breadthMidEarly' },
   { ply: 8, key: 'breadthMidLate' },
   { ply: MAX_TACTICAL_DEPTH, key: 'breadthLate' },
 ];
-const BREADTH_SPAN = Math.max(1, MAX_TACTICAL_DEPTH - 1);
 /** Candidate counts at 100% breadth. Quiescence keeps the old multiplier; the interior width does not. */
 const QUIESCENCE_WIDTH_BASE = 5.8;
 
@@ -186,7 +195,7 @@ export const MAX_SEARCH_NODES = 1200000;
  * `MAX_SEARCH_NODES`), so it never reached its nominal depth. The clock still wins when it is shorter:
  * `remaining * .22` and `remaining - 30` stay in the same `min`.
  */
-const LONG_SEARCH_MS = 12000;
+export const LONG_SEARCH_MS = 12000;
 /**
  * Undo slots for the packed board. A line can nest deeper than the nominal depth: a pawn push onto its
  * 6th/7th rank is extended a ply (twice per pawn), and quiescence adds `qPlies` plus one checked ply. The
@@ -202,23 +211,29 @@ const REPEAT_PENALTY = 0.18;
 
 const searchDepth = (depth: number) => clamp(Math.round(numberOr(depth, MAX_TACTICAL_DEPTH)), 1, MAX_TACTICAL_DEPTH);
 
-function breadthSetting(tuning: BotProfile['tuning'], key: keyof BotProfile['tuning']): number {
+function breadthSetting(tuning: BotProfile['tuning'], key: BreadthKey): number {
   const value = tuning?.[key];
   return clamp(typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_TUNING[key], 0, 100);
 }
 
 /** Ply position of each breadth control inside a search of `depth` plies (ply 1 is the root move list). */
-export function breadthAnchorPlies(depth: number): { key: keyof BotProfile['tuning']; ply: number }[] {
-  const plies = searchDepth(depth);
-  return BREADTH_ANCHORS.map(({ ply, key }) => ({ key, ply: 1 + ((ply - 1) / BREADTH_SPAN) * (plies - 1) }));
+export function breadthAnchorPlies(depth: number, skeleton = MAX_TACTICAL_DEPTH): { key: BreadthKey; ply: number }[] {
+  const total = clamp(Math.round(skeleton), 1, 100);
+  const plies = clamp(Math.round(numberOr(depth, total)), 1, total);
+  const span = Math.max(1, total - 1);
+  return BREADTH_ANCHORS.map(({ ply, key }) => ({ key, ply: 1 + ((ply - 1) / span) * (plies - 1) }));
 }
 
 /**
  * Candidate breadth (0-100) at a search ply: piecewise-linear between the four controls across the
  * configured depth. Ply 1 is the root; the last control applies at the horizon of that search.
+ *
+ * `skeleton` is the depth the four anchors were designed for. Option A searches at most
+ * `MAX_TACTICAL_DEPTH` plies; option B's material gate searches up to `MAX_MATERIAL_PLY`, so its
+ * anchors stretch to that horizon instead of pretending ply 12 is ply 11.
  */
-export function breadthAtPly(tuning: BotProfile['tuning'], ply: number, depth: number): number {
-  const anchors = breadthAnchorPlies(depth).map(({ ply: anchorPly, key }) => ({ ply: anchorPly, value: breadthSetting(tuning, key) }));
+export function breadthAtPly(tuning: BotProfile['tuning'], ply: number, depth: number, skeleton = MAX_TACTICAL_DEPTH): number {
+  const anchors = breadthAnchorPlies(depth, skeleton).map(({ ply: anchorPly, key }) => ({ ply: anchorPly, value: breadthSetting(tuning, key) }));
   const first = anchors[0];
   const last = anchors[anchors.length - 1];
   if (last.ply <= first.ply || ply <= first.ply) return first.value;
@@ -259,14 +274,33 @@ function widthFromBreadth(breadth: number, min: number, max: number): number {
   return Math.round(min + (clamp(numberOr(breadth, 50), 0, 100) / 100) * (max - min));
 }
 
+/**
+ * Reply count an interior node keeps at a breadth setting. 2..14, with 50 (the historical baseline)
+ * at 8. Option B reuses this mapping but treats 100 as "no cap at all", which is what makes its
+ * all-sliders-high search identical to the unmodified material engine.
+ */
+export function branchWidthForBreadth(breadth: number): number {
+  return Math.max(1, widthFromBreadth(breadth, BRANCH_WIDTH_MIN, BRANCH_WIDTH_MAX));
+}
+
+/** Root candidates a breadth setting buys (4..20). */
+export function rootWidthForBreadth(breadth: number): number {
+  return widthFromBreadth(breadth, ROOT_WIDTH_MIN, ROOT_WIDTH_MAX);
+}
+
+/** Captures kept in quiescence at a breadth setting (2..10). */
+export function quiescenceWidthForBreadth(breadth: number): number {
+  return Math.max(2, Math.round(QUIESCENCE_WIDTH_BASE * breadthWidthMultiplier(breadth)));
+}
+
 /** Children examined at a node on search ply `ply` (1 = the root move list). */
 export function branchWidthAtPly(tuning: BotProfile['tuning'], ply: number, depth: number): number {
-  return Math.max(1, widthFromBreadth(breadthAtPly(tuning, ply, depth), BRANCH_WIDTH_MIN, BRANCH_WIDTH_MAX));
+  return branchWidthForBreadth(breadthAtPly(tuning, ply, depth));
 }
 
 /** Root candidates a breadth slider value buys (the root is scored separately and can be wider). */
 export function rootWidthFromBreadth(breadth: number): number {
-  return widthFromBreadth(breadth, ROOT_WIDTH_MIN, ROOT_WIDTH_MAX);
+  return rootWidthForBreadth(breadth);
 }
 
 /** Mean reply count across the interior plies of a search, used to keep width and depth in one budget. */
@@ -329,7 +363,7 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
     effectiveDepth,
     budgetMs,
     rootBreadth: Math.min(legal.length, Math.max(2, Math.round(rootWidthFromBreadth(breadthAtPly(bot.tuning, 1, effectiveDepth)) * width))),
-    quiescenceWidth: Math.max(2, Math.round(QUIESCENCE_WIDTH_BASE * breadthWidthMultiplier(breadthAtPly(bot.tuning, effectiveDepth, effectiveDepth)))),
+    quiescenceWidth: quiescenceWidthForBreadth(breadthAtPly(bot.tuning, effectiveDepth, effectiveDepth)),
     averageWidth: averageBranchWidth(bot.tuning, effectiveDepth),
     qPlies: remaining < 4500 ? 2 : highComplexity || depth >= 6 ? 4 : 3,
     maxNodes: budgetMs <= NODE_CAP_BUDGET_MS ? planNodes(effectiveDepth) : MAX_SEARCH_NODES,

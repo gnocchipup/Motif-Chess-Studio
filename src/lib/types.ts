@@ -29,6 +29,16 @@ export type BotTuning = {
   maxThinkSeconds: number;
   blunderGuard: number;
   tacticalDepth: number;
+  /**
+   * Which tactical machinery the bot runs before it commits:
+   * - `A` = the selective tactical search (`tactics.ts`: quiescence, verified mate proof, endgame eval).
+   * - `B` = the material gate (`materialGate.ts`): a fast material-only search that discards moves
+   *   which lose material in the next few plies, then hands the survivors to the same band sampler.
+   *
+   * A bot saved before this field existed keeps `A` (`normalizeBot` migrates it), so loading an old
+   * profile never changes how it plays. New bots start on `B`.
+   */
+  tacticalEngine: 'A' | 'B';
   /** Legacy flat breadth. New bots derive breadth from the four search-ply curve values below. */
   tacticalBreadth: number;
   // Candidate-breadth curve across the search horizon, not across the game phase. The controls sit at
@@ -196,6 +206,12 @@ export const DEFAULT_TIME_CONTROL: TimeControl = {
 };
 
 export const MAX_TACTICAL_DEPTH = 11;
+/**
+ * Option B's ceiling. The material gate is 8-20x cheaper per node than the selective search, so a
+ * slow clock (15+10) can actually reach twelve plies; fast controls stop earlier and report the
+ * depth they reached. Option A keeps its own 11-ply ceiling untouched.
+ */
+export const MAX_MATERIAL_PLY = 12;
 
 export const DEFAULT_TUNING: BotTuning = {
   pace: 48,
@@ -205,6 +221,7 @@ export const DEFAULT_TUNING: BotTuning = {
   maxThinkSeconds: 12,
   blunderGuard: 65,
   tacticalDepth: 7,
+  tacticalEngine: 'B',
   tacticalBreadth: 65,
   breadthEarly: 65,
   breadthMidEarly: 65,
