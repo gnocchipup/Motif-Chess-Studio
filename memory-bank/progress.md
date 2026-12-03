@@ -181,5 +181,16 @@ the production build were re-run afterwards and still pass.
     with "Copy details" in the review panel. Follow-up minutes later: the stamp is `<short sha>[-dirty] ·
     YYYY-MM-DD HH:mm ±hh:mm` rather than a bare local timestamp — the deployed Pages build runs on a UTC
     runner, so a reported `2026-12-03 17:25` was 01:25 +08:00 on the reporter's clock and only *looked* stale.
+19. **Quiet refutations are searched (2026-12-04).** In the third gauntlet report the bot played 28.Rf4
+    (Stockfish: −4.67) instead of 28.Qxh5 (+3.97), in the game *and* in the FEN check. Cause: the reply
+    set at each node was the top-N by priority, which is captures and checks, so the only defence to
+    28.Rf4 — the quiet 28...Qd5 — was never searched and the bot believed Black had to trade queens
+    (`Rf4 Qxf4 exf4`). Three changes in `tactics.ts`: escapes (a quiet move that takes an attacked piece
+    to a safe square, via `isAttackedBy`) are ordered higher and kept in the reply set; opponent plies get
+    a `+4` width floor; and the "calculated win" pool window can no longer drop below the top three roots
+    or the engine's first choice. Result: 28.Rf4 now scores −3.89 and 28.Rxf6 +0.90, 28.Qxh5 tops the
+    list and is chosen by the FEN check (measured, aggressive and legacy paths). Depth cost on standard
+    positions: none measured. Regression fixture added to `tests/tactics.ts`, including an assertion that
+    the refutation is named `Qd5`.
 
 

@@ -218,6 +218,25 @@ for (const fen of [
   assert.ok(deep.completedDepth >= 4, `a full-depth search must still search, not stop at the ply cap (${fen}: ${deep.completedDepth}/${deep.effectiveDepth})`);
 }
 
+// The reported gauntlet blunder (28th move of hikaru_v2 vs fh2411). Stockfish 19 in this position:
+// 28.Qxh5 +3.97, 28.Bb4 +0.41, 28.Rxf6 -1.11, 28.Rf4 -4.67. The search used to rate the two rook moves
+// above the winning recapture because the opponent's reply set held nothing but captures and checks:
+// after 28.Rf4 the only defence is the quiet 28...Qd5, and after 28.Rxf6 Black's resource is 28...Rf5 /
+// 28...gxf6 followed by quiet defensive king moves.
+const winningRecapture = new Chess('r4k2/5pp1/p4b2/1p5r/3Pq3/1P2P2P/P2B2P1/3Q1RK1 w - - 0 28');
+const quietRefutation = await runSelectiveTacticalSearch(winningRecapture, [], endgameBot, {
+  deterministic: true, budgetMs: 2500, remainingClockMs: 60000,
+});
+const scoreOfSan = (san: string) => quietRefutation.variations.find((variation) => variation.san === san)?.tacticalScore ?? -Infinity;
+assert.equal(quietRefutation.chosen.san, 'Qxh5', `the rook on h5 must be recaptured (chose ${quietRefutation.chosen.san})`);
+assert.ok(scoreOfSan('Rxf6') < scoreOfSan('Qxh5'), 'the bishop grab that drops the exchange must score below the recapture');
+assert.ok(scoreOfSan('Rf4') < scoreOfSan('Qxh5') - 2, 'the rook move that hangs material must score far below the recapture');
+assert.match(
+  quietRefutation.variations.find((variation) => variation.san === 'Rf4')?.safety.reason ?? '',
+  /Qd5/,
+  'the quiet queen escape must be the named refutation, not a phantom capture',
+);
+
 const stalledRanker = { search: () => new Promise<string[]>(() => {}) } as unknown as BrowserEngine;
 const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });

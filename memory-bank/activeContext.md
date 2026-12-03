@@ -2,6 +2,40 @@
 
 ## Current focus (as of 2026-12-04)
 
+**28.Qxh5 not played (gauntlet, third report): the search only saw captures and checks.** Position
+`r4k2/5pp1/p4b2/1p5r/3Pq3/1P2P2P/P2B2P1/3Q1RK1 w - - 0 28` (game `mbot_hikaru_v2` vs `mbot_fh2411`,
+1-0). Stockfish 19: **Qxh5 +3.97**, Bb4 +0.41, Rxf6 −1.11, **Rf4 −4.67**. The bot played Rf4 in the game
+*and* in the FEN check. Measured with `test-artifacts/qxh5-probe.ts` / `reply-probe.ts`:
+
+- Our search rated `Rf4` **+3.65** (best) off the line `Rf4 Qxf4 exf4` — it had Black *trading queens*,
+  because Black's reply set was the top-6 by priority (captures, checks) and the only defence,
+  **28...Qd5**, never made the list. With that reply in the set the score collapses to **−3.89**.
+- `Rxf6` was rated **+3.96** for the same reason one ply deeper (Black's quiet `...Rf5` / defensive king
+  moves were missing); it is now **+0.90** (still optimistic versus Stockfish's −1.11, but no longer
+  chosen).
+- `28.Qxh5` is now the choice in the FEN check for a measured bot, an aggressive measured bot and the
+  legacy path, band `top`.
+
+Fixes (all in `tactics.ts` + `tacticalGeometry.ts`):
+1. **Escape-aware ordering.** `isAttackedBy` (a cheap `clearDefense` probe) flags a quiet move that takes
+   an attacked piece to a safe square; the flag adds `1.2 + MATERIAL[role]·0.45` to the priority and
+   `selectBranchChildren` keeps up to three such escapes even when they fall outside the width.
+   Threat analysis now runs at every ply ≤ 5 regardless of `defensiveAwareness`.
+2. **Wider opponent replies.** The opponent's plies get `+4` width (`... + 4` in `negamax`), because the
+   engine's blind spot is the *opponent's* best quiet resource. Depth cost measured on three standard
+   positions: none (d11/4 s start and d9/4 s middlegame reach the same depth as before).
+3. **The pool can no longer be narrowed below the top three roots or the engine's first choice.** The
+   "calculated win" window (`attack` ≥ .52) was a hard filter, so with `attackAwareness` 99 it discarded
+   Qxh5 (Stockfish #1) in favour of a losing capture that scored 0.6 pawns higher locally.
+4. **Remaining gap:** our own estimate still grades `Rxf6` optimistically (+0.90 versus Stockfish −1.11),
+   so a measured bot can still select it at its "within −5 % win" share; fixing that needs either a deeper
+   search or reading engine scores for a safety verdict, which the evaluation-blind invariant forbids.
+
+Regression: `tests/tactics.ts` asserts Qxh5 is chosen, that Rxf6 scores below it, that Rf4 scores ≥2
+pawns below it, and that Rf4's reason names **Qd5** (the quiet refutation).
+
+## Earlier focus (2026-12-04)
+
 **Diagnostics for the adjudication report (same day, follow-up).** The user saw the "Cannot read properties of
 undefined (reading 'words')" toast again with an empty console. The bundle *did* contain the undo-pool fix
 (`+24`, no `+8`), so the likely causes are a stale `dist/index.html` (the single-file bundle is cached

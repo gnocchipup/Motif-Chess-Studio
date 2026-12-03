@@ -74,6 +74,17 @@ export function attackPotential(pieces: Uint8Array, square: number, enemyKing: n
   return (best * .34 + fork + Math.min(4, kingCover) * .62) * loose;
 }
 
+/**
+ * True when `byColor` attacks `square` with a piece worth at most `limit`.
+ *
+ * A move-ordering probe (it ignores pins and is deliberately cheap): the piece that is attacked by
+ * something no more valuable than itself is the piece that has to move, and "step it out" is the quiet
+ * refutation that breadth pruning otherwise drops.
+ */
+export function isAttackedBy(pieces: Uint8Array, square: number, byColor: Color, limit = Infinity): boolean {
+  return clearDefense(pieces, square, byColor, limit);
+}
+
 const center = Array.from({ length: 64 }, (_, square) => 7 - Math.abs((square & 7) - 3.5) - Math.abs((square >> 3) - 3.5));
 
 /**

@@ -3,7 +3,7 @@ import { Board, ensureZobristLoaded, NULL_MOVE_WORD, unpackMove } from 'gigaches
 import { hangingValues, MOTIFS, moveSalience } from './motifs';
 import { phaseOf, QUALITY_BAND_LABEL, timePressureOf, type Phase } from './playerQuality';
 import { chooseBandCandidate, forcingComplexity, type BandCandidate } from './selection';
-import { attackPotential, MATERIAL, tacticalStatic } from './tacticalGeometry';
+import { attackPotential, isAttackedBy, MATERIAL, tacticalStatic } from './tacticalGeometry';
 import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BotProfile, type QualityBand } from './types';
 
 const MATE = 1000;
@@ -77,6 +77,8 @@ export type TacticalSearchResult = {
 
 type RankedMove = {
   word: number; to: number; noisy: boolean; check: boolean; forcing: boolean; priority: number;
+  /** A quiet move that takes an attacked piece out of danger. */
+  escaping: boolean;
   /** Advancement (0-7) of a non-capturing pawn push; 0 when the move is not a pawn push. */
   push: number;
 };
@@ -181,14 +183,20 @@ export function branchWidthAtPly(tuning: BotProfile['tuning'], ply: number, dept
 }
 
 /**
- * Ordinary breadth pruning: keep the widest-ranked children and never drop a forcing move
- * (a check, a promotion or a capture that wins material). Evasions are handled by the caller.
+ * Ordinary breadth pruning: keep the widest-ranked children, never drop a forcing move (a check, a
+ * promotion or a capture that wins material), and keep a couple of escapes so a threatened piece always
+ * has somewhere to go. Letting the reply set be pure captures-and-checks is what made the search believe
+ * Black had to trade queens after 28.Rf4 instead of stepping the queen away.
  */
-export function selectBranchChildren<T extends { forcing: boolean }>(ordered: T[], width: number): T[] {
+export function selectBranchChildren<T extends { forcing: boolean; escaping?: boolean }>(ordered: T[], width: number): T[] {
   const keep = Math.max(1, Math.round(numberOr(width, 2)));
   if (ordered.length <= keep) return ordered;
   const head = ordered.slice(0, keep);
-  for (const move of ordered.slice(keep)) if (move.forcing) head.push(move);
+  let escapes = 0;
+  for (const move of ordered.slice(keep)) {
+    if (move.forcing) { head.push(move); continue; }
+    if (move.escaping && escapes < 3) { head.push(move); escapes += 1; }
+  }
   return head;
 }
 
@@ -423,7 +431,7 @@ export async function runSelectiveTacticalSearch(
       const { from, to, promo } = unpackMove(word);
       const role = work.roleAt(from);
       const taken = work.colorAt(to) === opponent ? work.roleAt(to) : role === 0 && work.epSquare === to ? 0 : -1;
-      let check = false, mate = false, threat = 0;
+      let check = false, mate = false, threat = 0, escapes = false;
       if (withChecks || seeThreats) {
         work.makeMove(word, orderUndo);
         check = work.inCheck();
@@ -431,6 +439,12 @@ export async function runSelectiveTacticalSearch(
         if (seeThreats && taken < 0 && !promo && role !== 5) {
           work.readPieces(pieces);
           threat = Math.max(0, attackPotential(pieces, to, enemyKing) - attackPotential(before, from, enemyKing));
+          // A piece that is attacked by something no more valuable than itself has to move, and "step it
+          // out" is the quiet refutation a narrow reply set drops: after 28.Rf4 the only good answer was
+          // 28...Qd5, and every capture and check outranked it, so the search believed Black had to play
+          // 28...Qxf4?? and rated the rook move as winning.
+          escapes = isAttackedBy(before, from, opponent, MATERIAL[role] - .05)
+            && !isAttackedBy(pieces, to, opponent, MATERIAL[role] - .05);
         }
         work.unmakeMove(orderUndo);
       }
@@ -444,11 +458,14 @@ export async function runSelectiveTacticalSearch(
       const supports = role === 5 && escorts(to);
       const priority = (mate ? 90 : 0) + (word === hint ? 25 : 0) + capture + (promo ? 6 + MATERIAL[promo] : 0)
         + (check ? 3.5 + tacticalAwareness * 2.5 : 0) + threat * tacticalAwareness + center * .035
-        + (nearPromotion ? 3.4 : 0) + (supports ? 3.6 : 0);
+        + (nearPromotion ? 3.4 : 0) + (supports ? 3.6 : 0)
+        // The more valuable the attacked piece, the more urgent it is to move it: a queen step beats most
+        // quiet alternatives, a pawn shuffle does not.
+        + (escapes ? 1.2 + MATERIAL[role] * .45 : 0);
       // Forcing moves survive ordinary breadth pruning: mate, check, promotion, a material-winning
       // capture, a near-promotion pawn push, or the king stepping in front of its passer to escort it.
       const forcing = mate || check || promo !== 0 || (taken >= 0 && MATERIAL[taken] >= MATERIAL[role] - .05) || nearPromotion || supports;
-      ordered.push({ word, to, noisy: taken >= 0 || promo !== 0, check, forcing, priority, push });
+      ordered.push({ word, to, noisy: taken >= 0 || promo !== 0, check, forcing, escaping: escapes, priority, push });
     }
     return ordered.sort((a, b) => b.priority - a.priority);
   }
@@ -519,7 +536,6 @@ export async function runSelectiveTacticalSearch(
     const legalWords = work.legalMoves();
     if (!legalWords.length) return { score: checked ? -MATE + ply : 0, path: [], proven: checked };
     const ourTurn = work.turn === rootColor;
-    const awareness = ourTurn ? attack : defense;
     // Null move: hand the opponent a free move at reduced depth. Excluded in check, in pawn endings
     // and close to mate scores; a fail-high is only a lower bound, so the returned score stays < MATE_BAND.
     if (!checked && depth >= NULL_MOVE_MIN_DEPTH && beta < MATE_BAND && ply < budget.effectiveDepth
@@ -531,11 +547,19 @@ export async function runSelectiveTacticalSearch(
       } finally { work.unmakeMove(nullUndos[ply]); }
       if (nullScore >= beta) { nullCuts += 1; return { score: beta, path: [], proven: false }; }
     }
-    const ordered = orderMoves(legalWords, lastTo, hints.get(key) ?? cached?.move, depth >= 2 && awareness >= .55 && ply <= 5);
+    // Threat analysis at shallow plies drives both the ordering (attack potential) and the escape flag:
+    // a piece under attack is the one whose quiet moves matter, and those are the moves breadth pruning
+    // drops. It runs regardless of how defensive the bot is tuned, because a missed refutation is not a
+    // style choice.
+    const analyseThreats = depth >= 2 && ply <= 5;
+    const ordered = orderMoves(legalWords, lastTo, hints.get(key) ?? cached?.move, analyseThreats);
     // Breadth at this level of the tree comes from the interpolated curve, not from the game phase.
+    // The opponent's plies get a wider floor: the engine's known blind spot is *their* best quiet
+    // resource (a defensive king move, a queen stepping away), and a narrower reply set is what turned
+    // 28.Rxf6 into "winning" in the gauntlet game.
     const level = ply + 1;
     const width = Math.max(1, branchWidthAtPly(bot.tuning, level, budget.effectiveDepth)
-      + (ourTurn ? 0 : Math.round((defense - .5) * 3)));
+      + (ourTurn ? 0 : Math.round((defense - .5) * 3) + 4));
     // Check evasions are never pruned; otherwise forcing moves survive even when breadth is tight.
     const selected = checked ? ordered : selectBranchChildren(ordered, width);
     const replies: Line[] | undefined = ply === 1 ? [] : undefined;
@@ -876,10 +900,19 @@ export async function runSelectiveTacticalSearch(
 
   // Roots the search never reached carry no score and no verdict, so they are never eligible.
   let pool = examined;
-  // Attack awareness favors a calculated win, not a speculative check or a random sacrifice.
+  // Attack awareness favors a calculated win over a speculative check — but only as a *preference*: the
+  // narrow window used to be a hard filter, and in the gauntlet game it threw away the only good move
+  // (28.Qxh5, Stockfish's first choice) because a losing capture scored 0.6 pawns higher in our own,
+  // much noisier, search. So the window can now only reorder, never shrink the table below the three
+  // best-scoring roots and the engine's first choice. The measured bands still discount a speculative
+  // move; they just get to see it.
   if (attack >= .52 && best - rootStatic >= 1.8 - attack * 1.1) {
     const winning = examined.filter(({ variation }) => best - variation.tacticalScore <= 1.15 - attack * .7);
-    if (winning.length) pool = winning;
+    if (winning.length) {
+      const topScored = [...examined].sort((a, b) => b.variation.tacticalScore - a.variation.tacticalScore).slice(0, 3);
+      const sfBest = examined.filter(({ variation }) => (options.ranks?.get(variation.uci) ?? Infinity) === 0);
+      pool = [...new Set([...winning, ...topScored, ...sfBest])];
+    }
   }
   const progressOf = (v: TacticalVariation) =>
     v.staticAfter === undefined ? 0 : clamp((v.staticAfter - rootStatic) * 0.8, -0.5, 0.8);

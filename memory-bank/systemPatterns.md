@@ -77,7 +77,11 @@ population. A bare player-name string is still accepted as `{ mode: 'player' }`.
 - Root candidates are ordered by forcing-ness/SF rank, scored, and sliced to `rootBreadth`; a
   forcing tail (up to 3) is always appended.
 - `negamax` widens/narrows per tree level from the **breadth curve**; in-check nodes keep every
-  evasion; otherwise checks / promotions / material-winning captures survive pruning.
+  evasion; otherwise checks / promotions / material-winning captures survive pruning, and up to three
+  **escapes** (a quiet move taking an attacked piece to a safe square, flagged with `isAttackedBy`) are
+  kept too. The opponent's plies get a `+4` width floor, because the engine's blind spot is *their* best
+  quiet resource — a defensive king move or a queen stepping away, which is what rated 28.Rf4/28.Rxf6 as
+  winning in the 2026-12-04 gauntlet game.
 - A per-search **transposition table** (exact/lower/upper bounds, keyed by the repetition key) skips
   repeated subtrees, and **null-move pruning** (R = 3, gated on non-pawn material) cuts quiet nodes.
   Mate-range scores are never cached, and ply 1 never takes a table hit, so proven lines keep their
