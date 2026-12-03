@@ -96,7 +96,12 @@ export async function decideBotMove(
   // The pass is scored now, so it is worth more than a rank list and gets a bigger slice of the clock.
   // Its depth floor is 12: below that the cp values are too noisy to grade a move against.
   const passDepth = Math.max(12, Math.round(bot.tuning.depth ?? DEFAULT_TUNING.depth));
-  const sfBudget = Math.min(900, total * (deep ? .32 : .5));
+  // A deep bot spends at most a quarter of its move on the pass: 1.6 s of a 10-12 s budget is a much
+  // better Stockfish answer than 0.9 s, but the tactical search still owns the other three quarters.
+  // A shallow bot keeps its old half-second-scale slice. The 175 ms gate below is unchanged, so a deep
+  // bot under ~700 ms of move budget still skips the pass rather than giving it a noisy sliver — which
+  // is what the 200 ms and 450 ms event caps were already doing.
+  const sfBudget = deep ? Math.min(1600, total * .25) : Math.min(900, total * .5);
   let pass = EMPTY_PASS;
   let engineOk = !!engine;
   if (engine && sfBudget >= 175 && legal.length > 1 && !legal.some((move) => move.san.endsWith('#')) && !options.shouldAbort?.()) {

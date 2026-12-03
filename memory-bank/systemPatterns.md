@@ -78,6 +78,21 @@ population. A bare player-name string is still accepted as `{ mode: 'player' }`.
 **Selective tactical search** (`src/lib/tactics.ts`)
 - `computeSearchBudget` derives `effectiveDepth`, `budgetMs`, `rootBreadth`, `quiescenceWidth`,
   `qPlies`, `maxNodes` from the tuning block + remaining clock + position complexity.
+- **The clock is the budget, and it is capped in exactly one place.** `budgetMs` is
+  `min(options.budgetMs, LONG_SEARCH_MS (12 s), remaining·0.22, remaining−30)` (times the tuning factor);
+  `maxNodes` is `budgetMs × NODES_PER_MS (92) × breadth scale`, clamped by `MAX_SEARCH_NODES`
+  (1.2 M) only as a safety net — a 2.6 s budget asks for 239–299 k, so short budgets never see the
+  ceiling. Both caps sat above the clock before 2026-12-04 (5 s and 420 k), which is why a 15+10
+  clock searched exactly like a 3+2 one.
+- `NODES_PER_MS = 92` is a deliberate *floor*, not a measurement: measured throughput on the three
+  standard positions is 96–170 k nodes/s (median ≈ 118 k), so the node ceiling always fires slightly
+  before the wall clock and the last, incomplete pass is dropped rather than half-trusted. Raising it
+  to the measured rate would also raise every short budget's `maxNodes`, which is why it stays at 92.
+- Realised depth is `completedDepth`, and it lags `effectiveDepth` on a long budget: the tree is
+  ~92 % quiescence nodes and the transposition table (24 k entries) saturates after ~450 k nodes, so
+  each extra ply costs ~2.4× nodes (measured at breadth 50 on the start position: 460 k → 8 plies,
+  644 k → 8, 1.01 M → 8). The move note prints both numbers (`d8 × ~8 (cap 11)`); never quote the cap
+  as the depth.
 - Root candidates are ordered by forcing-ness/SF rank, scored, and sliced to `rootBreadth`; a
   forcing tail (up to 3) is always appended.
 - `negamax` widens/narrows per tree level from the **breadth curve**; in-check nodes keep every

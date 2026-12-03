@@ -32,14 +32,15 @@
 | --- | --- |
 | `tsc --noEmit` | clean |
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
-| `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
-| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup (noise floor, mate swing), measured-loss gating, undo-pool stress, unsearched-root honesty, clock/cancel) |
+| `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s buys 1.01M nodes and an 11-ply plan at breadth 50 / 10 at 100, a 200 ms cap is byte-identical, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
+| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, clock/cancel) |
 | `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |
 | `vite build` | pass, single-file `dist/index.html` ≈ 3.71 MB |
-| Playwright `test-artifacts/gauntlet-clock.mjs` | pass — clock mode, hero vs 1 opponent × 4 → "2 in play · move 9 · 1 queued" heartbeat → DONE 4 of 4, 4 review rows |
+| Playwright `test-artifacts/gauntlet-clock.mjs` | pass — clock mode, hero vs 1 opponent × 4 → "2 in play · move 9 · 2 queued" heartbeat → DONE 4 of 4 in 18 s at 4×, 4 review rows, no stall (re-run with the 12 s search ceiling: fast events keep their behaviour) |
 | Playwright `test-artifacts/adjudication-report.mjs` | pass — boot build stamp, Data & storage stamp, seeded adjudicated game shows the message + stack and the copy button |
+| `test-artifacts/long-budget.ts` + `depth-curve.ts` (scratch) | measured — long clock plans 11 plies at breadth 50/65 and 10 at 100; completes 8 / 8 / 6–7; the 2.6 s regression is byte-identical; Qxh5 still chosen, Rf4 still refuted by Qd5 |
 
 The Storage-overflow assertion inside `tests/layout.mjs` fails on this machine (987 px > 900 px) and is
 unrelated to the quality/blunder work; the builder assertions added to that file were verified with the
@@ -51,13 +52,27 @@ the production build were re-run afterwards and still pass.
 
 ## Known issues / rough edges
 
-- **A wide tree costs depth, by design.** At breadth 65 (10 replies) a depth-11 bot completes ~7-8 plies in
-  a 2.5 s budget where it used to complete 11 at five replies. The move note states the realised shape
-  (`d7 × ~10 (cap 10)`), and `computeSearchBudget` drops a ply rather than oversubscribe; if a personality
-  needs the horizon more than the width, lower the late-ply sliders.
-- **The scored pass has a price.** It runs at depth ≥ 12 for up to 900 ms (32 % of a deep bot's budget), so
-  the tactical search gets less clock than before. The root pruning is what pays for it; watch tournament
-  timings after any change to either.
+- **A long search runs on the main thread.** A 10–12 s move is cooperative-yielded every 8 ms, so the tab
+  stays responsive-ish but visibly slow during live play. Moving the tactical search into a worker is the
+  real fix and is out of scope; the tournament stall watchdog (`gameStallLimitMs`, 120 s / speedScale) is
+  re-armed by every committed move, so a long search cannot trip it.
+- **A big maxNodes does not buy the depth the plan promises.** At breadth 50 the start position completes
+  eight plies at 460 k nodes and still eight at 1.1 M: 92 % of nodes are quiescence and the 24 k-entry
+  transposition table saturates after ~450 k nodes (hits freeze at ≈1 740), so each extra ply costs
+  ~2.4× nodes with no table reuse. Eleven plies at eight replies needs ~8–15 M nodes (~80–140 s). The
+  width↔depth model (`width^ceil(depth/2)`) is 2–3 orders of magnitude optimistic because it ignores
+  quiescence, which is why `effectiveDepth` can say 11 while `completedDepth` says 8 — the note prints
+  both, and `completedDepth` is the honest field. A corollary worth knowing: the seconds spent on the
+  unfinished deepest pass are *discarded* (partial passes are never mixed into comparisons), so on a long
+  clock the move actually chosen comes from the last pass that finished. Stopping when a pass cannot
+  finish is part of the same "next levers" list as `TT_LIMIT`.
+- **A wide tree costs depth, by design.** At breadth 65 (10 replies) a depth-11 bot completes 8 plies in
+  an 11 s budget where it used to complete 6–7 in 5 s; at breadth 100 it plans 10 and completes 6–7. The
+  move note states the realised shape (`d8 × ~8 (cap 11)`), and `computeSearchBudget` drops a ply rather
+  than oversubscribe; if a personality needs the horizon more than the width, lower the late-ply sliders.
+- **The scored pass has a price.** It runs at depth ≥ 12 for up to 1.6 s or a quarter of a deep bot's
+  budget (was 900 ms / 32 %), so a 10–12 s move gives Stockfish ~1.6 s and the rest to the tactical
+  search. Watch tournament timings after any change to either.
 - **A very short search budget can invert the ranking.** At a 250 ms budget the P27 node scores the
   refuted `27.Rxb1` 4.96 vs `27.exf5+` 3.95 and plays it (correct from ~400 ms up, verified in
   `test-artifacts/blunder-wide.ts`), and a deep/wide profile never completes its nominal 11 plies — it is
@@ -208,5 +223,18 @@ the production build were re-run afterwards and still pass.
     list and is chosen by the FEN check (measured, aggressive and legacy paths). Depth cost on standard
     positions: none measured. Regression fixture added to `tests/tactics.ts`, including an assertion that
     the refutation is named `Qd5`.
-
-
+22. **Long time controls buy depth (2026-12-04).** `computeSearchBudget` capped every search at 5 s and
+    `maxNodes` at 420 k — exactly what a 4.5 s budget asks for — so a depth-11 bot on a 15+10 clock
+    searched like a 3+2 one. Both are now named safety nets: `LONG_SEARCH_MS = 12000` in the budget
+    `min(...)` and `MAX_SEARCH_NODES = 1200000` (a 2.6 s budget still asks for only 239–299 k, so short
+    budgets and 200/450/1000 ms event caps are unchanged — the 2.6 s regression is byte-identical).
+    `bot.ts` gives the scored Stockfish pass a quarter of a deep bot's move (`min(1600, total·.25)`)
+    instead of 900 ms / 32 %, with the 175 ms gate and the `.5` factor for shallow bots kept. Width↔depth
+    stays the only shape authority: at 11 s the plan is 11 plies at breadth 50/65 and 10 at 100 (was
+    11/10/8), and `NODES_PER_MS` stays 92 because measured throughput (96–170 k nodes/s) sits above it and
+    raising it would also raise every short budget. Measured realised depth 7→8 (start), 8→9
+    (middlegame), 6→8 (breadth 65) and 6→7 (breadth 100); the acceptance target of 11 plies did not land,
+    and the probe shows why: with 92 % quiescence nodes and a 24 k-entry TT that saturates after ~450 k
+    nodes, 1.1 M nodes buy the same 8 plies as 460 k. Raising `TT_LIMIT`, cheapening quiescence,
+    killer/history ordering and a worker are the next levers; `effectiveDepth` (plan) and
+    `completedDepth` (realised) stay separate and the note prints both (`d8 × ~8 (cap 11)`).

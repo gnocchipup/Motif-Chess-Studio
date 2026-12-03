@@ -84,6 +84,29 @@ async function main() {
   assert.ok(wideDeep.averageWidth > narrowDeep.averageWidth, 'a wide bot is genuinely wider');
   assert.ok(wideDeep.effectiveDepth <= narrowDeep.effectiveDepth, 'width is paid for in depth');
 
+  // A long time control buys depth. Two hard caps used to sit above the clock: the search took at most
+  // 5 s per move however much time was left, and `maxNodes` stopped at 420k, which is exactly what a
+  // 4.5 s budget asks for. So a 15+10 clock searched like a 3+2 one. The ceiling is now the named
+  // LONG_SEARCH_MS (12 s) and the node budget follows the clock; 200 ms is untouched.
+  const longClock = computeSearchBudget(opening, { tuning: flat(50) } as never, openingLegal, { remainingClockMs: 900000, budgetMs: 11000 });
+  const shortClock = computeSearchBudget(opening, { tuning: flat(50) } as never, openingLegal, { remainingClockMs: 60000, budgetMs: 2600 });
+  assert.equal(longClock.budgetMs, 11000, '11 s of a long clock is spent, not capped at 5 s');
+  assert.equal(shortClock.budgetMs, 2600, 'a short budget is spent in full');
+  assert.ok(longClock.maxNodes > shortClock.maxNodes * 4, `a long clock buys a bigger node budget (${longClock.maxNodes} vs ${shortClock.maxNodes})`);
+  assert.equal(longClock.effectiveDepth, MAX_TACTICAL_DEPTH, 'breadth 50 fits the whole 11-ply skeleton on a long clock');
+  assert.ok(longClock.effectiveDepth > shortClock.effectiveDepth, 'and it plans deeper than 2.6 s at the same breadth');
+  // The width↔depth loop is still the single source of truth: breadth 100 cannot fit 11 plies at 1.2M
+  // nodes, so it gives up exactly one ply and says so.
+  const wideLong = computeSearchBudget(opening, { tuning: flat(100) } as never, openingLegal, { remainingClockMs: 900000, budgetMs: 11000 });
+  assert.equal(wideLong.effectiveDepth, 10, 'a wide tree at a long clock trades one ply for its width');
+  assert.ok(wideLong.averageWidth > longClock.averageWidth);
+  // A fast-event cap must behave exactly as before: 200 ms of a 60 s clock, and the node budget the old
+  // 92 nodes/ms formula asked for. Raising the ceiling cannot leak into a capped event.
+  const fastCap = computeSearchBudget(opening, { tuning: flat(65) } as never, openingLegal, { remainingClockMs: 60000, budgetMs: 200 });
+  assert.equal(fastCap.budgetMs, 200, 'a 200 ms cap is unchanged');
+  assert.equal(fastCap.maxNodes, 19780, 'and so is the node budget a 200 ms search gets');
+  assert.equal(fastCap.effectiveDepth, 8, 'a 200 ms search still plans eight plies at breadth 65');
+
   // Legacy single-breadth bots migrate to a flat curve.
   const [template] = starterBots('book');
   const legacy = normalizeBot({ ...template, tuning: { ...template.tuning, tacticalBreadth: 81, breadthEarly: undefined, breadthMidEarly: undefined, breadthMidLate: undefined, breadthLate: undefined } as never });
@@ -161,7 +184,7 @@ async function main() {
   assert.equal(fetchedRated, 'blitz-rated\n\nbullet-rated');
   globalThis.fetch = originalFetch;
 
-  console.log('Feature tests passed: premove resolution, search-ply breadth curve, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
+  console.log('Feature tests passed: premove resolution, search-ply breadth curve, long-clock search budget, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

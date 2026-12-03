@@ -41,8 +41,9 @@ Playwright output goes to `test-artifacts/` (gitignored).
   smoothing, monotone rank curve, band-mixture invariants, a 4,000-draw sampler check, profile
   persistence/clamping, and the endgame static eval.
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
-  regression, clock limits and cancellation.
-- `tests/features2.ts` — premove resolution, **search-ply breadth curve**, arena pairing,
+  regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
+- `tests/features2.ts` — premove resolution, **search-ply breadth curve**, **long-clock search budget**
+  (11 s buys a bigger `maxNodes` and a deeper plan; a 200 ms cap is unchanged), arena pairing,
   Lichess/Chess.com API filters, 3-ply rollouts, legacy bot migration.
 - `tests/rating-fit.ts`, `tests/matchmaking-analysis.ts` — Elo, SF-fit recovery, puzzle data,
   autosave writes, matchmaking spread, post-game accuracy math.

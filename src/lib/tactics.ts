@@ -148,12 +148,28 @@ const NULL_MOVE_REDUCTION = 3;
 /** Mate-range scores are never cached and positions near the fifty-move rule are never stored. */
 const TT_HALFMOVE_LIMIT = 80;
 /**
- * Nodes per millisecond measured on this search (70k-135k nodes/s). The node ceiling follows the clock
- * so a generous time budget is actually used; a fixed formula used to stop after ~30k nodes with most
- * of the budget unspent.
+ * Nodes per millisecond. The node ceiling follows the clock so a generous time budget is actually used;
+ * a fixed formula used to stop after ~30k nodes with most of the budget unspent. Measured throughput is
+ * 96-170k nodes/s (median ~118k) on the standard positions, so 92 is a deliberate floor: the node ceiling
+ * fires slightly before the wall clock and the last, incomplete pass is dropped instead of half-trusted.
+ * It is also what keeps short budgets byte-identical — raising it to the measured rate would raise every
+ * 2.6 s budget's `maxNodes` too.
  */
 const NODES_PER_MS = 92;
-const MAX_SEARCH_NODES = 420000;
+/**
+ * A safety net, not a plan. `maxNodes` grows with `budgetMs` (≈92 nodes/ms), so a short budget never
+ * comes near this ceiling: 2.6 s asks for ~240-300k, and only a 10 s+ budget can reach 1.2M. It used to
+ * be 420k, which capped a long clock at the same breadth/depth as a 4.5 s one and made "15+10" buy
+ * nothing over "3+2".
+ */
+const MAX_SEARCH_NODES = 1200000;
+/**
+ * The most wall clock a single search may take, however much time the clock has left. Without it a
+ * depth-11 bot on a 15+10 clock was pinned to 5 s per move (two hard caps above the clock: this one and
+ * `MAX_SEARCH_NODES`), so it never reached its nominal depth. The clock still wins when it is shorter:
+ * `remaining * .22` and `remaining - 30` stay in the same `min`.
+ */
+const LONG_SEARCH_MS = 12000;
 /**
  * Undo slots for the packed board. A line can nest deeper than the nominal depth: a pawn push onto its
  * 6th/7th rank is extended a ply (twice per pawn), and quiescence adds `qPlies` plus one checked ply. The
@@ -272,7 +288,7 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
   let effectiveDepth = remaining < 1500 ? 1 : remaining < 4500 ? Math.min(2, depth)
     : inTimeTrouble ? Math.max(1, Math.ceil(depth * .65)) : depth;
   const width = remaining < 4500 ? .62 : inTimeTrouble ? .8 : highComplexity ? 1.12 : 1;
-  const available = Math.max(0, Math.min(numberOr(options.budgetMs, 420), 5000, remaining * .22, remaining - 30));
+  const available = Math.max(0, Math.min(numberOr(options.budgetMs, 420), LONG_SEARCH_MS, remaining * .22, remaining - 30));
   const budgetMs = Math.floor(remaining < 4500 ? Math.min(available, 110, remaining * .12)
     : available * (inTimeTrouble ? .82 : highComplexity || depth > 5 ? 1 : .9));
   const nodesFor = (depthToSearch: number) => Math.round(clamp(

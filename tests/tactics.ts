@@ -288,9 +288,43 @@ assert.equal(measuredGate.variations.find((variation) => variation.san === 'Qxh5
   'an engine-graded loss is reported as unsafe');
 assert.equal(measuredGate.chosen.san, 'Rxf6', 'the engine-graded best move wins even against our own score');
 
+// A long time control buys depth. On a 15+10 clock an 11-ply bot used to be pinned to 5 s and 420k
+// nodes per move, so it planned eight plies at breadth 100 and completed six. The clock now sets the
+// budget (up to 12 s) and maxNodes follows it, so breadth 50 plans the whole 11-ply skeleton and the
+// search really runs deeper. `completedDepth` stays the honest number: what finished, out of what was
+// planned — the note prints both (`d9 × ~8 (cap 11)`), and a long search must stay inside its budget.
+const midgame50 = {
+  ...endgameBot,
+  tuning: { ...endgameBot.tuning, breadthEarly: 50, breadthMidEarly: 50, breadthMidLate: 50, breadthLate: 50 },
+};
+const longSearch = await runSelectiveTacticalSearch(
+  new Chess('r1bq1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 0 9'), [], midgame50,
+  { deterministic: true, budgetMs: 11000, remainingClockMs: 900000 },
+);
+assert.equal(longSearch.budgetMs, 11000, 'the clock sets the budget, not the old 5 s cap');
+assert.equal(longSearch.effectiveDepth, MAX_TACTICAL_DEPTH, `breadth 50 must plan all ${MAX_TACTICAL_DEPTH} plies on a long clock`);
+assert.equal(Math.round(longSearch.averageWidth), 8, 'breadth 50 is eight replies wide');
+assert.ok(longSearch.completedDepth >= 8, `a long clock must reach the deep end of its plan: ${longSearch.summaryNote}`);
+assert.ok(longSearch.completedDepth <= longSearch.effectiveDepth, 'a pass never reports more plies than it planned');
+assert.match(longSearch.summaryNote, /^d(\d+) × ~8 \(cap 11\)/, `the note states the realised shape: ${longSearch.summaryNote}`);
+assert.equal(Number(longSearch.summaryNote.match(/^d(\d+)/)?.[1]), longSearch.completedDepth, 'the note and the result agree on depth');
+assert.ok(longSearch.elapsedMs <= longSearch.budgetMs + 1000, `a long search must stay inside its budget (${longSearch.elapsedMs} ms)`);
+const longNodes = longSearch.nodesSearched + longSearch.quiescenceNodes;
+assert.ok(longNodes > 600000, `a long clock must actually spend the nodes it was given (${longNodes})`);
+// The short-budget regression: 2.6 s of a 60 s clock must still plan and complete what it did before
+// (planned 10, completed 7 at breadth 50) — the long-clock ceiling must not leak into normal play.
+const shortBudgetSearch = await runSelectiveTacticalSearch(
+  new Chess('r1bq1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 0 9'), [], midgame50,
+  { deterministic: true, budgetMs: 2600, remainingClockMs: 60000 },
+);
+assert.equal(shortBudgetSearch.effectiveDepth, 10, 'a 2.6 s budget still plans ten plies at breadth 50');
+assert.ok(Math.abs(shortBudgetSearch.completedDepth - 7) <= 1,
+  `a 2.6 s budget still completes about seven plies (±1): ${shortBudgetSearch.summaryNote}`);
+assert.ok(shortBudgetSearch.elapsedMs < 3200, `a 2.6 s budget still finishes in about 2.6 s (${shortBudgetSearch.elapsedMs} ms)`);
+
 const stalledRanker = { search: () => new Promise<string[]>(() => {}), searchScored: () => new Promise<never>(() => {}) } as unknown as BrowserEngine;
 const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });
 assert.ok(performance.now() - started < 1400);
 assert.ok(decision.tactical?.verifiedMate);
-console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} plies to a verified mate, ${quietDeep.completedDepth} quiet plies (11 cap), endgame conversion (${played.join(' ')}), gauntlet blunder guard (29.${forkResult.chosen.san} over the Nxd1+ fork), clock limits and cancellation.`);
+console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} plies to a verified mate, ${quietDeep.completedDepth} quiet plies (11 cap), endgame conversion (${played.join(' ')}), gauntlet blunder guard (29.${forkResult.chosen.san} over the Nxd1+ fork), long-clock depth (${longSearch.completedDepth}/${longSearch.effectiveDepth} plies at 11 s vs ${shortBudgetSearch.completedDepth}/${shortBudgetSearch.effectiveDepth} at 2.6 s), clock limits and cancellation.`);

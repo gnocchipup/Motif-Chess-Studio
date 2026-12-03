@@ -1,6 +1,49 @@
 # Active Context
 
-## Current focus (as of 2026-12-04, later session)
+## Current focus (as of 2026-12-04, latest session)
+
+**Long time controls now buy depth.** Two hard caps sat above the clock and made a 15+10 move search like
+a 3+2 move: `available = min(budgetMs, 5000, …)` in `computeSearchBudget`, and
+`MAX_SEARCH_NODES = 420000`, which is exactly what a 4.5 s budget asks for. Both are gone as caps and
+kept as safety nets.
+
+- `tactics.ts`: `LONG_SEARCH_MS = 12000` replaces the `5000` literal, so
+  `available = min(budgetMs, LONG_SEARCH_MS, remaining·0.22, remaining−30)`; `MAX_SEARCH_NODES` is now
+  **1 200 000**. `TT_LIMIT` (24 000) and `NODES_PER_MS` (92) are unchanged, deliberately.
+- `bot.ts`: the scored Stockfish pass gets `sfBudget = deep ? min(1600, total·.25) : min(900, total·.5)`
+  — a quarter of the move for a deep bot (1.6 s cap) instead of `min(900, total·.32)`. `passDepth` is
+  still `max(12, tuning.depth)` and the 175 ms gate is unchanged.
+- Width↔depth is still the single source of truth (`width^ceil(depth/2) <= maxNodes`). At 11 s the
+  *plan* is now 11 plies at breadth 50/65 and 10 at breadth 100 (it was 11 / 10 / 8).
+- **Measured (probe `test-artifacts/long-budget.ts`, 900 s clock, 11 s budget, depth 11):**
+
+  | breadth | position | planned | completed | before (5 s / 420 k) |
+  | --- | --- | --- | --- | --- |
+  | 50 | start | 11 | 8 | 7 (planned 11) |
+  | 50 | middlegame | 11 | 9 | 8 |
+  | 50 | pawns | 11 | 8 | 8 |
+  | 65 | start | 11 | 8 | 6 (planned 10) |
+  | 65 | middlegame | 11 | 8 | 7 |
+  | 65 | pawns | 11 | 8 | 7 |
+  | 100 | start | 10 | 6 | 6 (planned 8) |
+  | 100 | middlegame | 10 | 7 | 6 |
+  | 100 | pawns | 10 | 7 | 7 |
+
+  `node rate 104–171 k/s` (within the 70–135 k acceptance band for the board positions; the bare pawn
+  ending is the outlier). The 2.6 s / 60 s regression is byte-identical to before (50: 6/10, 7/10,
+  7/10 — 100: 6/8), and the reported position still chooses **28.Qxh5** and refutes **28.Rf4** with
+  **28...Qd5** at the long budget too.
+- **The acceptance target was not met and cannot be met by raising caps.** `completedDepth` saturates:
+  at breadth 50 the start position completes 8 plies at 460 k nodes *and* at 1.1 M nodes
+  (`test-artifacts/depth-curve.ts`). 92 % of those nodes are quiescence nodes and the 24 k-entry
+  transposition table is full after ~450 k nodes (TT hits freeze at ≈1 740), so extra budget is spent
+  re-searching without table reuse. Reaching 11 plies at 8 replies needs ~8–15 M nodes ≈ 80–140 s at
+  the measured rate. The realistic levers are all outside this change: a bigger `TT_LIMIT`, a cheaper
+  quiescence, better ordering (killers/history), and moving the search to a worker.
+- Telemetry stays truthful: `effectiveDepth` (plan) and `completedDepth` (realised) are separate
+  fields, and the note prints `d8 × ~8 (cap 11)` — the cap is never quoted as the depth.
+
+## Earlier focus (2026-12-04, later session)
 
 **The engine pass now grades the moves (it used to only order them), and the breadth sliders buy real
 reply counts.** Both decisions came from the 28.Qxh5 report: a rank alone cannot say what a move costs,
