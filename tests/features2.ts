@@ -76,6 +76,13 @@ async function main() {
   assert.equal(breadthAtPly(legacy.tuning, 1, MAX_TACTICAL_DEPTH), 81);
   assert.equal(breadthAtPly(legacy.tuning, MAX_TACTICAL_DEPTH, MAX_TACTICAL_DEPTH), 81);
 
+  // A bot saved before the quality model existed keeps its behaviour and gains default sliders.
+  const preQuality = normalizeBot({ ...template, tuning: { ...template.tuning, qualityFidelity: undefined, qualityShift: undefined, blunderFidelity: undefined } as never });
+  assert.equal(preQuality.tuning.qualityFidelity, DEFAULT_TUNING.qualityFidelity);
+  assert.equal(preQuality.tuning.qualityShift, DEFAULT_TUNING.qualityShift);
+  assert.equal(preQuality.tuning.blunderFidelity, DEFAULT_TUNING.blunderFidelity);
+  assert.equal(preQuality.quality, undefined, 'an unmeasured bot has no quality mix to reproduce');
+
   // 3-ply rollout reaches three plies from the root move.
   const rolled = rolloutToThreePly(new Chess().fen(), { from: 'e2', to: 'e4' });
   assert.equal(rolled.history().length, 3);

@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import type { BrowserEngine } from './engine';
 import { MOTIFS, rolloutToThreePly, type SamplePosition } from './motifs';
+import type { QualitySample } from './playerQuality';
 import type { SfFitReport } from './types';
 
 /**
@@ -60,6 +61,19 @@ export async function collectSfFitSamples(
 }
 
 /**
+ * Builds the Stockfish-fit samples from the scored assessment pass, so profiling runs one Stockfish
+ * MultiPV sweep instead of two. Rank order and per-line motif values are all the fit needs.
+ */
+export function buildSfFitSamples(quality: QualitySample[], weights: Record<string, number>): SfFitSample[] {
+  return quality.map((sample) => ({
+    fen: sample.fen,
+    played: sample.played,
+    lines: sample.lines.map((line) => line.uci),
+    motif: sample.lines.map((line) => motifAfter(sample.fen, line.uci, weights)),
+  }));
+}
+
+/**
  * Log-likelihood of the player's move under a bot with these three sliders, using the same
  * motif-plus-rank scoring and softmax temperature as the live bot. A move the candidate filter
  * removes can never be chosen by the bot, so it gets only a small floor probability.
@@ -97,7 +111,8 @@ export function fitSfSliders(samples: SfFitSample[]): { params: SfFitParams; rep
       top1: ranks.filter((r) => r === 0).length / count,
       top3: ranks.filter((r) => r >= 0 && r < 3).length / count,
       outsideTop: ranks.filter((r) => r < 0).length / count,
-      avgRank: ranks.reduce((sum, r) => sum + (r < 0 ? FIT_LINES : r), 0) / count,
+      // A move outside the list is charged the full list length, whatever that length was.
+      avgRank: ranks.reduce((sum, r, index) => sum + (r < 0 ? samples[index].lines.length : r), 0) / count,
       meanLogLik: best!.mean,
       sfPreference: best!.params.sfPreference,
       candidateFilter: best!.params.candidateFilter,

@@ -21,8 +21,14 @@ node node_modules/typescript/bin/tsc --noEmit          # typecheck (src + vite.c
 node node_modules/vite/bin/vite.js build               # production single-file build
 node node_modules/vite/bin/vite.js preview --port 4319 # serve dist/ for browser tests
 node node_modules/tsx/dist/cli.mjs tests/smoke.ts      # unit suites (one per file)
+node node_modules/tsx/dist/cli.mjs tests/quality.ts    # band model + sampler
 node tests/layout.mjs                                  # Playwright suite (needs a server; TEST_URL env)
 ```
+
+The browser suites expect `127.0.0.1`; `vite preview` binds `localhost` (IPv6) by default, so pass
+`--host 127.0.0.1 --port 4319` and set `TEST_URL=http://127.0.0.1:4319`.
+Scratch diagnostics live in the gitignored `test-artifacts/`: `endgame-probe.ts` (repetition/shuffle
+counts and root score spreads) and `builder-check.mjs` (quality sliders + ply labels).
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.
@@ -31,6 +37,9 @@ Playwright output goes to `test-artifacts/` (gitignored).
 ## Test matrix
 
 - `tests/smoke.ts` — chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game runner.
+- `tests/quality.ts` — Lichess band thresholds vs `classifyWinDrop`, mover-POV win%, Dirichlet
+  smoothing, monotone rank curve, band-mixture invariants, a 4,000-draw sampler check, profile
+  persistence/clamping, and the endgame static eval.
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, clock limits and cancellation.
 - `tests/features2.ts` — premove resolution, **search-ply breadth curve**, arena pairing,

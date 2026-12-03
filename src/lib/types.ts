@@ -42,11 +42,53 @@ export type BotTuning = {
   sfPreference: number;
   defensiveAwareness: number;
   troubleSeconds: number;
+  /**
+   * How strictly the bot reproduces the target player's measured move-quality mix (0 ignores the
+   * measurement and keeps only the best band, 100 follows it exactly). The mix itself is measured
+   * during profiling; see `QualityProfile`.
+   */
+  qualityFidelity: number;
+  /** Tilts the measured mix toward better bands: 50 leaves it alone, 100 plays only their best moves. */
+  qualityShift: number;
+  /** Share of the measured "worse than -15 win%" band the bot is allowed to realise. */
+  blunderFidelity: number;
 };
 
 export type MotifStat = {
   observed: number;
   baseline: number;
+};
+
+/**
+ * Five move-quality bands measured against Stockfish's best line, using the Lichess win% curve.
+ * `top` is the indistinguishable cluster (<= 0.8 win% lost, which includes SF's first choice);
+ * the rest are the Lichess inaccuracy / mistake / blunder thresholds (5 / 10 / 15 win%).
+ */
+export type QualityBand = 'top' | 'within5' | 'within10' | 'within15' | 'blunder';
+
+/**
+ * What the target player's moves actually looked like during profiling. Shares are Dirichlet-smoothed
+ * so a small sample cannot claim a 0% or 40% blunder rate; `rankLoss` is the measured win% loss of
+ * each Stockfish rank, which is what lets live play reason about quality without reading engine scores.
+ */
+export type QualityProfile = {
+  ranAt: string;
+  depth: number;
+  lines: number;
+  positions: number;
+  counts: Record<QualityBand, number>;
+  shares: Record<QualityBand, number>;
+  /** Mean win% given up per move against Stockfish's best line. */
+  meanLoss: number;
+  /** Share of moves that were exactly Stockfish's first choice. */
+  exactTop: number;
+  /** Share of moves that fell outside the MultiPV list entirely (folded into `blunder`). */
+  outsideLines: number;
+  /** Mean win% loss per Stockfish rank, forced monotone non-decreasing. */
+  rankLoss: number[];
+  /** Estimated win% loss for a move that was not in the MultiPV list at all. */
+  outsideLoss: number;
+  byPhase: Record<'opening' | 'middlegame' | 'endgame', Record<QualityBand, number>>;
 };
 
 export type CalibrationReport = {
@@ -60,6 +102,11 @@ export type CalibrationReport = {
   bookMoves: number;
   suggestions: string[];
   rows: { fen: string; human: string; sf: string; bot: string; source: string; botHang: boolean; humanHang: boolean }[];
+  /** Measured band mix of the player's moves and of the bot's moves over the same positions. */
+  playerBands?: Record<QualityBand, number>;
+  botBands?: Record<QualityBand, number>;
+  /** Total-variation distance between the two mixes: 0 identical, 1 disjoint. */
+  bandDistance?: number;
 };
 
 export type BotProfile = {
@@ -80,6 +127,8 @@ export type BotProfile = {
   calibration?: CalibrationReport;
   sfFit?: SfFitReport;
   puzzleSuite?: PuzzleSuiteReport;
+  /** Measured move-quality mix of the target player; absent until the PGNs are analyzed. */
+  quality?: QualityProfile;
 };
 
 export type SfFitReport = {
@@ -165,6 +214,9 @@ export const DEFAULT_TUNING: BotTuning = {
   sfPreference: 50,
   defensiveAwareness: 68,
   troubleSeconds: 30,
+  qualityFidelity: 70,
+  qualityShift: 60,
+  blunderFidelity: 35,
 };
 export type GameMove = {
   color: Color;

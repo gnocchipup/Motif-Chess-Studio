@@ -1,8 +1,10 @@
 import { Chess, type Move } from 'chess.js';
 import { Board, ensureZobristLoaded, NULL_MOVE_WORD, unpackMove } from 'gigachess/core';
 import { hangingValues, MOTIFS, moveSalience } from './motifs';
+import { phaseOf, timePressureOf, type Phase } from './playerQuality';
+import { chooseBandCandidate, forcingComplexity, type BandCandidate } from './selection';
 import { attackPotential, MATERIAL, tacticalStatic } from './tacticalGeometry';
-import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BotProfile } from './types';
+import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BotProfile, type QualityBand } from './types';
 
 const MATE = 1000;
 const MATE_BAND = MATE - 24;
@@ -24,6 +26,12 @@ export type TacticalVariation = {
   combinedScore: number;
   attackHint: number;
   examinedDepth: number;
+  /** Static evaluation after the move, in pawns: the only gradient in quiet endgames. */
+  staticAfter?: number;
+  /** True when this root actually completed a search; unsearched roots carry no score and no verdict. */
+  examined: boolean;
+  /** Quality band this move fell into, once the quality mixture has been applied. */
+  quality?: { band: QualityBand; loss: number };
   pv: string[];
   replyTree: { replySan: string; score: number; line: string[] }[];
   safety: { safe: boolean; hangingLoss: number; allowsMate: boolean; refutationSwing: number; refutedBy?: string; reason?: string };
@@ -60,7 +68,7 @@ export type TacticalSearchResult = {
 
 type RankedMove = { word: number; to: number; noisy: boolean; check: boolean; forcing: boolean; priority: number };
 type Line = { score: number; path: number[]; proven: boolean; replies?: Line[] };
-type Root = { variation: TacticalVariation; word: number; priority: number; selected: boolean; mateThreat: boolean; line?: Line };
+type Root = { variation: TacticalVariation; word: number; priority: number; selected: boolean; mateThreat: boolean; staticAfter: number; line?: Line };
 
 /** 0 = exact score, 1 = lower bound (fail-high), 2 = upper bound (fail-low). */
 type TTFlag = 0 | 1 | 2;
@@ -89,6 +97,15 @@ const NULL_MOVE_MIN_DEPTH = 3;
 const NULL_MOVE_REDUCTION = 3;
 /** Mate-range scores are never cached and positions near the fifty-move rule are never stored. */
 const TT_HALFMOVE_LIMIT = 80;
+/**
+ * Nodes per millisecond measured on this search (70k-135k nodes/s). The node ceiling follows the clock
+ * so a generous time budget is actually used; a fixed formula used to stop after ~30k nodes with most
+ * of the budget unspent.
+ */
+const NODES_PER_MS = 92;
+const MAX_SEARCH_NODES = 420000;
+/** Static penalty for a position that has already occurred in this line: stop shuffling, keep progressing. */
+const REPEAT_PENALTY = 0.18;
 
 const searchDepth = (depth: number) => clamp(Math.round(numberOr(depth, MAX_TACTICAL_DEPTH)), 1, MAX_TACTICAL_DEPTH);
 
@@ -171,7 +188,11 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
     rootBreadth: Math.min(legal.length, Math.max(2, Math.round(ROOT_WIDTH_BASE * breadthWidthMultiplier(rootBreadth) * width))),
     quiescenceWidth: Math.max(2, Math.round(QUIESCENCE_WIDTH_BASE * breadthWidthMultiplier(breadthAtPly(bot.tuning, effectiveDepth, effectiveDepth)))),
     qPlies: remaining < 4500 ? 2 : highComplexity || depth >= 6 ? 4 : 3,
-    maxNodes: Math.round((550 + effectiveDepth * effectiveDepth * 245 + (averageBreadth(bot.tuning, effectiveDepth) / 100) * 1700) * width),
+    maxNodes: Math.round(clamp(
+      budgetMs * NODES_PER_MS * (0.75 + (averageBreadth(bot.tuning, effectiveDepth) / 100) * 0.5) * width,
+      4000 + effectiveDepth * 700,
+      MAX_SEARCH_NODES,
+    )),
     highComplexity,
     inTimeTrouble,
   };
@@ -189,7 +210,7 @@ function motifAlignment(board: Chess, move: Move, bot: BotProfile): number {
 function freshVariation(move: Move): TacticalVariation {
   return {
     move, uci: uciOf(move), san: move.san, tacticalScore: 0, motifScore: 0, salienceScore: 0, combinedScore: 0,
-    attackHint: 0, examinedDepth: 0, pv: [move.san], replyTree: [],
+    attackHint: 0, examinedDepth: 0, examined: false, pv: [move.san], replyTree: [],
     safety: { safe: false, hangingLoss: 0, allowsMate: false, refutationSwing: 0 },
   };
 }
@@ -214,6 +235,9 @@ export async function runSelectiveTacticalSearch(
   const styleRandomness = fraction(bot.tuning.randomness, DEFAULT_TUNING.randomness);
   let nodesSearched = 0, quiescenceNodes = 0, completedDepth = 0;
   let ttHits = 0, nullCuts = 0, ttStores = 0;
+  /** Board facts for the quality mixture, filled once the packed board is ready. */
+  let phase: Phase = 'middlegame';
+  let complexity = 0;
   /** Per-search transposition table. Mate-range scores are excluded so every proven line keeps its path. */
   const tt = new Map<string, TTEntry>();
   let interrupted = false;
@@ -304,6 +328,15 @@ export async function runSelectiveTacticalSearch(
     return (repetitions.get(key) ?? 0) >= 2 || work.isFiftyMoveDraw() || work.isInsufficientMaterial();
   }
 
+  /**
+   * A draw is not worth exactly nothing. The side that is materially ahead must avoid one, and the
+   * side that is behind is content to take it. Without this every shuffle in a won endgame scores the
+   * same as progress, which is why the bot used to wander instead of converting.
+   */
+  function drawScore(): number {
+    return -clamp(tacticalStatic(work, pieces) * 0.5, -1.2, 1.2);
+  }
+
   function pushKey(key: string) { repetitions.set(key, (repetitions.get(key) ?? 0) + 1); }
   function popKey(key: string) {
     const count = repetitions.get(key) ?? 0;
@@ -364,8 +397,11 @@ export async function runSelectiveTacticalSearch(
     const checked = work.inCheck();
     if (!legalWords.length) return { score: checked ? -MATE + ply : 0, path: [], proven: checked };
     const key = keyForNode();
-    if (isDraw(key)) return { score: 0, path: [], proven: false };
-    const stand = tacticalStatic(work, pieces);
+    if (isDraw(key)) return { score: drawScore(), path: [], proven: false };
+    // A second visit to the same position is not a draw yet, but a human does not shuffle: lower the
+    // static score of a repeated position so a repetition line loses to real progress.
+    const repeated = (repetitions.get(key) ?? 0) >= 1;
+    const stand = tacticalStatic(work, pieces) - (repeated ? REPEAT_PENALTY : 0);
     if (left < 0 || (left === 0 && !checked)) return { score: stand, path: [], proven: false };
     let best: Line = { score: checked ? -Infinity : stand, path: [], proven: false };
     if (!checked) {
@@ -404,7 +440,7 @@ export async function runSelectiveTacticalSearch(
     const pause = visit();
     if (pause) await pause;
     const key = keyForNode();
-    if (isDraw(key)) return { score: 0, path: [], proven: false };
+    if (isDraw(key)) return { score: drawScore(), path: [], proven: false };
     const alphaIn = alpha, betaIn = beta;
     const cached = tt.get(key);
     // Probe before move generation: a hit then skips the whole subtree, not just its search.
@@ -538,6 +574,7 @@ export async function runSelectiveTacticalSearch(
 
   function evaluateRoot(root: Root, line: Line, depth: number) {
     root.line = line;
+    root.variation.examined = true;
     root.variation.tacticalScore = !line.proven && Math.abs(line.score) >= MATE_BAND
       ? (line.score > 0 ? rootStatic + 1.25 : rootStatic - 3.5) : line.score;
     root.variation.examinedDepth = depth;
@@ -562,6 +599,15 @@ export async function runSelectiveTacticalSearch(
     }
     pushKey(rootKey);
     work.readPieces(before);
+    // Phase and forcing-move density feed the quality mixture; both are cheap board facts.
+    let nonPawnMaterial = 0;
+    for (const piece of before) {
+      if (!piece) continue;
+      const role = (piece - 1) % 6;
+      if (role !== 0 && role !== 5) nonPawnMaterial += MATERIAL[role];
+    }
+    phase = phaseOf(nonPawnMaterial, board.moveNumber());
+    complexity = forcingComplexity(legal.filter(isForcingMove).length, legal.length);
     const priorityMoves = [...legal].sort((a, b) => Number(isForcingMove(b)) - Number(isForcingMove(a))
       || (options.ranks?.get(uciOf(a)) ?? 100) - (options.ranks?.get(uciOf(b)) ?? 100));
     for (const move of priorityMoves) {
@@ -575,12 +621,19 @@ export async function runSelectiveTacticalSearch(
       const selected = initialUcis.has(variation.uci) || forcing || danger;
       if (!selected && attack < .58) continue;
       let quietMateThreat = false;
+      let staticAfter = rootStatic;
+      let backtracks = false;
       work.makeMove(word, rootUndo);
       try {
+        work.readPieces(pieces);
         if (attack > 0) {
-          work.readPieces(pieces);
           variation.attackHint = Math.max(0, attackPotential(pieces, to, enemyKing) - attackPotential(before, from, enemyKing));
         }
+        // Static value of the resulting position: used to reserve a search slot for quiet progress.
+        staticAfter = tacticalStatic(work, pieces);
+        variation.staticAfter = staticAfter;
+        // Returning to a position the game has already seen is the definition of running in circles.
+        backtracks = (repetitions.get(keyForNode()) ?? 0) >= 1;
         if (!forcing && canProbe && performance.now() < started + budget.budgetMs * .18) quietMateThreat = mateThreat();
       } finally { work.unmakeMove(rootUndo); }
       if (!selected && !quietMateThreat && !(attack >= .65 && variation.attackHint >= 1.8)) continue;
@@ -595,8 +648,9 @@ export async function runSelectiveTacticalSearch(
       const rankBonus = (rank === undefined ? 0 : 1.25 / (1 + rank * .19)) * sfW;
       const priority = Number(move.san.endsWith('+')) * (2.7 + attack * 1.5) + Number(!!move.promotion) * 6
         + (move.captured ? 2 + gain * .65 : 0) + attack * (variation.attackHint * 1.7 + Number(quietMateThreat) * 11)
-        + variation.salienceScore * .35 + clamp(variation.motifScore, -4, 4) * .55 * motifW + rankBonus - guard * variation.safety.hangingLoss * .45;
-      roots.push({ variation, word, priority, selected, mateThreat: quietMateThreat });
+        + variation.salienceScore * .35 + clamp(variation.motifScore, -4, 4) * .55 * motifW + rankBonus - guard * variation.safety.hangingLoss * .45
+        - (backtracks ? 1.1 : 0);
+      roots.push({ variation, word, priority, selected, mateThreat: quietMateThreat, staticAfter });
     }
 
     roots.sort((a, b) => b.priority - a.priority);
@@ -604,6 +658,14 @@ export async function runSelectiveTacticalSearch(
     if (!danger) {
       const forcingTail = roots.filter((root) => !frontier.includes(root) && (root.mateThreat || isForcingMove(root.variation.move)));
       frontier = [...frontier, ...forcingTail.slice(0, 3)];
+      // Reserve a slot for quiet progress. Stockfish ranks — and forcing-move bonuses — can push the only
+      // improving quiet move (a passed pawn push, a king walk in the endgame) out of the frontier, which is
+      // how the bot used to shuttle pieces instead of converting.
+      const progress = roots
+        .filter((root) => !frontier.includes(root) && !isForcingMove(root.variation.move) && root.staticAfter >= rootStatic - .05)
+        .sort((a, b) => b.staticAfter - a.staticAfter)
+        .slice(0, 2);
+      frontier = [...frontier, ...progress];
     }
 
     // All candidates in a completed pass have been checked to the same depth.
@@ -706,17 +768,19 @@ export async function runSelectiveTacticalSearch(
     const v = root.variation;
     if (!root.line) continue;
     describeLine(root, root.line);
-    if (!examined.includes(root)) continue;
+    // Only roots that finished the same pass can be compared, banded or chosen. Roots searched to a
+    // different depth still get an honest verdict instead of a stale "unsafe" with no explanation.
+    const inPass = examined.includes(root);
     // 3-ply motif scoring: judge the position after our move, the reply, and our next move.
     // In time trouble (or when search completed <3 plies) keep the instinctive 1-ply motif score.
-    if (motifPlies() === 3) {
+    if (inPass && motifPlies() === 3) {
       const replay = new Chess(board.fen());
       for (const san of v.pv.slice(0, 3)) {
         try { replay.move(san); } catch { break; }
       }
       v.motifScore = MOTIFS.reduce((sum, motif) => sum + (motif.test(replay, rootColor === 1 ? 'w' : 'b') ? (bot.motifWeights[motif.id] || 0) : 0), 0);
     }
-    const swing = Math.max(0, best - v.tacticalScore);
+    const swing = inPass ? Math.max(0, best - v.tacticalScore) : 0;
     const allowsMate = root.line.proven && root.line.score <= -MATE_BAND;
     const hanging = v.safety.hangingLoss >= 2 && swing >= 1.75 - guard * .9;
     const unsafe = allowsMate || hanging || swing >= materialThreshold;
@@ -726,28 +790,58 @@ export async function runSelectiveTacticalSearch(
       reason: allowsMate ? `allows mate${replySan ? ` after ${replySan}` : ''}` : hanging ? `loses material${replySan ? ` after ${replySan}` : ''}`
         : unsafe ? `refuted${replySan ? ` by ${replySan}` : ''}` : undefined,
     };
+    if (!inPass) continue;
     const rank = options.ranks?.get(v.uci);
+    const progress = clamp(((v.staticAfter ?? rootStatic) - rootStatic) * 0.8, -0.5, 0.8);
     v.combinedScore = v.motifScore * motifW + v.salienceScore * .38 + v.tacticalScore * (.55 + attack * .64 + guard * .38)
-      + (rank === undefined ? 0 : .48 / (1 + rank * .16)) * sfW + clamp(v.attackHint * attack * .09, 0, .62);
+      + (rank === undefined ? 0 : .48 / (1 + rank * .16)) * sfW + clamp(v.attackHint * attack * .09, 0, .62) + progress;
   }
 
-  const safe = examined.filter(({ variation }) => variation.safety.safe);
-  const bestMaterial = examined.filter(({ variation }) => variation.tacticalScore === best);
-  let eligible = safe.length ? safe : bestMaterial;
+  // Roots the search never reached carry no score and no verdict, so they are never eligible.
+  let pool = examined;
   // Attack awareness favors a calculated win, not a speculative check or a random sacrifice.
   if (attack >= .52 && best - rootStatic >= 1.8 - attack * 1.1) {
-    const winning = eligible.filter(({ variation }) => best - variation.tacticalScore <= 1.15 - attack * .7);
-    if (winning.length) eligible = winning;
+    const winning = examined.filter(({ variation }) => best - variation.tacticalScore <= 1.15 - attack * .7);
+    if (winning.length) pool = winning;
   }
-  eligible.sort((a, b) => b.variation.combinedScore - a.variation.combinedScore);
+  const progressOf = (v: TacticalVariation) =>
+    v.staticAfter === undefined ? 0 : clamp((v.staticAfter - rootStatic) * 0.8, -0.5, 0.8);
+  const styleOf = (v: TacticalVariation) => v.motifScore * motifW + v.salienceScore * .38
+    + clamp(v.attackHint * attack * .09, 0, .62) + progressOf(v);
   const rawFavorite = [...examined].sort((a, b) => (b.variation.motifScore + b.variation.salienceScore * .43)
-    - (a.variation.motifScore + a.variation.salienceScore * .43))[0].variation;
-  let chosen = eligible[0].variation;
-  if (!options.deterministic && eligible.length > 1) {
-    const temperature = .08 + styleRandomness * 2.15;
-    const weights = eligible.map((root) => Math.exp((root.variation.combinedScore - chosen.combinedScore) / temperature));
-    let draw = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
-    chosen = eligible[weights.findIndex((weight) => (draw -= weight) < 0)]?.variation ?? chosen;
+    - (a.variation.motifScore + a.variation.salienceScore * .43))[0]?.variation;
+
+  let chosen: TacticalVariation;
+  if (bot.quality) {
+    // Measured model: draw a band from the target player's own mix, then let style pick inside it.
+    const candidates: BandCandidate[] = pool.map(({ variation }) => ({
+      uci: variation.uci,
+      score: variation.tacticalScore,
+      style: styleOf(variation),
+      rank: options.ranks?.get(variation.uci),
+      allowsMate: variation.safety.allowsMate,
+      examined: variation.examined,
+    }));
+    const choice = chooseBandCandidate(candidates, {
+      profile: bot.quality, tuning: bot.tuning, phase,
+      timePressure: timePressureOf(options.remainingClockMs, bot.tuning),
+      complexity, randomness: styleRandomness, deterministic: options.deterministic,
+    });
+    chosen = pool[choice.index].variation;
+    chosen.quality = { band: choice.band, loss: choice.loss };
+  } else {
+    // Unmeasured bot: keep the pre-quality behaviour exactly — safety gate, then style softmax.
+    const safe = pool.filter(({ variation }) => variation.safety.safe);
+    const bestMaterial = pool.filter(({ variation }) => variation.tacticalScore === best);
+    const eligible = safe.length ? safe : bestMaterial;
+    eligible.sort((a, b) => b.variation.combinedScore - a.variation.combinedScore);
+    chosen = eligible[0].variation;
+    if (!options.deterministic && eligible.length > 1) {
+      const temperature = .08 + styleRandomness * 2.15;
+      const weights = eligible.map((root) => Math.exp((root.variation.combinedScore - chosen.combinedScore) / temperature));
+      let draw = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
+      chosen = eligible[weights.findIndex((weight) => (draw -= weight) < 0)]?.variation ?? chosen;
+    }
   }
-  return result(chosen, variations, false, !rawFavorite.safety.safe && chosen !== rawFavorite ? rawFavorite : undefined);
+  return result(chosen, variations, false, rawFavorite && !rawFavorite.safety.safe && chosen !== rawFavorite ? rawFavorite : undefined);
 }

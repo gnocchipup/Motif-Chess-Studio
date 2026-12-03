@@ -1,20 +1,33 @@
 import { Chess } from 'chess.js';
 import { decideBotMove, uci } from './bot';
 import type { BrowserEngine } from './engine';
+import type { PostGameAnalyzer } from './gameAnalysis';
 import { hangLoss } from './motifs';
 import type { SamplePosition } from './motifs';
+import { bandDistance, phaseOf, summarizeQuality, type QualitySample } from './playerQuality';
+import { nonPawnMaterialOf } from './qualityAssess';
 import type { BookRecord, BotProfile, CalibrationReport } from './types';
+
+const CALIB_BAND_DEPTH = 12;
+const CALIB_BAND_LINES = 8;
+const CALIB_BAND_MS = 700;
 
 /**
  * Replays sampled target-player positions: human move vs Stockfish d12 best
  * vs the bot's own pipeline. Match rates and hang rates feed tuning advice.
+ *
+ * When an analyzer is supplied it also measures both sides' move-quality bands on the same scored
+ * MultiPV lines, so the report can say how closely the bot's mix of good and bad moves matches.
  */
 export async function runCalibration(
   samples: SamplePosition[], bot: BotProfile, book: BookRecord | undefined, engine: BrowserEngine,
-  onProgress: (done: number) => void, cancelled: () => boolean,
+  onProgress: (done: number) => void, cancelled: () => boolean, analyzer?: PostGameAnalyzer,
 ): Promise<CalibrationReport> {
   const rows: CalibrationReport['rows'] = [];
+  const playerSamples: QualitySample[] = [];
+  const botSamples: QualitySample[] = [];
   let botHuman = 0, sfHuman = 0, botSf = 0, botHangs = 0, humanHangs = 0, book_ = 0;
+
 
   for (let i = 0; i < samples.length; i++) {
     if (cancelled()) break;
@@ -44,6 +57,18 @@ export async function runCalibration(
     if (botHang) botHangs++;
     if (humanHang) humanHangs++;
     if (decision.source === 'book') book_++;
+    if (analyzer) {
+      try {
+        const scored = await analyzer.evaluateMultipv(sample.fen, CALIB_BAND_DEPTH, CALIB_BAND_LINES, CALIB_BAND_MS);
+        if (scored.lines.length) {
+          const phase = phaseOf(nonPawnMaterialOf(sample.fen), board.moveNumber());
+          playerSamples.push({ fen: sample.fen, turn: board.turn(), played: humanUci, lines: scored.lines, phase });
+          botSamples.push({ fen: sample.fen, turn: board.turn(), played: botUci, lines: scored.lines, phase });
+        }
+      } catch {
+        // Band comparison is a bonus; the match-rate report stands on its own.
+      }
+    }
     rows.push({ fen: sample.fen, human: human.san, sf: sfMove?.san || '-', bot: decision.move.san, source: decision.source, botHang, humanHang });
     onProgress(i + 1);
   }
@@ -55,6 +80,13 @@ export async function runCalibration(
     humanHangRate: humanHangs / n, botHangRate: botHangs / n, bookMoves: book_,
     suggestions: [], rows,
   };
+  if (playerSamples.length && botSamples.length) {
+    const player = summarizeQuality(playerSamples, { depth: CALIB_BAND_DEPTH, lines: CALIB_BAND_LINES });
+    const modelled = summarizeQuality(botSamples, { depth: CALIB_BAND_DEPTH, lines: CALIB_BAND_LINES });
+    report.playerBands = player.shares;
+    report.botBands = modelled.shares;
+    report.bandDistance = Number(bandDistance(player.shares, modelled.shares).toFixed(3));
+  }
   report.suggestions = suggest(report, bot);
   return report;
 }
@@ -74,6 +106,11 @@ function suggest(r: CalibrationReport, bot: BotProfile): string[] {
   }
   if (r.botMatchesHuman < 0.2 && bot.samplesAnalyzed < 300) {
     out.push(`Only ${pct(r.botMatchesHuman)} exact matches with the player. Profile more positions (currently ${bot.samplesAnalyzed}); 300-600 gives steadier motif weights.`);
+  }
+  if (r.bandDistance !== undefined && r.bandDistance > 0.15) {
+    const bands = r.botBands;
+    const worst = bands ? [...Object.entries(bands)].sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]?.[0] : '';
+    out.push(`The bot's move-quality mix differs from the player's by ${pct(r.bandDistance)} (mostly "${worst}"). Raise Quality fidelity (${t.qualityFidelity}%) to copy the measured mix, or lower Play better than them (${t.qualityShift}%) if the bot is too careful.`);
   }
   if (r.positions && r.bookMoves / r.positions > 0.3) {
     out.push(`${r.bookMoves} of ${r.positions} test positions were answered from the opening book, so they say little about tuning. Lower the book's max ply or rerun.`);

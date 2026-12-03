@@ -13,7 +13,8 @@ named, checkable chess motifs, with human pacing and human weaknesses.
 | --- | --- |
 | Generic engines all feel the same | Bots are profiled from 30 binary motifs (material, safety, mobility, king pressure, structure) plus style sliders |
 | "Why did it play that?" is unanswerable | Every move carries a tactical note: searched depth, PV, motif count, and the blunder-guard reason when a move is avoided |
-| Bots that never blunder feel fake | Separate defensive awareness, blunder guard, randomness and attack awareness settings |
+| Bots that never blunder feel fake | A measured blunder band: the bot reproduces the player's own rate of "worse than −15% win" moves, weighted toward near-misses and gated by a realism slider, the blunder guard and the clock |
+| "Be like me, but better" is not expressible | The measured mix is tilted toward the better bands by *Play better than them*, so the bot keeps the player's style while making fewer errors |
 | Testing a bot needs a GUI | Calibration replays real positions (player vs Stockfish d12 vs bot) and reports agreement, hangs and concrete slider suggestions |
 | Opening prep is separate from play | Polyglot `.bin` books are generated in-app and attached per bot |
 

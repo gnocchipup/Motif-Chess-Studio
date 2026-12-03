@@ -1,10 +1,15 @@
 import { Chess, type Color } from 'chess.js';
 import { clockTag } from './pgn';
 import type { MoveRecord } from './types';
+import {
+  classifyWinDrop, classificationGlyph, moveAccuracyPercent, whiteWinPercent, type MoveClassification,
+} from './winPercent';
+
+// Re-exported so every existing import path (UI, tests, calibration) keeps working.
+export { classifyWinDrop, classificationGlyph, moveAccuracyPercent, whiteWinPercent };
+export type { MoveClassification };
 
 export const ANALYSIS_DEPTH = 20;
-
-export type MoveClassification = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
 
 export type PositionEval = {
   ply: number;
@@ -62,6 +67,7 @@ export type GameAnalysisReport = {
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 
 /**
  * Formats a White-normalized score string (`+0.35`, `-1.20`, `#3`, `-#2`, `1-0`, `0-1`).
@@ -78,65 +84,22 @@ export function formatWhiteEval(whiteCp: number, whiteMate: number | null, mated
 }
 
 /**
- * Lichess win probability (`0..100`) from White's perspective:
- *   Win% = 50 + 50 * (2 / (1 + exp(-0.00368208 * centipawns)) - 1)
- */
-export function whiteWinPercent(
-  whiteCp: number,
-  whiteMate: number | null = null,
-  matedSide: Color | null = null,
-): number {
-  if (matedSide === 'b') return 100;
-  if (matedSide === 'w') return 0;
-  if (whiteMate !== null) return whiteMate > 0 ? 100 : whiteMate < 0 ? 0 : 50;
-  const capped = clamp(whiteCp, -1500, 1500);
-  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * capped)) - 1);
-}
-
-/**
- * Lichess per-move accuracy (`0..100`) from win% lost on that move:
- *   Accuracy% = 103.1668 * exp(-0.04354 * winDrop) - 3.1669
- */
-export function moveAccuracyPercent(winDropPercent: number): number {
-  if (winDropPercent <= 0) return 100;
-  return clamp(103.1668 * Math.exp(-0.04354 * winDropPercent) - 3.1669, 0, 100);
-}
-
-/**
- * Lichess win-probability drop classifications:
- * - Blunder: >= 15% win drop
- * - Mistake: >= 10% win drop
- * - Inaccuracy: >= 5% win drop
- */
-export function classifyWinDrop(winDropPercent: number, isEngineBest = false): MoveClassification {
-  if (isEngineBest) return 'best';
-  if (winDropPercent >= 15) return 'blunder';
-  if (winDropPercent >= 10) return 'mistake';
-  if (winDropPercent >= 5) return 'inaccuracy';
-  if (winDropPercent < 0.8) return 'best';
-  return 'good';
-}
-
-export function classificationGlyph(cls: MoveClassification): '' | '?!' | '?' | '??' {
-  if (cls === 'blunder') return '??';
-  if (cls === 'mistake') return '?';
-  if (cls === 'inaccuracy') return '?!';
-  return '';
-}
-
-/**
  * Parses a UCI `info` line (whose score is relative to `turn`) into White-POV centipawns & mate.
+ * MultiPV lines are accepted only when `firstOnly` is false; live play never calls this.
  */
-export function parseUciInfoScore(line: string, turn: Color): {
+export function parseUciInfoScore(line: string, turn: Color, options: { firstOnly?: boolean } = {}): {
   depth: number;
+  multipv: number;
   whiteCp: number;
   whiteMate: number | null;
   pvMove: string;
   bound: boolean;
 } | null {
   if (!line.startsWith('info ') || !line.includes(' score ')) return null;
-  const multipv = line.match(/\bmultipv (\d+)/);
-  if (multipv && Number(multipv[1]) > 1) return null;
+  const multipvMatch = line.match(/\bmultipv (\d+)/);
+  const multipv = multipvMatch ? Number(multipvMatch[1]) : 1;
+  // Post-game analysis and live play only read the principal variation; assessment reads every rank.
+  if (multipv > 1 && options.firstOnly !== false) return null;
 
   const depth = Number(line.match(/\bdepth (\d+)/)?.[1] || 0);
   if (depth <= 0) return null;
@@ -153,11 +116,11 @@ export function parseUciInfoScore(line: string, turn: Color): {
     const whiteCp = whiteMate > 0
       ? 10000 - Math.min(99, whiteMate) * 50
       : -10000 + Math.min(99, Math.abs(whiteMate)) * 50;
-    return { depth, whiteCp, whiteMate, pvMove, bound };
+    return { depth, multipv, whiteCp, whiteMate, pvMove, bound };
   }
   if (cpMatch) {
     const rawCp = Number(cpMatch[1]);
-    return { depth, whiteCp: rawCp * sign, whiteMate: null, pvMove, bound };
+    return { depth, multipv, whiteCp: rawCp * sign, whiteMate: null, pvMove, bound };
   }
   return null;
 }
@@ -334,6 +297,17 @@ type EvalSearchJob = {
   reject: (err: Error) => void;
 };
 
+/** One scored line of a MultiPV assessment search; `whiteCp`/`whiteMate` are already White-POV. */
+export type ScoredEngineLine = { uci: string; whiteCp: number; whiteMate: number | null };
+
+type MultiEvalJob = {
+  turn: Color;
+  lines: Map<number, { uci: string; whiteCp: number; whiteMate: number | null; depth: number }>;
+  timeout: number;
+  resolve: (res: { depth: number; lines: ScoredEngineLine[] }) => void;
+  reject: (err: Error) => void;
+};
+
 /**
  * Dedicated post-game Stockfish 19 WASM analyzer.
  * Kept strictly separate from `BrowserEngine` so live bots never parse centipawn or mate evaluations.
@@ -344,6 +318,7 @@ export class PostGameAnalyzer {
   private resolveReady: (() => void) | null = null;
   private rejectReady: ((err: Error) => void) | null = null;
   private job: EvalSearchJob | null = null;
+  private multiJob: MultiEvalJob | null = null;
   private runToken = 0;
 
   private ensureWorker(): Promise<void> {
@@ -400,6 +375,7 @@ export class PostGameAnalyzer {
       this.rejectReady = null;
       return;
     }
+    if (this.multiJob) { this.onMultiLine(line); return; }
     const job = this.job;
     if (!job) return;
 
@@ -433,6 +409,69 @@ export class PostGameAnalyzer {
       });
     }
   }
+
+  /**
+   * Collects one scored MultiPV line per rank. Used by player assessment and calibration only:
+   * the live bot's `BrowserEngine` stays score-blind by design.
+   */
+  private onMultiLine(line: string) {
+    const job = this.multiJob;
+    if (!job) return;
+    if (line.startsWith('info ')) {
+      const parsed = parseUciInfoScore(line, job.turn, { firstOnly: false });
+      if (!parsed || parsed.bound || !parsed.pvMove) return;
+      const previous = job.lines.get(parsed.multipv);
+      if (!previous || previous.depth <= parsed.depth) {
+        job.lines.set(parsed.multipv, {
+          uci: parsed.pvMove, whiteCp: parsed.whiteCp, whiteMate: parsed.whiteMate, depth: parsed.depth,
+        });
+      }
+      return;
+    }
+    if (line.startsWith('bestmove ')) {
+      window.clearTimeout(job.timeout);
+      this.multiJob = null;
+      // Reset MultiPV so a later post-game analysis gets a clean single-PV search.
+      this.worker?.postMessage('setoption name MultiPV value 1');
+      const best = line.split(' ')[1] || '';
+      const ranked = [...job.lines.entries()].sort(([a], [b]) => a - b)
+        .map(([, entry]) => ({ uci: entry.uci, whiteCp: entry.whiteCp, whiteMate: entry.whiteMate }));
+      if (UCI_MOVE.test(best) && !ranked.some((entry) => entry.uci === best)) {
+        ranked.unshift({ uci: best, whiteCp: job.lines.get(1)?.whiteCp ?? 0, whiteMate: job.lines.get(1)?.whiteMate ?? null });
+      }
+      job.resolve({ depth: Math.max(0, ...[...job.lines.values()].map((entry) => entry.depth)), lines: ranked });
+    }
+  }
+
+  /**
+   * Scored MultiPV search over the top `lines` replies. Assessment needs the centipawn/mate score of
+   * every rank to measure how much win% the player gave up; nothing in live play calls this.
+   */
+  async evaluateMultipv(
+    fen: string, depth: number, lines: number, maxTimeMs: number,
+  ): Promise<{ depth: number; lines: ScoredEngineLine[] }> {
+    const board = new Chess(fen);
+    if (board.isGameOver()) return { depth, lines: [] };
+    if (this.job || this.multiJob) throw new Error('The analysis engine is busy.');
+    await this.ensureWorker();
+    if (!this.worker) throw new Error('Analysis engine unavailable.');
+    const turn = board.turn();
+    const count = Math.max(2, Math.min(24, Math.round(lines)));
+    const duration = Math.max(200, Math.round(maxTimeMs));
+    return new Promise<{ depth: number; lines: ScoredEngineLine[] }>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        this.worker?.postMessage('stop');
+        window.setTimeout(() => {
+          if (this.multiJob?.timeout === timeout) this.failWorker(new Error('Assessment search timed out.'));
+        }, 1500);
+      }, duration + 5000);
+      this.multiJob = { turn, lines: new Map(), timeout, resolve, reject };
+      this.worker!.postMessage(`setoption name MultiPV value ${count}`);
+      this.worker!.postMessage(`position fen ${fen}`);
+      this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}`);
+    });
+  }
+
 
   private async evaluateFen(fen: string, depth: number, maxTimeMs: number): Promise<PositionEval & { ply: number }> {
     const board = new Chess(fen);
@@ -602,6 +641,11 @@ export class PostGameAnalyzer {
       window.clearTimeout(this.job.timeout);
       this.job.reject(err);
       this.job = null;
+    }
+    if (this.multiJob) {
+      window.clearTimeout(this.multiJob.timeout);
+      this.multiJob.reject(err);
+      this.multiJob = null;
     }
     this.worker?.terminate();
     this.worker = null;

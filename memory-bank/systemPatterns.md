@@ -8,8 +8,12 @@ src/
   components/             # ChessBoard, GameCharts, ReviewPanel, StudyLab, TournamentView, PuzzleCheck, ui atoms
   hooks/                  # usePersistentState, useRunners (tournament + study runners)
   lib/                    # all decision logic — no React imports, unit-testable
-    bot.ts                # bot decision pipeline (book -> SF ranks -> tactical search)
+    bot.ts                # bot decision pipeline (book -> SF ranks -> tactical search -> band sampling)
     tactics.ts            # selective tactical search: budget, per-ply breadth, alpha-beta, quiescence, mate proof
+    selection.ts          # band assignment + two-stage sampler (pure, injectable RNG)
+    playerQuality.ts      # Lichess win% bands, rank-loss curve, band mixture (pure)
+    qualityAssess.ts      # assessment pass: scored MultiPV per sampled position (analysis worker only)
+    winPercent.ts         # the one Lichess win% / accuracy / classification definition
     tacticalGeometry.ts   # packed-board attack potential + static eval (GigaChess)
     motifs.ts             # 30 BinProp predicates, position features, 3-ply profiling
     timing.ts             # think-time model + clock bookkeeping
@@ -29,9 +33,30 @@ memory-bank/              # this documentation
 
 **Bot move** (`decideBotMove`, `src/lib/bot.ts`)
 1. Polyglot book lookup → instant book move, no search.
-2. Optional Stockfish MultiPV rank pass (bounded by `sfBudget`), candidate filter trims the tail.
-3. `runSelectiveTacticalSearch` scores the survivors, runs the tree, applies the safety gate, then
-   samples among eligible moves using motif/salience/tactical scores and `randomness`.
+2. Optional Stockfish MultiPV rank pass (bounded by `sfBudget`), candidate filter trims the tail but
+   always keeps at least six survivors **plus the two worst-ranked moves**, so the blunder band can be
+   populated.
+3. `runSelectiveTacticalSearch` scores the survivors, runs the tree, then selects:
+   - **measured bot** (`bot.quality` set): `chooseBandCandidate` samples a band from the player's mix
+     (`mixBandWeights`), then style — motifs, salience, attack hint, static progress — picks inside it.
+   - **unmeasured bot**: the pre-quality path (safety filter, then a softmax over `combinedScore`), so
+     every saved bot that has not been re-analysed behaves exactly as before.
+
+**Move-quality model** (`playerQuality.ts` + `selection.ts`)
+- Bands are the Lichess win%-drop thresholds from `winPercent.ts`, with the sub-1% cluster promoted to
+  its own `top` band: `top` / `within5` / `within10` / `within15` / `blunder`.
+- Assessment (`qualityAssess.ts` → `PostGameAnalyzer.evaluateMultipv`) scores the top 10 lines at depth
+  12 per sampled position; `summarizeQuality` stores smoothed shares, mean loss, and the **measured
+  `rankLoss` curve** (mean win% lost per Stockfish rank, forced monotone).
+- Play time never reads a score: a candidate's estimated loss is
+  `sfShare·rankLossOf(rank) + (1−sfShare)·lossFromOwnScore`, with `sfShare = sfPreference/100`, halved
+  in endgames. Inside a band, quality uses a 0.35-pawn temperature and style uses
+  `0.08 + randomness·2.15`.
+- `mixBandWeights` = measured shares × `qualityShift` tilt × (blunder band scaled by
+  `blunderFidelity`, the blunder guard and clock pressure); `fidelity` scales the whole mixture toward
+  "top band only". A move that `allowsMate` and an unexamined root can never be selected.
+- Blunders are shaped to look human: `exp(-(loss-15)/8)` favours near-misses, and sharp positions or a
+  short clock make them likelier.
 
 **Selective tactical search** (`src/lib/tactics.ts`)
 - `computeSearchBudget` derives `effectiveDepth`, `budgetMs`, `rootBreadth`, `quiescenceWidth`,
@@ -49,6 +74,20 @@ memory-bank/              # this documentation
   legal defence (null moves are cues, never proof).
 - Any limit/timeout raises a `LIMIT`/`PROOF_LIMIT` sentinel; partial passes are never mixed into
   final comparisons.
+- **Endgame sanity (added 2026-12-03).** A draw scores `-clamp(static·0.5, ±1.2)` from the side to
+  move (contempt), a position already seen in the line takes a further `REPEAT_PENALTY = 0.18` static
+  penalty, and a root that returns to a position from the real game loses 1.1 priority. The root
+  frontier reserves up to two slots for the highest static-progress quiet moves, so a passed-pawn push
+  cannot be pruned out by forcing-move bonuses. `maxNodes` follows the clock
+  (`~92 nodes/ms × breadth scale`) instead of a fixed formula: the old formula stopped after ~30k nodes
+  with most of the budget unspent.
+- `TacticalVariation.examined` marks roots that completed a search. Only those carry a score, a band or
+  a safety verdict; unsearched roots are never chosen and never reported as "refuted".
+- `tacticalGeometry.tacticalStatic` stays material + activity in the middlegame and adds endgame terms
+  scaled by `phase = 1 − nonPawn/60`: passed-pawn advancement, a pawn on the seventh, doubled/isolated
+  penalties, king centralisation, enemy-king edge distance, king proximity, and a mop-up term when the
+  enemy has a bare king. Without those terms every quiet endgame move evaluates the same, which is what
+  produced the circling.
 - Speed/quality reference: `engineComparison.md` benchmarks this search against the material-only
   0x88 engine from Chess-Analysis-Lite and records why it was not adopted.
 

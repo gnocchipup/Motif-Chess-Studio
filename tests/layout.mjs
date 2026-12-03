@@ -66,6 +66,23 @@ try {
   console.log(`1440x900 Books: scrollHeight=${booksScroll.scrollH} innerHeight=${booksScroll.innerH}`);
   await page.screenshot({ path: 'test-artifacts/layout-books.png' });
 
+  // Builder: the quality sliders must exist and the breadth labels must stay ply-based.
+  await page.getByRole('button', { name: 'Bot builder', exact: true }).click();
+  await page.waitForTimeout(500);
+  const builder = await page.evaluate(() => ({
+    sliders: [...document.querySelectorAll('.slider-title label')].map((el) => (el.textContent || '').trim()),
+    qualityCards: document.querySelectorAll('.sf-fit-card').length,
+  }));
+  const required = ['Quality fidelity', 'Play better than them', 'Blunder realism', 'Motif vs Stockfish'];
+  for (const label of required) {
+    if (!builder.sliders.includes(label)) throw new Error(`Builder is missing the "${label}" slider: ${builder.sliders.join(' | ')}`);
+  }
+  const breadth = builder.sliders.filter((label) => label.startsWith('Breadth'));
+  if (!breadth.some((label) => /ply \d/.test(label))) throw new Error(`Breadth labels lost their ply numbers: ${breadth.join(' | ')}`);
+  if (/\b(opening|middlegame|endgame|phase)\b/i.test(breadth.join(' '))) throw new Error(`Breadth labels still mention game phases: ${breadth.join(' | ')}`);
+  console.log(`1440x900 Builder: ${builder.sliders.length} sliders, quality cards=${builder.qualityCards}`);
+  await page.screenshot({ path: 'test-artifacts/layout-builder.png' });
+
   for (const [mw, mh] of [[390, 844], [360, 800]]) {
     await page.setViewportSize({ width: mw, height: mh });
     await page.getByRole('button', { name: 'Play a game', exact: true }).click();

@@ -80,13 +80,18 @@ export async function decideBotMove(
     ? [...legal].sort((a, b) => (ranks.get(uci(a)) ?? 999) - (ranks.get(uci(b)) ?? 999))
     : legal;
   const keptCount = ranking.length
-    ? Math.max(1, ordered.length - Math.floor(ordered.length * bot.tuning.candidateFilter / 100))
+    ? Math.min(ordered.length, Math.max(6, ordered.length - Math.floor(ordered.length * bot.tuning.candidateFilter / 100)))
     : ordered.length;
+  // The measured blunder band needs low-ranked candidates to exist, so the pool keeps a couple of tail
+  // slots instead of cutting the list strictly at the filter percentage.
+  const pool = ranking.length && ordered.length > keptCount + 2
+    ? [...ordered.slice(0, keptCount), ...ordered.slice(-2)]
+    : ordered.slice(0, keptCount);
 
   const elapsed = performance.now() - started;
   const tactical = await runSelectiveTacticalSearch(
     board,
-    ordered.slice(0, keptCount),
+    pool,
     bot,
     {
       legalMoves: legal,

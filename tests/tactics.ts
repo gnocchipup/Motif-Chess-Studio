@@ -86,10 +86,54 @@ assert.ok(interrupted.interrupted && cancel);
 assert.ok(interrupted.elapsedMs < 500, `Search took ${interrupted.elapsedMs} ms to honor cancellation`);
 assert.ok(middle.moves().includes(interrupted.chosen.san));
 
-// A stalled rank provider must not starve the bot's local decision.
+// Roots the search never reached carry no verdict, and a repetition of a real game position is not
+// mistaken for progress.
+for (const variation of quietDeep.variations) {
+  if (variation.examined) continue;
+  assert.equal(variation.safety.refutedBy, undefined, 'an unsearched root is never reported as refuted');
+  assert.notEqual(quietDeep.chosen.san, variation.san, 'an unsearched root is never chosen');
+}
+
+// A won K+P endgame converts: the pawn advances and no position is reached twice.
+const kpk = new Chess('8/8/8/4k3/8/8/4P3/4K3 w - - 0 1');
+const endgameBot = { ...attacker, tuning: { ...attacker.tuning, randomness: 0, tacticalDepth: 11, tacticalBreadth: 65, breadthEarly: 65, breadthMidEarly: 65, breadthMidLate: 65, breadthLate: 65 } };
+const played: string[] = [];
+const seen = new Set<string>();
+let repeated = 0;
+for (let ply = 0; ply < 8; ply++) {
+  const key = kpk.fen().split(' ').slice(0, 4).join(' ');
+  if (seen.has(key)) repeated += 1;
+  seen.add(key);
+  const decision = await decideBotMove(kpk, endgameBot, undefined, null, 2200, null, { deterministic: true, remainingClockMs: 300000 });
+  played.push(decision.move.san);
+  kpk.move(decision.move);
+}
+assert.equal(repeated, 0, `no repeated position while converting: ${played.join(' ')}`);
+assert.ok(played.some((san) => /^e\d/.test(san)), `the passed pawn advances: ${played.join(' ')}`);
+
+// A measured bot records which quality band it drew from.
+const measuredBot = {
+  ...endgameBot,
+  quality: {
+    ranAt: new Date(0).toISOString(), depth: 12, lines: 10, positions: 120,
+    counts: { top: 40, within5: 40, within10: 20, within15: 10, blunder: 10 },
+    shares: { top: 0.35, within5: 0.33, within10: 0.17, within15: 0.08, blunder: 0.07 },
+    meanLoss: 4.4, exactTop: 0.3, outsideLines: 0.05,
+    rankLoss: [0, 1.5, 3.1, 4.9, 7.2, 9.8, 12.6, 15.4], outsideLoss: 25,
+    byPhase: {
+      opening: { top: 0.4, within5: 0.35, within10: 0.15, within15: 0.06, blunder: 0.04 },
+      middlegame: { top: 0.35, within5: 0.33, within10: 0.17, within15: 0.08, blunder: 0.07 },
+      endgame: { top: 0.3, within5: 0.3, within10: 0.2, within15: 0.1, blunder: 0.1 },
+    },
+  },
+};
+const banded = await decideBotMove(new Chess('8/8/8/4k3/8/8/4P3/4K3 w - - 0 1'), measuredBot, undefined, null, 2200, null, { deterministic: true, remainingClockMs: 300000 });
+assert.ok(banded.tactical?.chosenVariation.quality, 'the chosen move carries the band it came from');
+assert.equal(banded.tactical?.chosenVariation.examined, true);
+
 const stalledRanker = { search: () => new Promise<string[]>(() => {}) } as unknown as BrowserEngine;
 const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });
 assert.ok(performance.now() - started < 1400);
 assert.ok(decision.tactical?.verifiedMate);
-console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} plies to a verified mate, ${quietDeep.completedDepth} quiet plies (11 cap), clock limits and cancellation.`);
+console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} plies to a verified mate, ${quietDeep.completedDepth} quiet plies (11 cap), endgame conversion (${played.join(' ')}), clock limits and cancellation.`);

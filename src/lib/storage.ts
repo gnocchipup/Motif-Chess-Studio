@@ -1,7 +1,8 @@
 import { openDB, type DBSchema } from 'idb';
 import { MOTIFS } from './motifs';
+import { QUALITY_BANDS } from './playerQuality';
 import { inspectBook } from './polyglot';
-import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type BotTuning, type TournamentState, type UserProfile } from './types';
+import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type BotTuning, type QualityBand, type QualityProfile, type TournamentState, type UserProfile } from './types';
 import { normalizeUser } from './identity';
 
 interface StudioDB extends DBSchema {
@@ -66,6 +67,11 @@ export function normalizeBot(bot: BotProfile): BotProfile {
   tuning.sfPreference = Number.isFinite(tuning.sfPreference) ? Math.min(100, Math.max(0, tuning.sfPreference)) : DEFAULT_TUNING.sfPreference;
   tuning.attackAwareness = Number.isFinite(tuning.attackAwareness) ? Math.min(100, Math.max(0, tuning.attackAwareness)) : DEFAULT_TUNING.attackAwareness;
   tuning.tacticalDepth = Number.isFinite(tuning.tacticalDepth) ? Math.min(MAX_TACTICAL_DEPTH, Math.max(1, Math.round(tuning.tacticalDepth))) : DEFAULT_TUNING.tacticalDepth;
+  const qualityKeys: (keyof BotTuning)[] = ['qualityFidelity', 'qualityShift', 'blunderFidelity'];
+  for (const key of qualityKeys) {
+    const value = tuning[key];
+    tuning[key] = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : DEFAULT_TUNING[key] as number;
+  }
   const curve: (keyof BotTuning)[] = ['breadthEarly', 'breadthMidEarly', 'breadthMidLate', 'breadthLate'];
   // One flat breadth (the pre-curve setting) becomes a flat search-ply curve; it no longer varies by game phase.
   const legacyBreadth = Number.isFinite(tuning.tacticalBreadth) ? Math.min(100, Math.max(0, tuning.tacticalBreadth)) : DEFAULT_TUNING.tacticalBreadth;
@@ -74,8 +80,59 @@ export function normalizeBot(bot: BotProfile): BotProfile {
     tuning[key] = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : legacyBreadth;
   }
   tuning.tacticalBreadth = Math.round(curve.reduce((sum, key) => sum + (tuning[key] as number), 0) / curve.length);
-  return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning };
+  const quality = normalizeQuality(bot.quality);
+  return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning, quality };
 }
+
+/**
+ * A measured quality profile outlives the code that produced it, so it is validated on load: bands must
+ * be finite and non-negative, and the shares are re-normalized rather than trusted.
+ */
+export function normalizeQuality(input: QualityProfile | undefined): QualityProfile | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const numbers = (source: unknown): Record<QualityBand, number> | null => {
+    if (!source || typeof source !== 'object') return null;
+    const out = {} as Record<QualityBand, number>;
+    for (const band of QUALITY_BANDS) {
+      const value = (source as Record<string, unknown>)[band];
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+      out[band] = value;
+    }
+    return out;
+  };
+  const shares = numbers(input.shares);
+  const counts = numbers(input.counts) ?? { top: 0, within5: 0, within10: 0, within15: 0, blunder: 0 };
+  if (!shares) return undefined;
+  const total = QUALITY_BANDS.reduce((sum, band) => sum + shares[band], 0);
+  if (!(total > 0)) return undefined;
+  for (const band of QUALITY_BANDS) shares[band] /= total;
+  const rankLoss = Array.isArray(input.rankLoss)
+    ? input.rankLoss.filter((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0).slice(0, 24)
+    : [];
+  const phases = { opening: shares, middlegame: shares, endgame: shares } as QualityProfile['byPhase'];
+  for (const phase of ['opening', 'middlegame', 'endgame'] as const) {
+    const parsed = numbers(input.byPhase?.[phase]);
+    if (parsed) {
+      const phaseTotal = QUALITY_BANDS.reduce((sum, band) => sum + parsed[band], 0);
+      if (phaseTotal > 0) { for (const band of QUALITY_BANDS) parsed[band] /= phaseTotal; phases[phase] = parsed; }
+    }
+  }
+  return {
+    ranAt: typeof input.ranAt === 'string' ? input.ranAt : new Date(0).toISOString(),
+    depth: Number.isFinite(input.depth) ? input.depth : 0,
+    lines: Number.isFinite(input.lines) ? input.lines : 0,
+    positions: Number.isFinite(input.positions) ? Math.max(0, input.positions) : 0,
+    counts,
+    shares,
+    meanLoss: Number.isFinite(input.meanLoss) ? Math.max(0, input.meanLoss) : 0,
+    exactTop: Number.isFinite(input.exactTop) ? Math.min(1, Math.max(0, input.exactTop)) : 0,
+    outsideLines: Number.isFinite(input.outsideLines) ? Math.min(1, Math.max(0, input.outsideLines)) : 0,
+    rankLoss,
+    outsideLoss: Number.isFinite(input.outsideLoss) ? Math.max(0, input.outsideLoss) : 25,
+    byPhase: phases,
+  };
+}
+
 
 export async function loadWorkspace() {
   const db = await database();

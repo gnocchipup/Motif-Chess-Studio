@@ -30,7 +30,9 @@ import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_TACTICAL_DEPTH,
 import { findPremoveMove, type Premove } from './lib/premove';
 import type { PendingHumanGame } from './hooks/useRunners';
 import { botUsername, rateFullGame, validUsername } from './lib/identity';
-import { collectSfFitSamples, fitSfSliders, FIT_DEPTH } from './lib/sfFit';
+import { buildSfFitSamples, fitSfSliders } from './lib/sfFit';
+import { QUALITY_BAND_LABEL, QUALITY_BANDS, summarizeQuality } from './lib/playerQuality';
+import { collectQualitySamples, QUALITY_DEPTH, QUALITY_LINES } from './lib/qualityAssess';
 import { PUZZLES, PUZZLE_SOURCE, runPuzzleSuite } from './lib/puzzleSuite';
 import { breadthAnchorPlies, breadthAtPly } from './lib/tactics';
 
@@ -952,12 +954,30 @@ export default function App() {
       setDraft((current) => current ? { ...current, motifWeights: profile.weights, motifStats: profile.stats, gamesAnalyzed: matchingGames, samplesAnalyzed: samples.length, source: sourceLabel || 'PGN upload' } : current);
       const engine = engineRef.current;
       if (engine && stateRef.current !== 'playing') {
-        setBuilderBusy('Matching Stockfish ranks'); setBuilderProgress(70);
-        try { await engine.start(); } catch { /* engine unavailable: keep the current SF sliders */ }
-        if (engine.status === 'ready') {
-          const fitSamples = await collectSfFitSamples(samples, profile.weights, engine, (done) => setBuilderProgress(70 + Math.round(done / samples.length * 30)), () => false);
-          const fit = fitSfSliders(fitSamples);
-          if (fit) setDraft((current) => current ? { ...current, tuning: { ...current.tuning, ...fit.params }, sfFit: { ranAt: new Date().toISOString(), depth: FIT_DEPTH, ...fit.report } } : current);
+        setBuilderBusy('Measuring Stockfish win% bands'); setBuilderProgress(70);
+        // One scored MultiPV sweep feeds both reports: the move-quality bands and the Stockfish fit.
+        const analyzer = new PostGameAnalyzer();
+        try {
+          const qualitySamples = await collectQualitySamples(
+            samples, analyzer,
+            (done, total) => setBuilderProgress(70 + Math.round(done / Math.max(1, total) * 28)),
+            () => false,
+          );
+          const quality = summarizeQuality(qualitySamples, { depth: QUALITY_DEPTH, lines: QUALITY_LINES });
+          const fit = fitSfSliders(buildSfFitSamples(qualitySamples, profile.weights));
+          if (quality.positions > 0) {
+            setDraft((current) => current ? {
+              ...current,
+              quality,
+              tuning: fit ? { ...current.tuning, ...fit.params } : current.tuning,
+              sfFit: fit ? { ranAt: new Date().toISOString(), depth: QUALITY_DEPTH, ...fit.report } : current.sfFit,
+            } : current);
+          }
+        } catch {
+          // Assessment is optional: the motif profile still saves if the engine cannot run.
+        } finally {
+          analyzer.dispose();
+          setBuilderProgress(100);
         }
       }
       showNotice(`Profiled ${samples.length} of ${available} positions from ${matchingGames} games${parsed.skipped ? ` (${parsed.skipped} skipped)` : ''}. Save the bot to keep it.`);
@@ -979,7 +999,8 @@ export default function App() {
       setParsedGames(games);
       const { samples } = samplePlayerPositions(games, targetPlayer, Math.max(10, Math.min(500, calibCount)));
       const book = books.find((item) => item.id === draft.bookId);
-      const report = await runCalibration(samples, draft, book, engine, setCalibProgress, () => calibCancelRef.current);
+      analyzerRef.current ??= new PostGameAnalyzer();
+      const report = await runCalibration(samples, draft, book, engine, setCalibProgress, () => calibCancelRef.current, analyzerRef.current);
       setDraft((current) => current ? { ...current, calibration: report } : current);
       showNotice(`Calibration finished on ${report.positions} positions. Save the bot to keep the report.`);
     } catch (error) {
@@ -1608,13 +1629,27 @@ export default function App() {
                       <div className="analyze-row"><label className="form-field"><span>TARGET PLAYER IN PGN</span><input value={targetPlayer} onChange={(event) => setTargetPlayer(event.target.value)} placeholder="Exact White / Black header name" /></label><label className="form-field sample-field"><span>RANDOM SAMPLES (X)</span><input type="number" min="1" max="1000" value={sampleCount} onChange={(event) => setSampleCount(Number(event.target.value))} /></label><button type="button" className="secondary-button analyze-button" onClick={analyzePgn} disabled={!!builderBusy || !rawPgn}>{builderBusy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={17} />}{builderBusy || 'Analyze motifs'}</button></div>
                       {builderBusy && <div className="progress-track"><span style={{ width: `${builderProgress}%` }} /></div>}
                       {draft && (draft.samplesAnalyzed > 0 || bots.some((bot) => bot.id === draft.id)) && <MotifBars bot={draft} expanded={showAllMotifs} onExpand={() => setShowAllMotifs((value) => !value)} />}
+                      {draft?.quality && (
+                        <div className="sf-fit-card">
+                          <div className="motif-results-header"><span>MOVE QUALITY (LICHESS WIN%)</span><span>{draft.quality.positions} positions · SF depth {draft.quality.depth}</span></div>
+                          <div className="calib-stats">
+                            {QUALITY_BANDS.map((band) => (
+                              <div key={band}>
+                                <strong>{Math.round(draft.quality!.shares[band] * 100)}%</strong>
+                                <span>{QUALITY_BAND_LABEL[band]}</span>
+                              </div>
+                            ))}
+                          </div>
+                          <p className="calib-meta">Average {draft.quality.meanLoss.toFixed(1)}% win given up per move · {Math.round(draft.quality.exactTop * 100)}% matched Stockfish's first choice · {Math.round(draft.quality.outsideLines * 100)}% fell outside its top {draft.quality.lines}. Endgame mix {QUALITY_BANDS.map((band) => Math.round(draft.quality!.byPhase.endgame[band] * 100)).join(' / ')}. The bot draws from this mix instead of following Stockfish rank for rank.</p>
+                        </div>
+                      )}
                       {draft?.sfFit && (
                         <div className="sf-fit-card">
                           <div className="motif-results-header"><span>STOCKFISH FIT</span><span>{draft.sfFit.positions} positions · depth {draft.sfFit.depth}</span></div>
                           <div className="calib-stats">
                             <div><strong>{Math.round(draft.sfFit.top1 * 100)}%</strong><span>Player = SF #1</span></div>
                             <div><strong>{Math.round(draft.sfFit.top3 * 100)}%</strong><span>Within SF top 3</span></div>
-                            <div><strong>{Math.round(draft.sfFit.outsideTop * 100)}%</strong><span>Outside top 8</span></div>
+                            <div><strong>{Math.round(draft.sfFit.outsideTop * 100)}%</strong><span>Outside the list</span></div>
                             <div><strong>{draft.sfFit.avgRank.toFixed(1)}</strong><span>Avg SF rank</span></div>
                           </div>
                           <p className="calib-meta">Best fit set Motif vs SF to {100 - draft.sfFit.sfPreference} / {draft.sfFit.sfPreference}, SF filter to {draft.sfFit.candidateFilter}% and motif randomness to {draft.sfFit.randomness}%. Move the sliders to override.</p>
@@ -1637,6 +1672,9 @@ export default function App() {
                             <Slider label="Candidate filter" value={draft.tuning.candidateFilter} max={90} hint="Percent of lower-ranked candidates removed before motif scoring." onChange={(value) => updateTuning('candidateFilter', value)} />
                             <Slider label="Motif vs Stockfish" value={draft.tuning.sfPreference} display={`Motif ${100 - draft.tuning.sfPreference} · SF ${draft.tuning.sfPreference}`} hint="0 trusts learned motifs; 100 trusts Stockfish's ranking. Your PGN games set this from how closely you matched Stockfish." onChange={(value) => updateTuning('sfPreference', value)} />
                             <Slider label="Motif randomness" value={draft.tuning.randomness} hint="How freely the bot samples among tactically sound motif choices." onChange={(value) => updateTuning('randomness', value)} />
+                            <Slider label="Quality fidelity" value={draft.tuning.qualityFidelity} display={`${draft.tuning.qualityFidelity}%`} hint="How strictly the bot copies the player's measured mix of best, loose and bad moves. 0 keeps only their best moves; 100 reproduces the measured mix. Needs analyzed games." onChange={(value) => updateTuning('qualityFidelity', value)} />
+                            <Slider label="Play better than them" value={draft.tuning.qualityShift} display={`${draft.tuning.qualityShift}%`} hint="Tilts the measured mix toward their best moves. 50 is neutral; higher keeps their style but makes fewer errors." onChange={(value) => updateTuning('qualityShift', value)} />
+                            <Slider label="Blunder realism" value={draft.tuning.blunderFidelity} display={`${draft.tuning.blunderFidelity}%`} hint="How often a real slip worse than -15% win is allowed. Near-misses are far likelier than collapses, and a short clock makes them more likely. 0 never blunders." onChange={(value) => updateTuning('blunderFidelity', value)} />
                           </div>
                           <h3 className="eyebrow tactical-label">TACTICAL SEARCH</h3>
                           <p className="tactical-note">The breadth curve shapes the search tree, not the game phase: the four values set how many candidate moves survive at the root, mid-search and the horizon of the configured depth (1-11 plies). Checks, forced evasions, promotions and material-winning captures always survive this pruning.</p>
@@ -1690,6 +1728,23 @@ export default function App() {
                               ['Bot hangs', draft.calibration.botHangRate],
                             ].map(([label, value]) => <div key={label as string}><strong>{Math.round((value as number) * 100)}%</strong><span>{label}</span></div>)}
                           </div>
+                          {draft.calibration.playerBands && draft.calibration.botBands && (
+                            <div className="band-compare">
+                              <div className="motif-results-header"><span>MOVE QUALITY MATCH</span><span>distance {Math.round((draft.calibration.bandDistance ?? 0) * 100)}%</span></div>
+                              <p className="calib-meta">Player</p>
+                              <div className="calib-stats">
+                                {QUALITY_BANDS.map((band) => (
+                                  <div key={band}><strong>{Math.round(draft.calibration!.playerBands![band] * 100)}%</strong><span>{QUALITY_BAND_LABEL[band]}</span></div>
+                                ))}
+                              </div>
+                              <p className="calib-meta">Bot</p>
+                              <div className="calib-stats">
+                                {QUALITY_BANDS.map((band) => (
+                                  <div key={band}><strong>{Math.round(draft.calibration!.botBands![band] * 100)}%</strong><span>{QUALITY_BAND_LABEL[band]}</span></div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                           <ul className="calib-suggestions">{draft.calibration.suggestions.map((tip) => <li key={tip}><Info size={14} />{tip}</li>)}</ul>
                           <div className="calib-meta">{draft.calibration.positions} positions / {draft.calibration.bookMoves} answered from book / {new Date(draft.calibration.ranAt).toLocaleString()}</div>
                           <button type="button" className="subtle-link" onClick={() => setShowCalibRows((value) => !value)}>{showCalibRows ? 'Hide positions' : 'Show each position'} <ArrowRight size={14} /></button>
