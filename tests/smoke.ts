@@ -146,7 +146,17 @@ async function main() {
   assert.ok(peak <= 2, 'never holds more engines than the pool allows');
 
   // ---- headless game runner with a stand-in engine (first legal moves in order)
-  const fakeEngine = { search: async (fen: string) => new Chess(fen).moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`) } as unknown as BrowserEngine;
+  // `searchScored` returns equal scores, so grading stays off and the rank order is the only signal —
+  // the same behaviour these checks had before the scored pass existed.
+  const fakeEngine = {
+    search: async (fen: string) => new Chess(fen).moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`),
+    searchScored: async (fen: string) => {
+      const lines = new Chess(fen).moves({ verbose: true }).map((m, rank) => ({
+        uci: `${m.from}${m.to}${m.promotion || ''}`, rank, whiteCp: 0, whiteMate: null,
+      }));
+      return { best: lines[0]?.uci ?? null, lines, complete: true };
+    },
+  } as unknown as BrowserEngine;
   const botSide = (name: string): Side => ({ kind: 'bot', bot: { ...bots[0], id: name, name } });
   const hooks = { isStopped: () => false, waitIfPaused: async () => {} };
   const game = await playGame({ white: botSide('One'), black: botSide('Two'), books: [book], control: { primary: { minutes: 1, increment: 1, moves: 10 }, secondary: { minutes: 1, increment: 1, moves: 'G' } }, engine: fakeEngine, searchCapMs: 100, maxMoves: 14, headers: { Event: 'Test' }, ...hooks });

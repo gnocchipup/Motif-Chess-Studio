@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { decideBotMove } from '../src/lib/bot';
 import type { BrowserEngine } from '../src/lib/engine';
 import { exportWorkspace, importWorkspace, starterBots } from '../src/lib/storage';
-import { computeSearchBudget, runSelectiveTacticalSearch } from '../src/lib/tactics';
+import { computeSearchBudget, measuredLossLookup, runSelectiveTacticalSearch } from '../src/lib/tactics';
 import { DEFAULT_TUNING, DEFAULT_USER, MAX_TACTICAL_DEPTH, type QualityProfile } from '../src/lib/types';
 
 const [original] = starterBots('my-book');
@@ -237,7 +237,55 @@ assert.match(
   'the quiet queen escape must be the named refutation, not a phantom capture',
 );
 
-const stalledRanker = { search: () => new Promise<string[]>(() => {}) } as unknown as BrowserEngine;
+// Engine scores measure what the rank curve cannot. Stockfish 19 at depth 18 on this position:
+// Qxh5 +397, Bb4 +41, Rxf6 -111, Rf4 -467 cp — the rank curve reads "fourth best ≈ 5 win%", the scores
+// read a lost game.
+const qxh5Scores = new Map([
+  ['d1h5', { whiteCp: 397, whiteMate: null }],
+  ['d2b4', { whiteCp: 41, whiteMate: null }],
+  ['f1f6', { whiteCp: -111, whiteMate: null }],
+  ['f1f4', { whiteCp: -467, whiteMate: null }],
+]);
+const scoreLoss = measuredLossLookup(qxh5Scores, 1);
+assert.equal(scoreLoss('d1h5'), 0, 'the engine best costs nothing');
+assert.ok((scoreLoss('f1f4') ?? 0) > 30, `Rf4 must be graded a blunder, got ${scoreLoss('f1f4')}`);
+assert.ok((scoreLoss('f1f6') ?? 0) > 5, `Rxf6 must at least leave the top band, got ${scoreLoss('f1f6')}`);
+assert.equal(scoreLoss('a2a3'), undefined, 'moves the engine did not score carry no measurement');
+assert.equal(
+  measuredLossLookup(new Map([['a2a3', { whiteCp: 10, whiteMate: null }], ['a2a4', { whiteCp: 30, whiteMate: null }]]), 1)('a2a4'),
+  undefined,
+  'scores inside the noise floor are not a measurement',
+);
+assert.equal(
+  measuredLossLookup(new Map([['a2a3', { whiteCp: 900, whiteMate: 3 }], ['a2a4', { whiteCp: -900, whiteMate: -3 }]]), 1)('a2a4'),
+  100,
+  'a mate line is a full swing',
+);
+
+// A measured profile, so the band path (which has the guard reach) grades the engine's numbers.
+const mixedShares = { top: 0.45, within5: 0.25, within10: 0.13, within15: 0.08, blunder: 0.09 };
+const mixedProfile: QualityProfile = {
+  ...blunderOnlyProfile,
+  counts: { top: 90, within5: 50, within10: 26, within15: 16, blunder: 18 },
+  shares: mixedShares,
+  byPhase: { opening: mixedShares, middlegame: mixedShares, endgame: mixedShares },
+};
+
+// The measured loss gates the choice: told that only the rook grab is good, the bot must stop playing the
+// recapture even though its own search prefers it.
+const engineSaysRxf6 = new Map([
+  ['f1f6', { whiteCp: 500, whiteMate: null }],
+  ['d1h5', { whiteCp: -500, whiteMate: null }],
+]);
+const measuredGate = await runSelectiveTacticalSearch(new Chess('r4k2/5pp1/p4b2/1p5r/3Pq3/1P2P2P/P2B2P1/3Q1RK1 w - - 0 28'), [], { ...endgameBot, quality: mixedProfile }, {
+  deterministic: true, budgetMs: 2500, remainingClockMs: 60000, scores: engineSaysRxf6,
+});
+assert.notEqual(measuredGate.chosen.san, 'Qxh5', `a measured loss must gate the choice (chose ${measuredGate.chosen.san})`);
+assert.equal(measuredGate.variations.find((variation) => variation.san === 'Qxh5')?.safety.safe, false,
+  'an engine-graded loss is reported as unsafe');
+assert.equal(measuredGate.chosen.san, 'Rxf6', 'the engine-graded best move wins even against our own score');
+
+const stalledRanker = { search: () => new Promise<string[]>(() => {}), searchScored: () => new Promise<never>(() => {}) } as unknown as BrowserEngine;
 const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });
 assert.ok(performance.now() - started < 1400);

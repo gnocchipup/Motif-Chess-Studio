@@ -1,8 +1,33 @@
+type StoredLine = { depth: number; move: string; cp?: number; mate?: number | null };
+
 type SearchRequest = {
   resolve: (moves: string[]) => void;
+  /** Set instead of `resolve` by `searchScored`; receives the MultiPV lines with their scores. */
+  resolveScored?: (result: ScoredSearchResult) => void;
   reject: (error: Error) => void;
-  lines: Map<number, { depth: number; move: string }>;
+  lines: Map<number, StoredLine>;
   timeout: number;
+  /** MultiPV scores are read only when the caller asked for them; `search()` stays move-only. */
+  wantScores: boolean;
+  /** Side to move in the searched position, used to flip UCI scores to White's point of view. */
+  turn: 'w' | 'b';
+};
+
+const turnOf = (fen: string): 'w' | 'b' => (fen.trim().split(/\s+/)[1] === 'b' ? 'b' : 'w');
+
+/**
+ * One MultiPV line with its engine score. `whiteCp`/`whiteMate` are already converted from the engine's
+ * side-to-move convention to White's point of view, so callers never deal with the sign.
+ */
+export type ScoredLine = { uci: string; rank: number; whiteCp: number; whiteMate: number | null };
+
+export type ScoredSearchResult = {
+  /** Best move as the engine reported it, even when no PV line survived. */
+  best: string | null;
+  /** One entry per MultiPV rank, best first. */
+  lines: ScoredLine[];
+  /** False when the pass was cut short by its own watchdog, so the list may be partial. */
+  complete: boolean;
 };
 
 import liteEngineJsUrl from 'stockfish/bin/stockfish-19-lite-single.js?url';
@@ -140,22 +165,58 @@ export class BrowserEngine {
     const request = this.request;
     if (!request) return;
     if (line.startsWith('info ') && line.includes(' pv ')) {
-      // Only the PV move and rank are used. Centipawn/mate scores are never parsed.
+      // The PV move and its rank are always read. Scores are read only for `searchScored`, whose callers
+      // use them for grading and pruning; plain `search()` callers stay move-only.
       const rank = Number(line.match(/\bmultipv (\d+)/)?.[1] || 1);
       const depth = Number(line.match(/\bdepth (\d+)/)?.[1] || 0);
       const move = line.match(/\bpv ([a-h][1-8][a-h][1-8][qrbn]?)/)?.[1];
       if (move && (!request.lines.has(rank) || request.lines.get(rank)!.depth <= depth)) {
-        request.lines.set(rank, { depth, move });
+        const entry: StoredLine = { depth, move };
+        if (request.wantScores) {
+          // UCI scores are from the side to move; `collectScored` converts them to White's point of view.
+          const cp = line.match(/\bscore cp (-?\d+)/);
+          const mate = line.match(/\bscore mate (-?\d+)/);
+          entry.cp = cp ? Number(cp[1]) : 0;
+          entry.mate = mate ? Number(mate[1]) : null;
+        }
+        request.lines.set(rank, entry);
       }
     }
     if (line.startsWith('bestmove ')) {
       window.clearTimeout(request.timeout);
       this.request = null;
       const best = line.split(' ')[1];
-      const moves = [...request.lines.entries()].sort(([a], [b]) => a - b).map(([, line]) => line.move);
+      const entries = [...request.lines.entries()].sort(([a], [b]) => a - b);
+      if (request.resolveScored) {
+        request.resolveScored(this.collectScored(request, best, true));
+        return;
+      }
+      const moves = entries.map(([, stored]) => stored.move);
       if (UCI_MOVE.test(best) && !moves.includes(best)) moves.unshift(best);
       request.resolve([...new Set(moves.filter((move) => UCI_MOVE.test(move)))]);
     }
+  }
+
+  /**
+   * MultiPV lines with their scores, converted to White's point of view.
+   *
+   * A mate line carries `whiteMate` and a saturated `whiteCp`, so callers can use one code path for
+   * "winning by mate" and "winning by 10 pawns" without special-casing.
+   */
+  private collectScored(request: SearchRequest, best: string | null, complete: boolean): ScoredSearchResult {
+    const sign = request.turn === 'w' ? 1 : -1;
+    const lines: ScoredLine[] = [...request.lines.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([rank, stored]) => {
+        const mate = stored.mate ?? null;
+        return {
+          uci: stored.move,
+          rank: rank - 1,
+          whiteCp: (mate === null ? (stored.cp ?? 0) : mate > 0 ? 10000 : -10000) * sign,
+          whiteMate: mate === null ? null : mate * sign,
+        };
+      });
+    return { best: best && UCI_MOVE.test(best) ? best : null, lines, complete };
   }
 
   async search(fen: string, depth: number, multipv: number, maxTimeMs: number): Promise<string[]> {
@@ -169,7 +230,39 @@ export class BrowserEngine {
           if (this.request?.timeout === timeout) this.fail(new Error('Stockfish did not finish its search.'));
         }, 1800);
       }, duration + 5000);
-      this.request = { resolve, reject, lines: new Map(), timeout };
+      this.request = { resolve, reject, lines: new Map(), timeout, wantScores: false, turn: turnOf(fen) };
+      this.worker!.postMessage(`setoption name MultiPV value ${Math.max(1, Math.min(32, multipv))}`);
+      this.worker!.postMessage(`position fen ${fen}`);
+      this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}`);
+    });
+  }
+
+  /**
+   * Same search, with the MultiPV scores attached. Used by the bot's decision pass: the rank order picks
+   * the candidate list, the scores grade how much each move costs (and let the root skip moves that are
+   * already lost). A watchdog that fires with lines collected resolves them as `complete: false` instead
+   * of throwing a whole pass away — the ranking is still worth more than nothing.
+   */
+  async searchScored(fen: string, depth: number, multipv: number, maxTimeMs: number): Promise<ScoredSearchResult> {
+    await this.start();
+    if (!this.worker || this.request) throw new Error('Stockfish is busy.');
+    return new Promise<ScoredSearchResult>((resolve, reject) => {
+      const duration = Math.max(150, Math.round(maxTimeMs));
+      const timeout = window.setTimeout(() => {
+        this.worker?.postMessage('stop');
+        window.setTimeout(() => {
+          const request = this.request;
+          if (!request || request.timeout !== timeout) return;
+          window.clearTimeout(request.timeout);
+          this.request = null;
+          if (request.resolveScored && request.lines.size) {
+            request.resolveScored(this.collectScored(request, null, false));
+            return;
+          }
+          this.fail(new Error('Stockfish did not finish its search.'));
+        }, 1800);
+      }, duration + 5000);
+      this.request = { resolve: () => {}, resolveScored: resolve, reject, lines: new Map(), timeout, wantScores: true, turn: turnOf(fen) };
       this.worker!.postMessage(`setoption name MultiPV value ${Math.max(1, Math.min(32, multipv))}`);
       this.worker!.postMessage(`position fen ${fen}`);
       this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}`);

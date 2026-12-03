@@ -30,6 +30,11 @@ export type BandCandidate = {
    * piece). 0 when the search found nothing forced, not a claim that the move is safe.
    */
   materialLoss?: number;
+  /**
+   * Win% this move gives up according to the engine's own MultiPV scores, measured against the same
+   * Lichess curve the profile was built with. Undefined when no engine pass ran.
+   */
+  sfLoss?: number;
 };
 
 export type BandOptions = {
@@ -62,17 +67,28 @@ export function searchWinLoss(best: number, score: number): number {
 }
 
 /**
- * Estimate the win% cost of a candidate. Our own search supplies the score; the measured rank curve
- * supplies Stockfish's view without reading a single engine score at play time.
+ * Estimate the win% cost of a candidate. Three sources, in order of trust:
+ *
+ * 1. `sfLoss` — the engine's own cp values, measured with the same Lichess curve the profile was built
+ *    with. It replaces the rank→loss curve, which is only an average: it reads "third best ≈ 3 win%"
+ *    even in a position where the third best move loses a rook.
+ * 2. The profile's measured rank → loss curve, blended with our own search score.
+ * 3. Our own search score alone (no profile, or a move outside the engine's list).
+ *
+ * Our own search is the noisier estimator, so it may raise an estimate but never lower a measured one.
  */
 export function candidateLoss(
   candidate: BandCandidate, bestScore: number, profile: QualityProfile | undefined,
   sfShare: number, phase: Phase,
 ): number {
   const ownLoss = searchWinLoss(bestScore, candidate.score);
+  const weight = clamp(sfShare, 0, 1);
+  if (candidate.sfLoss !== undefined) {
+    const measured = Math.max(0, candidate.sfLoss);
+    return Math.max(0, Math.max(measured, weight * measured + (1 - weight) * ownLoss));
+  }
   if (!profile || candidate.rank === undefined) return ownLoss;
   const rankLoss = rankLossOf(profile, candidate.rank);
-  const weight = clamp(sfShare, 0, 1);
   // A rank→loss curve is a global average, so it compresses the huge swings of an endgame (a win and
   // a draw are often just rank #1 vs #2). Averaging it with our own search used to dilute a confident
   // result — a win we saw clearly could be re-graded as a small loss by a compressed rank curve. In an

@@ -232,7 +232,31 @@ async function main() {
     assert.equal(sharpChoice[choice.index].uci, 'best', 'a full guard keeps every candidate inside its reach out of play');
   }
 
-  // ---- Persisted data is validated: bad shares are dropped, out-of-range sliders are clamped.
+  // ---- Engine-measured loss (the scored MultiPV pass): a real measurement replaces the rank curve.
+  const measuredBlunder: BandCandidate = { uci: 'rf4', score: 3, style: 6, rank: 1, allowsMate: false, examined: true, sfLoss: 40 };
+  assert.equal(candidateLoss(measuredBlunder, 3.2, measured, 0.9, 'middlegame'), 40,
+    'a measured loss is not diluted by our own optimistic score');
+  assert.equal(bandForLoss(candidateLoss(measuredBlunder, 3.2, measured, 0.9, 'middlegame')), 'blunder');
+  const measuredFree: BandCandidate = { ...measuredBlunder, sfLoss: 0 };
+  assert.ok(candidateLoss(measuredFree, 3.2, measured, 0.9, 'middlegame') < 2,
+    'a move the engine scores as best stays cheap even if our search dislikes it a little');
+  const measuredAndHated: BandCandidate = { ...measuredBlunder, sfLoss: 1, score: -4 };
+  assert.ok(candidateLoss(measuredAndHated, 3.2, measured, 0.9, 'middlegame') > 2,
+    'our own search may raise a measured estimate');
+  // The sampler honours the guard reach: a measured 40 win% loss is unreachable at the default guard.
+  const guardedCandidates: BandCandidate[] = [
+    { uci: 'fine', score: 0, style: 0, rank: 0, allowsMate: false, examined: true, sfLoss: 0 },
+    measuredBlunder,
+  ];
+  const guardedRng = lcg(11);
+  for (let trial = 0; trial < 200; trial++) {
+    const choice = chooseBandCandidate(guardedCandidates, {
+      profile: blunderOnlyMix, tuning: DEFAULT_TUNING, phase: 'middlegame',
+      timePressure: 1, complexity: 1, randomness: 1, rng: guardedRng,
+    });
+    assert.equal(guardedCandidates[choice.index].uci, 'fine', 'a measured 40 win% loss is never played');
+  }
+
   const fixed = normalizeQuality({ ...measured, shares: { top: 2, within5: 2, within10: 0, within15: 0, blunder: 0 } })!;
   assert.ok(Math.abs(fixed.shares.top - 0.5) < 1e-9, 'shares are re-normalized on load');
   assert.equal(normalizeQuality({ ...measured, shares: { top: 'x' } as never }), undefined);

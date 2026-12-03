@@ -19,18 +19,45 @@ export type DecideOptions = {
   deterministic?: boolean;
 };
 
-async function rankWithin(engine: BrowserEngine, fen: string, depth: number, count: number, budget: number, shouldAbort?: () => boolean) {
+/** One MultiPV line of the engine pass, used to grade and prune the candidate list. */
+export type EngineScore = { whiteCp: number; whiteMate: number | null };
+
+type EnginePass = {
+  /** Ranked MultiPV order, best first. */
+  moves: string[];
+  /** White-POV score per move, when the pass returned any. */
+  scores: Map<string, EngineScore>;
+  /** False when the pass was cut short (partial list, or none at all). */
+  complete: boolean;
+};
+
+const EMPTY_PASS: EnginePass = { moves: [], scores: new Map(), complete: false };
+
+/**
+ * The engine pass that decides *which* moves are considered and *how much each one costs*.
+ *
+ * Scores are the point: a rank alone can only say "third best", which the measured rank→loss curve reads
+ * as a ~3 win% slip, while in a sharp position the third best move can lose the game. The cp values are
+ * graded against the same Lichess win% curve the profile was measured with.
+ */
+async function rankWithin(engine: BrowserEngine, fen: string, depth: number, count: number, budget: number, shouldAbort?: () => boolean): Promise<EnginePass> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
   try {
     // A cold or busy engine cannot hold up the local search or use up the player's clock.
     return await Promise.race([
-      engine.search(fen, depth, count, Math.max(150, Math.round(budget - 24))),
-      new Promise<string[]>((resolve, reject) => {
+      engine.searchScored(fen, depth, count, Math.max(150, Math.round(budget - 24))).then((result) => {
+        const scores = new Map(result.lines.map((line) => [line.uci, { whiteCp: line.whiteCp, whiteMate: line.whiteMate }]));
+        const moves = result.lines.map((line) => line.uci);
+        // A `bestmove` with no surviving PV line still tells us the move; it just carries no score.
+        if (result.best && !moves.includes(result.best)) moves.unshift(result.best);
+        return { moves, scores, complete: result.complete && moves.length > 0 } as EnginePass;
+      }),
+      new Promise<EnginePass>((resolve, reject) => {
         // Stop the worker so it is free for the next move: abandoning the promise used to leave the
         // engine "busy", which silently dropped every later rank pass in the game (and with it the
         // only memory of Stockfish's order).
-        timer = setTimeout(() => { engine.stop?.(); resolve([]); }, budget);
+        timer = setTimeout(() => { engine.stop?.(); resolve(EMPTY_PASS); }, budget);
         if (shouldAbort) poll = setInterval(() => { if (shouldAbort()) reject(new Error('Search cancelled.')); }, 22);
       }),
     ]);
@@ -65,12 +92,15 @@ export async function decideBotMove(
   const remaining = options.remainingClockMs ?? Infinity;
   const total = Math.max(0, Math.min(Number.isFinite(searchMs) ? searchMs : 0, remaining - 35));
   const deep = (bot.tuning.tacticalDepth ?? DEFAULT_TUNING.tacticalDepth) >= 6;
-  const sfBudget = Math.min(450, total * (deep ? .24 : .44));
-  let ranking: string[] = [];
+  // The pass is scored now, so it is worth more than a rank list and gets a bigger slice of the clock.
+  // Its depth floor is 12: below that the cp values are too noisy to grade a move against.
+  const passDepth = Math.max(12, Math.round(bot.tuning.depth ?? DEFAULT_TUNING.depth));
+  const sfBudget = Math.min(900, total * (deep ? .32 : .5));
+  let pass = EMPTY_PASS;
   let engineOk = !!engine;
   if (engine && sfBudget >= 175 && legal.length > 1 && !legal.some((move) => move.san.endsWith('#')) && !options.shouldAbort?.()) {
     try {
-      ranking = await rankWithin(engine, board.fen(), bot.tuning.depth, Math.min(legal.length, 18), sfBudget, options.shouldAbort);
+      pass = await rankWithin(engine, board.fen(), passDepth, Math.min(legal.length, 18), sfBudget, options.shouldAbort);
     } catch (error) {
       if (error instanceof Error && error.message === 'Search cancelled.') throw error;
       engineOk = false;
@@ -78,6 +108,7 @@ export async function decideBotMove(
   }
   if (options.shouldAbort?.()) throw new Error('Search cancelled.');
 
+  const ranking = pass.moves;
   const ranks = new Map(ranking.map((move, index) => [move, index]));
   const ordered = ranking.length
     ? [...legal].sort((a, b) => (ranks.get(uci(a)) ?? 999) - (ranks.get(uci(b)) ?? 999))
@@ -102,6 +133,7 @@ export async function decideBotMove(
       remainingClockMs: options.remainingClockMs === undefined ? undefined : Math.max(0, options.remainingClockMs - elapsed),
       previousMove: previous,
       ranks,
+      scores: pass.scores,
       shouldAbort: options.shouldAbort,
       deterministic: options.deterministic,
     },

@@ -2,8 +2,9 @@ import { Chess, type Move } from 'chess.js';
 import { Board, ensureZobristLoaded, NULL_MOVE_WORD, unpackMove } from 'gigachess/core';
 import { hangingValues, MOTIFS, moveSalience } from './motifs';
 import { phaseOf, QUALITY_BAND_LABEL, timePressureOf, type Phase } from './playerQuality';
-import { chooseBandCandidate, forcingComplexity, type BandCandidate } from './selection';
+import { blunderReach, chooseBandCandidate, forcingComplexity, type BandCandidate } from './selection';
 import { attackPotential, isAttackedBy, MATERIAL, tacticalStatic } from './tacticalGeometry';
+import { moverWinPercent } from './winPercent';
 import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BotProfile, type QualityBand } from './types';
 
 const MATE = 1000;
@@ -52,9 +53,43 @@ export type TacticalSearchOptions = {
   previousMove?: Move | null;
   legalMoves?: Move[];
   ranks?: Map<string, number>;
+  /**
+   * White-POV engine scores per move from the MultiPV pass. When present they measure each root's cost
+   * directly, instead of inferring it from the rank curve.
+   */
+  scores?: Map<string, { whiteCp: number; whiteMate: number | null }>;
   shouldAbort?: () => boolean;
   deterministic?: boolean;
 };
+
+/** Differences below this are inside the engine's noise floor and are not evidence of a worse move. */
+const SF_CP_NOISE = 40;
+
+/**
+ * Turn engine scores into "win% this move gives up" lookups, measured against the same Lichess curve the
+ * player profile was built with. Mate lines count as a full swing.
+ */
+export function measuredLossLookup(
+  scores: TacticalSearchOptions['scores'],
+  rootColor: number,
+): (uci: string) => number | undefined {
+  if (!scores || scores.size === 0) return () => undefined;
+  const turn = rootColor === 1 ? 'w' : 'b';
+  const entries = [...scores.entries()].map(([uci, line]) => ({ uci, ...line }));
+  const best = entries.reduce((a, b) => (a.whiteCp >= b.whiteCp ? a : b));
+  const win = (line: { whiteCp: number; whiteMate: number | null }) => moverWinPercent(turn, line.whiteCp, line.whiteMate);
+  const bestWin = win(best);
+  const losses = new Map<string, number>();
+  for (const entry of entries) {
+    const mate = entry.whiteMate !== null || best.whiteMate !== null;
+    const withinNoise = !mate && Math.abs(best.whiteCp - entry.whiteCp) < SF_CP_NOISE;
+    losses.set(entry.uci, withinNoise ? 0 : Math.max(0, bestWin - win(entry)));
+  }
+  // Scores that do not discriminate (all equal, or all inside the noise floor) are not a measurement:
+  // grading every move as free would silence our own search instead of informing it.
+  if (Math.max(...losses.values()) <= 0) return () => undefined;
+  return (uci: string) => losses.get(uci);
+}
 
 export type TacticalSearchResult = {
   chosen: Move;
@@ -860,6 +895,10 @@ export async function runSelectiveTacticalSearch(
   completedDepth = Math.max(1, completedDepth);
   const best = Math.max(...examined.map((root) => root.variation.tacticalScore));
   const materialThreshold = 2.55 - guard * 1.15 - defense * .4;
+  // The engine's own scores, when the pass ran, say how much each move actually costs. They are the same
+  // kind of measurement the player profile was built from, so they grade both paths (measured and legacy).
+  const measuredLoss = measuredLossLookup(options.scores, rootColor);
+  const reach = blunderReach(bot.tuning.blunderGuard);
   for (const root of roots) {
     const v = root.variation;
     if (!root.line) continue;
@@ -883,12 +922,16 @@ export async function runSelectiveTacticalSearch(
     // proved loses a piece. Material *at stake* alone is not proof (a defended pawn attacked by an
     // equal piece counts), so the verdict needs both the exposure and the measured swing.
     const materialLoss = !allowsMate && v.safety.hangingLoss >= 2 && swing >= 1.2 ? Math.max(2, v.safety.hangingLoss) : 0;
-    const unsafe = allowsMate || hanging || materialLoss > 0 || swing >= materialThreshold;
+    // A move the engine measured as costing more than the blunder guard reaches is not safe, whatever our
+    // own (noisier) search thought of it.
+    const sfLoss = measuredLoss(v.uci) ?? 0;
+    const unsafe = allowsMate || hanging || materialLoss > 0 || swing >= materialThreshold || sfLoss > reach;
     const replySan = v.pv[1];
     v.safety = {
       safe: !unsafe, hangingLoss: v.safety.hangingLoss, allowsMate, materialLoss, refutationSwing: swing, refutedBy: replySan,
       reason: allowsMate ? `allows mate${replySan ? ` after ${replySan}` : ''}`
         : materialLoss > 0 ? `loses material${replySan ? ` after ${replySan}` : ''}`
+        : sfLoss > reach && swing < materialThreshold ? `costs ${Math.round(sfLoss)}% win`
         : unsafe ? `refuted${replySan ? ` by ${replySan}` : ''}` : undefined,
     };
     if (!inPass) continue;
@@ -931,6 +974,7 @@ export async function runSelectiveTacticalSearch(
       rank: options.ranks?.get(variation.uci),
       allowsMate: variation.safety.allowsMate,
       materialLoss: variation.safety.materialLoss,
+      sfLoss: measuredLoss(variation.uci),
       examined: variation.examined,
     }));
     const choice = chooseBandCandidate(candidates, {
