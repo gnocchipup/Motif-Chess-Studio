@@ -4,7 +4,7 @@ import {
   bandDistance, bandForLoss, mixBandWeights, phaseOf, rankLossOf, summarizeQuality,
   timePressureOf, type QualitySample,
 } from '../src/lib/playerQuality';
-import { candidateLoss, chooseBandCandidate, searchWinLoss, type BandCandidate } from '../src/lib/selection';
+import { blunderReach, candidateLoss, chooseBandCandidate, searchWinLoss, type BandCandidate } from '../src/lib/selection';
 import { normalizeBot, normalizeQuality } from '../src/lib/storage';
 import { tacticalStatic } from '../src/lib/tacticalGeometry';
 import { classifyWinDrop, moverWinPercent, whiteWinPercent } from '../src/lib/winPercent';
@@ -201,6 +201,36 @@ async function main() {
     if (slips[choice.index].uci === 'nearMiss') near += 1;
   }
   assert.ok(near > 400, `near-misses dominate the bad band (${near}/500)`);
+
+  // ---- The blunder guard bounds severity, not just frequency, and a move the search refuted by
+  //      winning material is never played while a materially safe move exists. (The gauntlet's
+  //      29.Kf3?? walked into ...Nxd1+ because the mixture was free to pick any refuted root.)
+  assert.equal(blunderReach(0), 45, 'no guard still refuses a total collapse');
+  assert.equal(blunderReach(100), 15, 'a full guard stops at the blunder line');
+  assert.ok(blunderReach(65) < blunderReach(30) && blunderReach(30) < blunderReach(0), 'a stronger guard reaches less far');
+  const greedyTuning = { ...DEFAULT_TUNING, qualityFidelity: 100, qualityShift: 0, blunderFidelity: 100, blunderGuard: 0 };
+  const blunderOnlyMix = profileWith({ top: 0, within5: 0, within10: 0, within15: 0, blunder: 1 });
+  const sharpChoice: BandCandidate[] = [
+    { uci: 'best', score: 0, style: 0, rank: 0, allowsMate: false, examined: true },
+    { uci: 'hangsRook', score: -5.5, style: 6, rank: 0, allowsMate: false, examined: true, materialLoss: 5 },
+    { uci: 'sloppy', score: -6, style: 0, rank: 9, allowsMate: false, examined: true },
+  ];
+  const greedyRng = lcg(7);
+  for (let trial = 0; trial < 300; trial++) {
+    const choice = chooseBandCandidate(sharpChoice, {
+      profile: blunderOnlyMix, tuning: greedyTuning, phase: 'middlegame',
+      timePressure: 1, complexity: 1, randomness: 1, rng: greedyRng,
+    });
+    assert.notEqual(sharpChoice[choice.index].uci, 'hangsRook',
+      'a move the search proved loses material is never chosen while a safe move exists');
+  }
+  for (let trial = 0; trial < 300; trial++) {
+    const choice = chooseBandCandidate(sharpChoice, {
+      profile: blunderOnlyMix, tuning: { ...greedyTuning, blunderGuard: 100 }, phase: 'middlegame',
+      timePressure: 1, complexity: 1, randomness: 1, rng: greedyRng,
+    });
+    assert.equal(sharpChoice[choice.index].uci, 'best', 'a full guard keeps every candidate inside its reach out of play');
+  }
 
   // ---- Persisted data is validated: bad shares are dropped, out-of-range sliders are clamped.
   const fixed = normalizeQuality({ ...measured, shares: { top: 2, within5: 2, within10: 0, within15: 0, blunder: 0 } })!;

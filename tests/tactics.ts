@@ -4,7 +4,7 @@ import { decideBotMove } from '../src/lib/bot';
 import type { BrowserEngine } from '../src/lib/engine';
 import { exportWorkspace, importWorkspace, starterBots } from '../src/lib/storage';
 import { computeSearchBudget, runSelectiveTacticalSearch } from '../src/lib/tactics';
-import { DEFAULT_TUNING, DEFAULT_USER, MAX_TACTICAL_DEPTH } from '../src/lib/types';
+import { DEFAULT_TUNING, DEFAULT_USER, MAX_TACTICAL_DEPTH, type QualityProfile } from '../src/lib/types';
 
 const [original] = starterBots('my-book');
 const attacker = { ...original, motifWeights: {}, rating: 1675, games_played: 27, tuning: {
@@ -157,9 +157,48 @@ const avoidTempoCheck = await runSelectiveTacticalSearch(
 );
 assert.notEqual(avoidTempoCheck.chosen.san, 'h2+', `a tempo check must not outrank the winning move; chose ${avoidTempoCheck.chosen.san}`);
 
+// The reported gauntlet blunder: 29.Kf3?? walks into ...Nxd1+, winning the d1 rook. The search proves
+// the loss, so the quality mixture must not be able to choose it while 29.Bxe3 (winning the knight) is
+// on the board — even for a bot whose measured mix is nothing but blunders.
+const blunderOnlyProfile: QualityProfile = {
+  ranAt: new Date(0).toISOString(), depth: 12, lines: 10, positions: 200,
+  counts: { top: 0, within5: 0, within10: 0, within15: 0, blunder: 200 },
+  shares: { top: 0, within5: 0, within10: 0, within15: 0, blunder: 1 },
+  meanLoss: 18, exactTop: 0, outsideLines: 0.2,
+  rankLoss: [0, 2, 4.2, 6.6, 9.2, 12.4, 16, 20], outsideLoss: 36,
+  byPhase: {
+    opening: { top: 0, within5: 0, within10: 0, within15: 0, blunder: 1 },
+    middlegame: { top: 0, within5: 0, within10: 0, within15: 0, blunder: 1 },
+    endgame: { top: 0, within5: 0, within10: 0, within15: 0, blunder: 1 },
+  },
+};
+const forkPosition = '8/p3bppp/4k3/4P1P1/4P3/2r1n2P/P5K1/1RBR4 w - - 2 29';
+const reckless = {
+  ...endgameBot,
+  quality: blunderOnlyProfile,
+  tuning: { ...endgameBot.tuning, qualityFidelity: 100, qualityShift: 0, blunderFidelity: 100, blunderGuard: 0 },
+};
+const forkResult = await runSelectiveTacticalSearch(new Chess(forkPosition), [], reckless, {
+  deterministic: true, budgetMs: 2600, remainingClockMs: 90000,
+});
+const kf3Blunder = forkResult.variations.find((variation) => variation.san === 'Kf3');
+assert.ok(kf3Blunder && kf3Blunder.safety.materialLoss >= 2,
+  'the search must record the material verdict for 29.Kf3??');
+assert.match(kf3Blunder.safety.reason ?? '', /(loses material|refuted)/, 'the verdict names the refutation');
+assert.notEqual(forkResult.chosen.san, 'Kf3', 'a proven material blunder is never played while Bxe3 exists');
+assert.equal(forkResult.chosenVariation.safety.materialLoss, 0,
+  `the chosen move must be materially safe; chose ${forkResult.chosen.san}`);
+for (let trial = 0; trial < 12; trial++) {
+  const sampled = await runSelectiveTacticalSearch(new Chess(forkPosition), [], reckless, {
+    budgetMs: 1600, remainingClockMs: 90000,
+  });
+  assert.ok(!['Kf3', 'Kf2'].includes(sampled.chosen.san),
+    `the sampler must never hang the rook; chose ${sampled.chosen.san}`);
+}
+
 const stalledRanker = { search: () => new Promise<string[]>(() => {}) } as unknown as BrowserEngine;
 const started = performance.now();
 const decision = await decideBotMove(quietMate, attacker, undefined, stalledRanker, 1100, null, { deterministic: true, remainingClockMs: 60000 });
 assert.ok(performance.now() - started < 1400);
 assert.ok(decision.tactical?.verifiedMate);
-console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} plies to a verified mate, ${quietDeep.completedDepth} quiet plies (11 cap), endgame conversion (${played.join(' ')}), clock limits and cancellation.`);
+console.log(`Tactical fixtures passed: quiet mate, fork recognition, ${deepResult.completedDepth} plies to a verified mate, ${quietDeep.completedDepth} quiet plies (11 cap), endgame conversion (${played.join(' ')}), gauntlet blunder guard (29.${forkResult.chosen.san} over the Nxd1+ fork), clock limits and cancellation.`);

@@ -1,6 +1,46 @@
 # Active Context
 
-## Current focus (as of 2026-12-03, later session)
+## Current focus (as of 2026-12-04)
+
+**Gauntlet that "only played game 1" + two material blunders in one game.** Both were diagnosed from the
+reported PGN (`mbot_hikaru_v2` vs `mbot_fh2411`, gauntlet, 3+2, clock-following think time) and fixed.
+
+*Why the gauntlet looked dead.* Nothing stalled. With **Bot think time = Time control**, each move's *real*
+search time equals the simulated think time, so a 3+2 game spends about as many real minutes as a human
+one: the reported game's own `[%emt]` tags sum to **325 s (5.4 min)** for 41 moves. Four games therefore
+take ~11 minutes at "Parallel games 2" and ~22 at 1, and the panel only showed counts. Worse, the runner
+had a **whole-game wall-clock cap** (`2×TC + 90 s` = 450 s at 3+2), so a legitimate 70–100 move game could
+be adjudicated as a technical draw. Fixes: `gameStallLimitMs()` in `arena.ts` replaces the cap with a
+**no-move-for-120 s / speedScale** watchdog that every committed move re-arms (`playGame`'s new `onMove`),
+the runner publishes `activePly`, the standings bar reads "2 in play · move 12 · 0 queued", and the panel
+says plainly that clock mode takes a real game's worth of time. Verified by
+`test-artifacts/gauntlet-clock.mjs` (gauntlet, clock mode, 1 hero vs 1 opponent × 4 → live move numbers →
+DONE 4 of 4, 4 review rows).
+
+*Why the hero hung a rook.* The reported moves all came from a band choice, not from a search failure:
+`27.Rxb1` and `29.Kf3??` both sit on moves the selective search had already refuted (`refuted by Rxc3+`,
+`loses material after Nxd1+`). The measured model only hard-excluded **mate**; everything else was reachable
+through the blunder band, and `blunderGuard` was used purely as a *weight*, never as a bound on severity —
+so a 5 % blunder share was a 5 % chance of throwing a piece. Fixes: `selection.ts` gained `blunderReach(guard)`
+(a hard ceiling of `15 + (1−guard)·30` win% loss) and a **material tier** — a candidate whose
+`safety.materialLoss ≥ 2` is never chosen while a materially safe candidate is inside the reach, exactly the
+rule that already applied to mate. `tactics.ts` now records `materialLoss` (material at stake *and* a measured
+swing ≥ 1.2 pawns) and names it in the verdict, and the move note reports the band it was played from
+("played Within −15 % win (−18 % win)"). Two supporting fixes: `thinkTimeMs` floors a recapture's budget at
+0.7 s outside time trouble (the 2 s recapture budget is what made the fork invisible), and `rankWithin` now
+calls the new `BrowserEngine.stop()` when its deadline wins, so an abandoned rank pass no longer leaves the
+worker "busy" and silently strips Stockfish's order from every later move.
+
+Measured with `test-artifacts/blunder-*.ts` (gitignored): Stockfish 19 says Bxe3 #1 and Kf3 −1.93 at every
+depth from 1 to 9, the search scores Kf3 −2.32 vs Bxe3 +0.34 with verdict "loses material after Nxd1+", and
+the band sampler picks Bxe3 in 20/20 runs at the default mixture — but it *did* pick Kf2 (the same hang) once
+in 20 with a 60 %-blunder mixture, and at a 250 ms budget the P27 search itself prefers Rxb1 (score 4.96 vs
+3.95), which is the other half of the story: short budgets and fat blunder mixtures are what reached these
+moves. Regression coverage: `tests/quality.ts` (guard reach monotone, material tier never chosen, full guard
+keeps everything out of reach) and `tests/tactics.ts` (the real FEN, blunder-only profile, deterministic +
+12 stochastic samples must never play Kf3/Kf2).
+
+## Earlier focus (2026-12-03)
 
 **Move-quality (BinProp band) model shipped.** The bot no longer gates on "a percentage of Stockfish
 moves" plus a `1/(1+rank)` decay. It now reproduces the target player's *measured* mix of move quality:
@@ -130,9 +170,13 @@ unaffected; the 2-bot double RR is correctly 2 games.)
    numbers and never mention game phases. The Storage-overflow assertion in that suite fails on this
    machine (987 > 900 px) independently of these changes.
 5. Search speed: killer/history ordering is still the next lever for depth (see `engineComparison.md`).
-6. Material verdict in the blunder-guard reason ("gave up 3.2 pawns") is still not implemented.
+6. ~~Material verdict in the blunder-guard reason~~ — done 2026-12-04: `safety.materialLoss` drives the
+   verdict/reason and the selection tier, and the move note names the band the move was played from.
 7. Per-move notes could show the drawn band ("top −1.2% win"); `TacticalVariation.quality` already
-   carries it.
+   carries it — partially done: non-`top` bands are now in the summary note, `top` is still silent.
+8. **Watch next:** a real 3+2 gauntlet on the clock at 1× still takes ~5–6 min per game (that is the time
+   control working, not a stall). If it feels slow, the levers are Simulation speed and Parallel games, not
+   the clock.
 
 ## Active decisions
 

@@ -197,6 +197,15 @@ export class BrowserEngine {
     if (this.request) this.dispose();
   }
 
+  /**
+   * Ask the current search to stop early. The request stays alive, so its `bestmove` still resolves it
+   * and the engine is immediately usable again — a caller that stopped waiting (the bot's rank pass
+   * has its own deadline) must not leave the worker "busy" for the next move.
+   */
+  stop() {
+    if (this.request) this.worker?.postMessage('stop');
+  }
+
   dispose() {
     this.fail(new Error('Search cancelled.'));
     this.ready = null;

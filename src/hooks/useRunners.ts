@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { Color } from 'chess.js';
-import { arenaPairing, gauntletPairings, playGame, roundRobin, runJobs, scoreOf, waitIfPaused, type Pairing, type RunControl } from '../lib/arena';
+import { arenaPairing, gauntletPairings, gameStallLimitMs, playGame, roundRobin, runJobs, scoreOf, waitIfPaused, type Pairing, type RunControl } from '../lib/arena';
 import { botUsername } from '../lib/identity';
 import { EnginePool } from '../lib/enginePool';
 import { clearTournament, loadTournament, saveTournament } from '../lib/storage';
@@ -53,6 +53,8 @@ export function useTournamentRunner(deps: Deps) {
   const waiterRef = useRef<{ key: string; resolve: (game: PlayedGame | null) => void } | null>(null);
   const [warming, setWarming] = useState(false);
   const [activeGames, setActiveGames] = useState(0);
+  /** Ply of the most recent move across the games in play, so the panel can show a live heartbeat. */
+  const [activePly, setActivePly] = useState(0);
   const [withdrawnHuman, setWithdrawnHuman] = useState(false);
   const humanWithdrawn = useRef(false);
 
@@ -118,6 +120,7 @@ export function useTournamentRunner(deps: Deps) {
     humanWithdrawn.current = false;
     setWithdrawnHuman(false);
     setActiveGames(0);
+    setActivePly(0);
     saveTournament(initial).catch(() => {});
     const control: RunControl = { stop: false, paused: false };
     ctl.current = control;
@@ -161,9 +164,9 @@ export function useTournamentRunner(deps: Deps) {
       };
     };
     const speedScale = Math.max(1, config.speedScale || 1);
-    // Generous guard against a genuinely stuck game; normal games are far shorter. It scales with the
-    // simulation speed so it never cuts off a legitimate fast-forwarded game.
-    const wallClockLimitMs = Math.max(120_000, Math.round((2 * initial.control.primary.minutes * 60000 + (initial.control.primary.moves !== 'G' ? 2 * initial.control.secondary.minutes * 60000 : 0)) / speedScale) + 90_000);
+    // A game is only abandoned when it stops producing moves (see `gameStallLimitMs`); a clock-following
+    // 3+2 game legitimately runs for minutes, so there is no total-duration cap.
+    const stallLimitMs = gameStallLimitMs(speedScale);
 
     const runBotPairing = async (pairing: Pairing, engine: import('../lib/engine').BrowserEngine) => {
       const { botsRef: bots_, booksRef, applyResult } = depsRef.current;
@@ -173,12 +176,24 @@ export function useTournamentRunner(deps: Deps) {
       let game: PlayedGame | null = null;
       let failure: unknown = null;
       let aborted = false;
+      let lastMoveAt = performance.now();
+      let stallTimer = 0;
+      // Resolves only when the game has gone quiet for the whole stall limit, not when it has merely
+      // taken a while: the timer is re-armed by every move the game commits.
+      const watchdog = new Promise<null>((resolve) => {
+        const tick = () => {
+          if (performance.now() - lastMoveAt >= stallLimitMs) { resolve(null); return; }
+          stallTimer = window.setTimeout(tick, Math.min(5000, stallLimitMs));
+        };
+        stallTimer = window.setTimeout(tick, Math.min(5000, stallLimitMs));
+      });
       setActiveGames((n) => n + 1);
       try {
         const gamePromise = playGame({
           white: { kind: 'bot', bot: structuredClone(white) }, black: { kind: 'bot', bot: structuredClone(black) },
           books: booksRef.current, control: initial.control, engine, searchCapMs: config.searchCapMs, maxMoves: config.maxMoves,
           speedScale, round: pairing.round,
+          onMove: (ply) => { lastMoveAt = performance.now(); setActivePly(ply); },
           headers: {
             Event: config.mode === 'gauntlet' ? 'Gauntlet' : config.mode === 'arena' ? 'Bot Arena' : `Round robin ${config.mode === 'double' ? '(double)' : '(single)'}`,
             WhiteElo: String(Math.round(white.rating)), BlackElo: String(Math.round(black.rating)),
@@ -186,14 +201,11 @@ export function useTournamentRunner(deps: Deps) {
           isStopped: () => control.stop || aborted, waitIfPaused: () => waitIfPaused(control),
         });
         void gamePromise.catch(() => {}); // if the watchdog wins, don't leave a dangling rejection
-        game = await Promise.race([
-          gamePromise,
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), wallClockLimitMs)),
-        ]);
-        if (!game && !control.stop) { aborted = true; failure = new Error(`game exceeded ${Math.round(wallClockLimitMs / 1000)}s wall-clock`); }
+        game = await Promise.race([gamePromise, watchdog]);
+        if (!game && !control.stop) { aborted = true; failure = new Error(`no move for ${Math.round(stallLimitMs / 1000)}s`); }
       } catch (error) {
         failure = error;
-      } finally { setActiveGames((n) => Math.max(0, n - 1)); }
+      } finally { window.clearTimeout(stallTimer); setActiveGames((n) => Math.max(0, n - 1)); }
       if (!game) {
         if (control.stop) return;
         aborted = true;
@@ -295,7 +307,7 @@ export function useTournamentRunner(deps: Deps) {
     clearTournament().catch(() => {});
   }, []);
 
-  return { tournament, pendingHuman, warming, activeGames, withdrawnHuman, completeHumanGame, start, pause, resume, stop, withdrawHuman, clear };
+  return { tournament, pendingHuman, warming, activeGames, activePly, withdrawnHuman, completeHumanGame, start, pause, resume, stop, withdrawHuman, clear };
 }
 
 /* ------------------------------------------------------------ Study games */

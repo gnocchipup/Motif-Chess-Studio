@@ -31,18 +31,18 @@
 | Check | Result |
 | --- | --- |
 | `tsc --noEmit` | clean |
-| `tests/quality.ts` | **new** — pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval) |
+| `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier) |
 | `tests/features2.ts` | pass (search-ply breadth curve, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
-| `tests/tactics.ts` | pass (verified mate, 9 quiet plies, K+P conversion with zero repeats, unsearched-root honesty, clock/cancel) |
-| `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, clocks, backup round-trip) |
+| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, gauntlet fork fixture: 29.Bxe3 over Kf3/Kf2, unsearched-root honesty, clock/cancel) |
+| `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |
-| `vite build` | pass, single-file `dist/index.html` ≈ 3.69 MB |
-| Playwright (`test-artifacts/builder-check.mjs`, gitignored) | pass — 16 sliders including the three quality ones; breadth labels read ply values, no phase wording |
+| `vite build` | pass, single-file `dist/index.html` ≈ 3.71 MB |
+| Playwright `test-artifacts/gauntlet-clock.mjs` | pass — clock mode, hero vs 1 opponent × 4 → "2 in play · move 9 · 1 queued" heartbeat → DONE 4 of 4, 4 review rows |
 
 The Storage-overflow assertion inside `tests/layout.mjs` fails on this machine (987 px > 900 px) and is
-unrelated to the quality work; the builder assertions added to that file were verified with the scratch
-check above.
+unrelated to the quality/blunder work; the builder assertions added to that file were verified with the
+scratch check above.
 
 
 Default tactical depth was raised 3 → 7 after this table was first written; all five unit suites and
@@ -50,6 +50,12 @@ the production build were re-run afterwards and still pass.
 
 ## Known issues / rough edges
 
+- **A very short search budget can invert the ranking.** At a 250 ms budget the P27 node scores the
+  refuted `27.Rxb1` 4.96 vs `27.exf5+` 3.95 and plays it (correct from ~400 ms up, verified in
+  `test-artifacts/blunder-wide.ts`), and a deep/wide profile never completes its nominal 11 plies — it is
+  always interrupted, so its scores are the last *completed* pass. The recapture 0.7 s floor and the
+  material tier keep this out of play in normal clock conditions, but a cap of 200 ms with a deep bot can
+  still produce shallow play by design.
 - **K+R vs K still circles.** With depth 9–11 the engine reaches 2–3 repeated positions per 20 plies in
   a bare rook ending (`test-artifacts/endgame-probe.ts`). K+P vs K converts cleanly (0 repeats). The
   fix is a box/mobility term or a much deeper search, not more eval tuning.
@@ -145,4 +151,18 @@ the production build were re-run afterwards and still pass.
    movetext termination — and draws/unfinished games are skipped. Backward compatible: a bare
    player-name string still means `mode: 'player'`, so older callers behave the same. Unit suites,
    `tsc --noEmit` and browser checks pass; build 3.71 MB (3,705 kB).
+16. **Gauntlet duration + bounded blunders (2026-12-04).** "Only game 1 played" was not a stall: on the
+    clock at 1× a 3+2 game really spends ~5.4 real minutes (the reported PGN's own `[%emt]` sum), so four
+    games need ~11–22 minutes depending on Parallel games, and the old whole-game wall-clock cap (450 s at
+    3+2) could adjudicate a healthy long game. The cap is now a progress watchdog (`gameStallLimitMs`,
+    re-armed by `playGame`'s `onMove`) and the panel shows "in play · move N · M queued". The two reported
+    "material blunders" were band selections over roots the search had already refuted (`refuted by Rxc3+`,
+    `loses material after Nxd1+`): only mate was hard-excluded, and `blunderGuard` only scaled the band's
+    weight. It now also bounds severity (`blunderReach` = 15–45 win%), and a researched material verdict
+    (`safety.materialLoss ≥ 2`) is never chosen while a safe candidate exists. Supporting: the recapture
+    think-time discount has a 0.7 s floor, and an abandoned Stockfish rank pass calls
+    `BrowserEngine.stop()` so the worker is not left "busy" for the rest of the game. All unit suites +
+    `tsc --noEmit` + build (3.71 MB) pass; Playwright gauntlet-on-the-clock reaches DONE 4/4 with a live
+    move counter.
+
 

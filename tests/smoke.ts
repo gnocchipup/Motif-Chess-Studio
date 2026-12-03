@@ -5,7 +5,7 @@ import { parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER
 import { initialClocks, finishMove, validateTimeControl } from '../src/lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_USER } from '../src/lib/types';
 import { profilePositions, MOTIFS, hangLoss } from '../src/lib/motifs';
-import { computeStandings, eloUpdate, gauntletPairings, playGame, roundRobin, runJobs, type Side } from '../src/lib/arena';
+import { computeStandings, eloUpdate, gameStallLimitMs, gauntletPairings, playGame, roundRobin, runJobs, type Side } from '../src/lib/arena';
 import type { BrowserEngine } from '../src/lib/engine';
 import type { EnginePool } from '../src/lib/enginePool';
 import type { PlayedGame } from '../src/lib/types';
@@ -169,6 +169,15 @@ async function main() {
   // Follow-the-clock budget (searchCapMs 0) still completes a game (short control to keep the test quick).
   const clocked = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 0.1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 0, speedScale: 4, maxMoves: 8, ...hooks });
   assert.ok(clocked && clocked.moves.length > 0, 'a clock-following budget plays normally');
+  // Progress reporting: a runner watches moves, not a guessed game length. Every committed move reports
+  // its ply, and the stall limit only fires when a game stops producing them (a 3+2 game legitimately
+  // runs for minutes at 1x).
+  const reported: number[] = [];
+  const watched = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 0.1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 100, maxMoves: 6, onMove: (ply) => reported.push(ply), ...hooks });
+  assert.ok(watched && reported.length === watched.moves.length, 'every move reports progress');
+  assert.deepEqual(reported, watched.moves.map((_, index) => index + 1), 'plies are reported in order');
+  assert.equal(gameStallLimitMs(1), 120_000);
+  assert.equal(gameStallLimitMs(4), 30_000, 'a fast-forwarded simulation stalls at a proportional limit');
 
   // ---- Selective Tactical Search Layer tests
   const testBot = {

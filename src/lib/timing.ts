@@ -79,5 +79,8 @@ export function thinkTimeMs(features: PositionFeatures, remainingMs: number, mov
   if (remaining < tuning.troubleSeconds) ceiling = Math.min(ceiling, Math.max(0.5, Math.min(2, remaining * 0.075)));
   if (remaining < 5) ceiling = Math.min(ceiling, 0.6);
   ceiling = Math.min(ceiling, Math.max(0.12, remaining * 0.27));
-  return Math.round(Math.max(0.12, Math.min(ceiling, base * pace * jitter)) * 1000);
+  // A recapture or a low legal-move count trims the search, but never below a budget that can still
+  // see a one-move tactic: the fork behind a "free" recapture is exactly the move this used to miss.
+  const floor = remaining < Math.max(5, tuning.troubleSeconds || 30) ? 0.12 : 0.7;
+  return Math.round(Math.max(Math.min(floor, ceiling), Math.min(ceiling, base * pace * jitter)) * 1000);
 }

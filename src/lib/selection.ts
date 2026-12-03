@@ -25,6 +25,11 @@ export type BandCandidate = {
   rank?: number;
   allowsMate: boolean;
   examined: boolean;
+  /**
+   * Pawns of material the tactical search *proved* this move gives up (a reply it searched wins the
+   * piece). 0 when the search found nothing forced, not a claim that the move is safe.
+   */
+  materialLoss?: number;
 };
 
 export type BandOptions = {
@@ -82,6 +87,19 @@ export function candidateLoss(
 /** Band width in pawns used for the quality term inside a band (a band spans up to ~2.5 pawns). */
 const BAND_TEMPERATURE = 0.35;
 
+/**
+ * How far into the estimated loss the bot may reach, in win%.
+ *
+ * `blunderGuard` was only used as a *weight* on the blunder band, so it decided how *often* a bad
+ * move appeared, never how bad that move could be — a bot with a 5% blunder share still had a 5%
+ * chance of throwing a whole piece. The guard now also bounds the severity: 0 reaches deep into the
+ * band, 100 stops at the blunder line itself.
+ */
+export function blunderReach(guardPercent: number | undefined): number {
+  const guard = clamp(guardPercent ?? DEFAULT_TUNING.blunderGuard, 0, 100) / 100;
+  return 15 + (1 - guard) * 30;
+}
+
 export function chooseBandCandidate(candidates: BandCandidate[], options: BandOptions): BandChoice {
   const rng = options.rng ?? Math.random;
   const tuning = options.tuning ?? DEFAULT_TUNING;
@@ -96,10 +114,25 @@ export function chooseBandCandidate(candidates: BandCandidate[], options: BandOp
   const pool = usable.length ? usable : candidates.map((candidate, index) => ({ candidate, index }));
   // A move that gets mated must never be picked while any alternative exists, whatever the mixture says.
   const withoutMate = pool.filter(({ candidate }) => !candidate.allowsMate);
-  const finalists = withoutMate.length ? withoutMate : pool;
+  const noMate = withoutMate.length ? withoutMate : pool;
+  const bestScore = Math.max(...noMate.map(({ candidate }) => candidate.score));
+  const scored = noMate.map((entry) => ({
+    ...entry,
+    loss: candidateLoss(entry.candidate, bestScore, options.profile, sfShare, phase),
+  }));
+  // The guard's reach is a hard ceiling: while any candidate is inside it, a move past it is never
+  // played. This is measured on the estimated loss, so it holds for measured and unmeasured bots.
+  const reach = blunderReach(tuning.blunderGuard);
+  const insideReach = scored.filter((entry) => entry.loss <= reach);
+  const reachable = insideReach.length ? insideReach : scored;
+  // A move the search itself refuted by winning material is treated like a move that allows mate: it
+  // is not played while something materially safe is available. The measured mixture may still choose
+  // a loose move — that is the personality — but "hangs a piece" is not a style choice, and the band
+  // weights alone were never enough to stop it (a fat blunder share reproduced exactly that).
+  const materialSafe = reachable.filter(({ candidate }) => (candidate.materialLoss ?? 0) < 2);
+  const finalists = materialSafe.length ? materialSafe : reachable;
 
-  const bestScore = Math.max(...finalists.map(({ candidate }) => candidate.score));
-  const losses = finalists.map(({ candidate }) => candidateLoss(candidate, bestScore, options.profile, sfShare, phase));
+  const losses = finalists.map((entry) => entry.loss);
   // The band of the least-bad move defines "top" even when our own estimate is not exactly zero.
   const floor = Math.min(...losses);
   const bands = losses.map((loss) => bandForLoss(Math.max(0, loss - floor)));

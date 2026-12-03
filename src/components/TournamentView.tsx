@@ -17,7 +17,7 @@ type Props = {
   pendingHuman: PendingHumanGame | null;
   runner: {
     start: (config: TournamentConfig) => void; pause: () => void; resume: () => void; stop: () => void; clear: () => void;
-    withdrawHuman: () => void; warming?: boolean; activeGames?: number; withdrawnHuman?: boolean;
+    withdrawHuman: () => void; warming?: boolean; activeGames?: number; activePly?: number; withdrawnHuman?: boolean;
   };
   onPlayHumanGame: (pending: PendingHumanGame) => void;
   onResetRatings: () => void;
@@ -200,7 +200,7 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
             {tournament?.status === 'paused' && <button type="button" className="outline-button" onClick={runner.resume}><Play size={15} /> Resume</button>}
             {active && <button type="button" className="outline-button" onClick={runner.stop}><StopIcon size={14} /> Stop</button>}
             {active && tournament?.includeHuman && !runner.withdrawnHuman && <button type="button" className="outline-button" onClick={() => { if (window.confirm('Withdraw from the tournament? Any remaining games will be forfeited.')) runner.withdrawHuman(); }}><X size={14} /> Withdraw</button>}
-            <span className="study-hint">{humanMode ? 'Bot games run in the background while you play. The next round starts when your game finishes — or withdraw to forfeit your remaining games.' : 'Bots use simulated clocks: Time control follows the clock; caps keep games quick. Elo: start 1500, K 40 for the first 20 games, then 20.'}</span>
+            <span className="study-hint">{humanMode ? 'Bot games run in the background while you play. The next round starts when your game finishes — or withdraw to forfeit your remaining games.' : speed === 0 ? `Simulated clocks follow the time control, so a ${timeControlTag(control)} game takes roughly that long in real time (several minutes each). Raise Simulation speed or pick a ms cap to finish sooner. Elo: start 1500, K 40 for the first 20 games, then 20.` : 'Bots use simulated clocks: caps keep games quick. Elo: start 1500, K 40 for the first 20 games, then 20.'}</span>
           </div>
         </section>
 
@@ -224,7 +224,12 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
                 <span className={`status-pill ${tournament.status}`}>{active && <LoaderCircle size={12} className={tournament.status === 'running' ? 'spin' : ''} />} {tournament.status.toUpperCase()}</span>
                 <span>{tournament.games.length}{tournament.total > 0 ? ` of ${tournament.total}` : ''} games</span>
                 {active && runner.warming && <span className="study-hint"><LoaderCircle size={12} className="spin" /> Preparing engines…</span>}
-                {active && !runner.warming && <span className="study-hint">{runner.activeGames ?? 0} in play{tournament.total > 0 ? ` · ${Math.max(0, tournament.total - tournament.games.length - (runner.activeGames ?? 0))} queued` : ''}</span>}
+                {active && !runner.warming && (
+                  <span className="study-hint">
+                    {runner.activeGames ?? 0} in play{runner.activeGames && runner.activePly ? ` · move ${Math.ceil((runner.activePly ?? 0) / 2)}` : ''}
+                    {tournament.total > 0 ? ` · ${Math.max(0, tournament.total - tournament.games.length - (runner.activeGames ?? 0))} queued` : ''}
+                  </span>
+                )}
                 {tournament.total > 0 && <div className="progress-track grow"><span style={{ width: `${Math.round(tournament.games.length / Math.max(1, tournament.total) * 100)}%` }} /></div>}
               </div>
               <div className="data-table standings" role="table" aria-label="Standings">

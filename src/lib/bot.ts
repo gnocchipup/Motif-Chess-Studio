@@ -27,7 +27,10 @@ async function rankWithin(engine: BrowserEngine, fen: string, depth: number, cou
     return await Promise.race([
       engine.search(fen, depth, count, Math.max(150, Math.round(budget - 24))),
       new Promise<string[]>((resolve, reject) => {
-        timer = setTimeout(() => resolve([]), budget);
+        // Stop the worker so it is free for the next move: abandoning the promise used to leave the
+        // engine "busy", which silently dropped every later rank pass in the game (and with it the
+        // only memory of Stockfish's order).
+        timer = setTimeout(() => { engine.stop?.(); resolve([]); }, budget);
         if (shouldAbort) poll = setInterval(() => { if (shouldAbort()) reject(new Error('Search cancelled.')); }, 22);
       }),
     ]);

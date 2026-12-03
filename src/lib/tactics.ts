@@ -1,7 +1,7 @@
 import { Chess, type Move } from 'chess.js';
 import { Board, ensureZobristLoaded, NULL_MOVE_WORD, unpackMove } from 'gigachess/core';
 import { hangingValues, MOTIFS, moveSalience } from './motifs';
-import { phaseOf, timePressureOf, type Phase } from './playerQuality';
+import { phaseOf, QUALITY_BAND_LABEL, timePressureOf, type Phase } from './playerQuality';
 import { chooseBandCandidate, forcingComplexity, type BandCandidate } from './selection';
 import { attackPotential, MATERIAL, tacticalStatic } from './tacticalGeometry';
 import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH, type BotProfile, type QualityBand } from './types';
@@ -34,7 +34,16 @@ export type TacticalVariation = {
   quality?: { band: QualityBand; loss: number };
   pv: string[];
   replyTree: { replySan: string; score: number; line: string[] }[];
-  safety: { safe: boolean; hangingLoss: number; allowsMate: boolean; refutationSwing: number; refutedBy?: string; reason?: string };
+  safety: {
+    safe: boolean; hangingLoss: number; allowsMate: boolean; refutationSwing: number;
+    /**
+     * Pawns of material a searched reply wins after this move. `hangingLoss` alone is only material
+     * *at stake* (a defended pawn counts); this is set when the search also measured the swing, so it
+     * is the verdict the quality mixture can trust. 0 means "nothing proven", not "safe".
+     */
+    materialLoss: number;
+    refutedBy?: string; reason?: string;
+  };
 };
 
 export type TacticalSearchOptions = {
@@ -215,7 +224,7 @@ function freshVariation(move: Move): TacticalVariation {
   return {
     move, uci: uciOf(move), san: move.san, tacticalScore: 0, motifScore: 0, salienceScore: 0, combinedScore: 0,
     attackHint: 0, examinedDepth: 0, examined: false, pv: [move.san], replyTree: [],
-    safety: { safe: false, hangingLoss: 0, allowsMate: false, refutationSwing: 0 },
+    safety: { safe: false, hangingLoss: 0, allowsMate: false, materialLoss: 0, refutationSwing: 0 },
   };
 }
 
@@ -252,13 +261,17 @@ export async function runSelectiveTacticalSearch(
     const depthText = completedDepth ? `d${completedDepth}+q (cap ${budget.effectiveDepth})` : 'Quick decision';
     const mateText = verifiedMate ? ` / verified mate in ${Math.ceil(chosen.pv.length / 2)}` : '';
     const avoidedText = avoided?.safety.reason ? ` / avoided ${avoided.san}: ${avoided.safety.reason}` : '';
+    // A move chosen outside the best band says so, so a review can tell "the mixture asked for this"
+    // apart from "the search could not see anything better".
+    const bandText = chosen.quality && chosen.quality.band !== 'top'
+      ? ` / played ${QUALITY_BAND_LABEL[chosen.quality.band]} (−${chosen.quality.loss}% win)` : '';
     return {
       chosen: chosen.move, chosenVariation: chosen, variations, nodesSearched, quiescenceNodes,
       effectiveDepth: budget.effectiveDepth, completedDepth, candidateBreadth: budget.rootBreadth,
       budgetMs: budget.budgetMs, elapsedMs: Math.round(performance.now() - started),
       interrupted, safetyTriggered: !!avoided, verifiedMate,
       debug: { ttHits, nullCuts, ttStores, ttSize: tt.size },
-      summaryNote: `${depthText} / motifs ${motifPlies()}-ply / ${nodesSearched + quiescenceNodes} nodes${mateText} / PV: ${chosen.pv.join(' ')}${avoidedText}`,
+      summaryNote: `${depthText} / motifs ${motifPlies()}-ply / ${nodesSearched + quiescenceNodes} nodes${mateText}${bandText} / PV: ${chosen.pv.join(' ')}${avoidedText}`,
     };
   }
 
@@ -797,7 +810,7 @@ export async function runSelectiveTacticalSearch(
     const chosen = provenRoot.variation;
     completedDepth = Math.max(completedDepth, chosen.examinedDepth);
     describeLine(provenRoot, provenRoot.line);
-    chosen.safety = { safe: true, hangingLoss: 0, allowsMate: false, refutationSwing: 0 };
+    chosen.safety = { safe: true, hangingLoss: 0, allowsMate: false, materialLoss: 0, refutationSwing: 0 };
     return result(chosen, variations, true);
   }
 
@@ -829,11 +842,16 @@ export async function runSelectiveTacticalSearch(
     const swing = inPass ? Math.max(0, best - v.tacticalScore) : 0;
     const allowsMate = root.line.proven && root.line.score <= -MATE_BAND;
     const hanging = v.safety.hangingLoss >= 2 && swing >= 1.75 - guard * .9;
-    const unsafe = allowsMate || hanging || swing >= materialThreshold;
+    // The mixture may reproduce a loose move, but it must never be able to pick a move this search
+    // proved loses a piece. Material *at stake* alone is not proof (a defended pawn attacked by an
+    // equal piece counts), so the verdict needs both the exposure and the measured swing.
+    const materialLoss = !allowsMate && v.safety.hangingLoss >= 2 && swing >= 1.2 ? Math.max(2, v.safety.hangingLoss) : 0;
+    const unsafe = allowsMate || hanging || materialLoss > 0 || swing >= materialThreshold;
     const replySan = v.pv[1];
     v.safety = {
-      safe: !unsafe, hangingLoss: v.safety.hangingLoss, allowsMate, refutationSwing: swing, refutedBy: replySan,
-      reason: allowsMate ? `allows mate${replySan ? ` after ${replySan}` : ''}` : hanging ? `loses material${replySan ? ` after ${replySan}` : ''}`
+      safe: !unsafe, hangingLoss: v.safety.hangingLoss, allowsMate, materialLoss, refutationSwing: swing, refutedBy: replySan,
+      reason: allowsMate ? `allows mate${replySan ? ` after ${replySan}` : ''}`
+        : materialLoss > 0 ? `loses material${replySan ? ` after ${replySan}` : ''}`
         : unsafe ? `refuted${replySan ? ` by ${replySan}` : ''}` : undefined,
     };
     if (!inPass) continue;
@@ -866,6 +884,7 @@ export async function runSelectiveTacticalSearch(
       style: styleOf(variation),
       rank: options.ranks?.get(variation.uci),
       allowsMate: variation.safety.allowsMate,
+      materialLoss: variation.safety.materialLoss,
       examined: variation.examined,
     }));
     const choice = chooseBandCandidate(candidates, {

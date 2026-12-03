@@ -63,8 +63,13 @@ population. A bare player-name string is still accepted as `{ mode: 'player' }`.
 - `mixBandWeights` = measured shares × `qualityShift` tilt × (blunder band scaled by
   `blunderFidelity`, the blunder guard and clock pressure); `fidelity` scales the whole mixture toward
   "top band only". A move that `allowsMate` and an unexamined root can never be selected.
+- `blunderGuard` also bounds **severity**, not just frequency: `blunderReach(guard)` = `15 + (1−guard)·30`
+  win% is a hard ceiling on the estimated loss (anything past it is unreachable while something inside is
+  available), and a candidate whose `safety.materialLoss ≥ 2` is skipped while a materially safe candidate
+  is inside the reach — the same "while an alternative exists" rule as mate. Without the material tier a fat
+  measured blunder share reproduced literal piece hangs (see activeContext, 2026-12-04).
 - Blunders are shaped to look human: `exp(-(loss-15)/8)` favours near-misses, and sharp positions or a
-  short clock make them likelier.
+  short clock make them likelier. The move note names the band it was played from when it is not `top`.
 
 **Selective tactical search** (`src/lib/tactics.ts`)
 - `computeSearchBudget` derives `effectiveDepth`, `budgetMs`, `rootBreadth`, `quiescenceWidth`,
@@ -115,7 +120,10 @@ The four tuning fields `breadthEarly / breadthMidEarly / breadthMidLate / breadt
 **Tournaments / arena** (`hooks/useRunners.ts` + `lib/arena.ts`): jobs run through `runJobs` with a
 concurrency limit and an `EnginePool`; `waitIfPaused` supports pause/stop; results commit through a
 single `commit` reducer that also persists to IndexedDB and updates both bots' Elo. A human game
-inside a tournament parks the runner on a promise until `completeHumanGame` resolves it.
+inside a tournament parks the runner on a promise until `completeHumanGame` resolves it. A game is only
+abandoned when it stops producing moves: `gameStallLimitMs(speedScale)` (120 s / speed) is re-armed by
+`playGame`'s `onMove` callback, which is also what feeds the panel's live "move N" heartbeat — there is no
+whole-game wall-clock cap, because on the clock at 1× a 3+2 game legitimately runs for minutes.
 
 ## Recurring patterns
 

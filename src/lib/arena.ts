@@ -176,8 +176,22 @@ export type PlayOptions = {
   startFen?: string; searchCapMs: number; maxMoves: number; headers?: Record<string, string>; round?: number;
   /** Real search time is divided by this so a simulation can run faster than its clocks (default 1). */
   speedScale?: number;
+  /** Fired after every committed move, so a runner can watch progress instead of guessing a game's length. */
+  onMove?: (ply: number, move: GameMove) => void;
   isStopped: () => boolean; waitIfPaused: () => Promise<void>;
 };
+
+/**
+ * How long a game may go without a single new move before it is treated as stuck.
+ *
+ * Games are not capped by total duration any more: on the clock at 1× a 3+2 game legitimately spends
+ * about as many real minutes as a real one (the PGN's own `[%emt]` tags), so a whole-game cap either
+ * kills healthy games or has to be so long that it never fires. A single move never takes more than
+ * `maxThinkSeconds` plus the engine pass, so silence is the only reliable signal.
+ */
+export function gameStallLimitMs(speedScale = 1): number {
+  return Math.round(120_000 / Math.max(1, speedScale));
+}
 
 /**
  * Plays one complete game with simulated clocks (no real waiting): each move's
@@ -262,6 +276,7 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
     clocks = finishMove({ ...clocks, [side]: clocks[side] - used }, side, o.control);
     board.setComment(`[%clk ${clockTag(clocks[side])}] [%emt ${clockTag(used)}]`);
     moves.push({ color: side, san: chosen.san, from: chosen.from, to: chosen.to, promotion: chosen.promotion, clockMs: clocks[side], usedMs: used, source, tacticalNote });
+    o.onMove?.(moves.length, moves[moves.length - 1]);
     pressure[side] = pressureOf(board, side);
     lastUsed = used;
   }
