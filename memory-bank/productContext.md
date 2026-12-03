@@ -1,0 +1,42 @@
+# Product Context
+
+## Why the product exists
+
+Engine play is accurate but characterless. Players who want a *specific opponent* — "how would this
+club player punish me?", "what does my own style look like from the other side?" — have no way to
+build one. Motif Chess Studio turns a PGN collection into a bot whose move choices are explained by
+named, checkable chess motifs, with human pacing and human weaknesses.
+
+## Problems it solves
+
+| Problem | Product answer |
+| --- | --- |
+| Generic engines all feel the same | Bots are profiled from 30 binary motifs (material, safety, mobility, king pressure, structure) plus style sliders |
+| "Why did it play that?" is unanswerable | Every move carries a tactical note: searched depth, PV, motif count, and the blunder-guard reason when a move is avoided |
+| Bots that never blunder feel fake | Separate defensive awareness, blunder guard, randomness and attack awareness settings |
+| Testing a bot needs a GUI | Calibration replays real positions (player vs Stockfish d12 vs bot) and reports agreement, hangs and concrete slider suggestions |
+| Opening prep is separate from play | Polyglot `.bin` books are generated in-app and attached per bot |
+
+## How it should feel
+
+- **Character first.** Copy and layout treat bots as personalities ("The Positionalist", "The
+  Attacker", "The Improviser"), never as engines.
+- **Honest.** Copy distinguishes a proven mate from a guess, a book move from a search, and a
+  measured result from a suggestion. Claims stay inside what the code actually does.
+- **Fast feedback.** Calibration, Stockfish fit, puzzle suite and the puzzle-position check all run
+  on the *unsaved* draft so a slider can be judged immediately.
+- **Quiet, dense, readable UI.** Dark studio aesthetic, gold accents, compact numeric telemetry,
+  collapsible setup so the board never scrolls away on a laptop.
+
+## Users
+
+1. **The player** — wants a believable opponent and a private rating, never a lecture.
+2. **The bot builder** — has PGNs, wants a specific opponent, and wants to see why it behaves that way.
+3. **The tester** — runs tournaments, gauntlets and the arena to place bots on an Elo ladder.
+
+## UX invariants worth protecting
+
+- A bot label is always `mbot_<name>`; the human username can never start with `mbot_`.
+- Ratings are zero-sum Elo (K 40 for the first 20 games, then 20). Study, puzzle and arena-practice
+  games never change the *player's* rating.
+- Every slider must explain itself in plain chess language, not in engine jargon.

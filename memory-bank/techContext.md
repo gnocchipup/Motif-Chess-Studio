@@ -1,0 +1,54 @@
+# Tech Context
+
+## Stack
+
+| Layer | Choice |
+| --- | --- |
+| UI | React 19.2 + TypeScript 5.9 (strict, `noUnusedLocals`), Vite 7, Tailwind 4 via `@tailwindcss/vite`, framer-motion, lucide-react |
+| Chess rules / PGN | `chess.js` 1.4 (board, history, SAN, PGN, motifs) |
+| Fast move generation | `gigachess` 0.7 + `@echecs/zobrist` (packed board, used only inside the tactical search) |
+| Engine | `stockfish` 19.0.1 — bundled single-threaded WASM "Lite"; optional "Full" fetched from version-pinned unpkg |
+| Storage | `idb` 8 (bots, books, meta, tournaments, file handles) + localStorage (`motif-studio:*` keys) |
+| Build | `vite-plugin-singlefile` → one `dist/index.html` (+ `pieces/`, `licenses/`, `stockfish/`) |
+
+## Commands (Windows, this machine)
+
+`npx` is blocked by the PowerShell execution policy (`npx.ps1 cannot be loaded`). Call the binaries
+through Node instead, or use `npm.cmd`:
+
+```powershell
+node node_modules/typescript/bin/tsc --noEmit          # typecheck (src + vite.config.ts only)
+node node_modules/vite/bin/vite.js build               # production single-file build
+node node_modules/vite/bin/vite.js preview --port 4319 # serve dist/ for browser tests
+node node_modules/tsx/dist/cli.mjs tests/smoke.ts      # unit suites (one per file)
+node tests/layout.mjs                                  # Playwright suite (needs a server; TEST_URL env)
+```
+
+Git is not on PATH; the usable binary is
+`C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.
+Playwright output goes to `test-artifacts/` (gitignored).
+
+## Test matrix
+
+- `tests/smoke.ts` — chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game runner.
+- `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
+  regression, clock limits and cancellation.
+- `tests/features2.ts` — premove resolution, **search-ply breadth curve**, arena pairing,
+  Lichess/Chess.com API filters, 3-ply rollouts, legacy bot migration.
+- `tests/rating-fit.ts`, `tests/matchmaking-analysis.ts` — Elo, SF-fit recovery, puzzle data,
+  autosave writes, matchmaking spread, post-game accuracy math.
+- Browser suites (`browser`, `arena`, `layout`, `rating-browser`, `tactics-browser`,
+  `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `premove`, `drag`)
+  need `vite` dev/preview on `127.0.0.1:5173` (override with `TEST_URL`).
+
+## Environment constraints
+
+- **Browser-only.** No Node APIs at runtime; no cross-origin isolation headers (single-threaded
+  Stockfish). File System Access features are Chromium-only and degrade to downloads elsewhere.
+- **Single-file build.** Anything bundled ships inside `index.html` (~3.6 MB), so large assets must
+  stay out of the bundle (the Full engine is fetched at runtime instead).
+- **Timing matters.** Bot search is bounded by wall-clock budgets and must abort cleanly
+  (`shouldAbort`, `LIMIT` sentinels) because it runs inside the player's clock.
+- **Persisted data outlives code.** Tuning and backup shapes must stay backward compatible through
+  `normalizeBot` / `importWorkspace` (version 1 and 2 backups both import).
+- **No dependencies beyond the listed ones.** Prefer plain TypeScript in `src/lib` over new packages.
