@@ -1,6 +1,6 @@
 import type { Color, PieceSymbol, Square } from 'chess.js';
 
-export type View = 'play' | 'study' | 'tournament' | 'builder' | 'books' | 'storage';
+export type View = 'play' | 'study' | 'tournament' | 'library' | 'builder' | 'books' | 'storage';
 
 export type UserProfile = {
   username: string;

@@ -4,7 +4,7 @@
 
 ```
 src/
-  App.tsx                 # single-page shell: view switching + Play/Builder/Storage screens (~1.7k lines)
+  App.tsx                 # single-page shell: view switching + Play/Library/Builder/Books/Storage screens
   components/             # ChessBoard, GameCharts, ReviewPanel, StudyLab, TournamentView, PuzzleCheck, ui atoms
   hooks/                  # usePersistentState, useRunners (tournament + study runners)
   lib/                    # all decision logic — no React imports, unit-testable

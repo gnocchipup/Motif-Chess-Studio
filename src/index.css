@@ -891,3 +891,29 @@ a { color: inherit; text-decoration: none; }
 
 .arena-options .format-hint { display: block; min-height: 1.4em; margin-top: 6px; color: #8fa18e; font-size: 9px; line-height: 1.4; }
 @media (max-width: 650px) { .arena-options .format-hint { font-size: 9.5px; } }
+
+/* ---- Bot library ---- */
+.bot-library-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
+.bot-library-search { width: min(340px, 100%); }
+.bot-library-search input { width: 100%; }
+.bot-library-count { padding-bottom: 10px; color: var(--gold); font-size: 9px; font-weight: 700; letter-spacing: .13em; }
+.bot-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.bot-card { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; padding: 16px; border: 1px solid var(--line-soft); background: var(--surface); color: var(--text); text-align: left; transition: background .16s, border-color .16s, transform .16s; }
+.bot-card:hover { background: var(--surface-2); border-color: var(--gold); transform: translateY(-2px); }
+.bot-card-head { display: flex; align-items: center; gap: 11px; }
+.bot-card-id { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
+.bot-card-id strong { overflow: hidden; font-family: 'Instrument Serif', Georgia, serif; font-size: 20px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.bot-card-id small { overflow: hidden; color: var(--faint); font-size: 9px; letter-spacing: .05em; text-overflow: ellipsis; white-space: nowrap; }
+.bot-card-head > svg { flex: none; color: #829483; }
+.bot-card-desc { margin: 0; min-height: 2.7em; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.bot-card-stats { display: flex; flex-wrap: wrap; gap: 5px 12px; color: #9fb098; font-size: 9px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.bot-card-stats .measured { color: var(--gold); }
+.bot-library-empty { grid-column: 1 / -1; }
+/* The builder's quick-switch is a secondary picker now: let it scroll so a large library never stretches the page. */
+.saved-bots { max-height: 360px; overflow-y: auto; }
+.side-link-button { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 2px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--line-soft); background: none; color: var(--gold-light); font-size: 9px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.side-link-button svg { flex: none; color: var(--gold); }
+.side-link-button svg:last-child { margin-left: auto; }
+.builder-footer { flex-wrap: wrap; }
+@media (max-width: 650px) { .bot-library-toolbar { flex-wrap: wrap; align-items: flex-start; gap: 10px; } .bot-library-count { padding-bottom: 0; } .bot-card-grid { grid-template-columns: 1fr; } }
+

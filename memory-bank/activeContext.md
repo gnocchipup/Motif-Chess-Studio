@@ -44,6 +44,38 @@ bare-king mop-up), and a time-driven node ceiling.
 - `src/lib/calibrate.ts` — optional analyzer adds `playerBands`/`botBands`/`bandDistance` and a
   suggestion when the mixes diverge.
 
+**Pawn-endgame conversion fix (same session, after the hikaru_v2 gauntlet draw).** A won K+P vs K was
+drawn because the selective search could not separate the only winning king move from the drawing
+ones. Root cause measured with `test-artifacts/endgame-probe*.ts`: the winning plan is a *quiet* pawn
+push (`...g2 ... g1=Q`) plus the quiet escort king move (`Kf3`/`Kf2`); both were ranked low and pruned
+by `selectBranchChildren`, so `Kf3`, `Kf4`, `Ke4` all scored the same (1.65) and the bot picked by
+centrality/check style. Fixes in `src/lib/tactics.ts` `orderMoves`: a non-capturing pawn push onto its
+6th/7th rank (`push >= 5`) is now `forcing` (never breadth-pruned) with a priority bump and a +1 ply
+depth extension in `negamax`; quiescence also keeps `push >= 5` moves. A king move that lands adjacent
+to the push square of one of its own advanced (advance >= 4) passed pawns is treated as `forcing` with
+a priority bump (the "king steps in front of its passer" principle), which rescues the quiet `Kf3`/`Kf2`
+at interior nodes. Result: the 74...Kf3-only node now scores `Kf3` 9.48 vs `Kf4` 1.74 (Kf4 flagged
+unsafe), and the full `decideBotMove` pipeline (SF rank order + measured bands) picks `Kf3` at both
+move 72 and move 74. `tests/tactics.ts` gained two regression fixtures for these nodes. Follow-up in
+the same session: `selection.ts` `candidateLoss` now trusts SF rank at full `sfPreference` strength in
+endgames and returns `max(ownLoss, sfShare · rankLoss)` so a confidently-seen win is never diluted by
+the compressed rank→loss curve; and `tactics.ts` suppresses the check style-bonus for non-capturing,
+non-promoting checks in pure pawn endings (no non-pawn material), so `72...h2+` now scores 3.74 vs
+9.67 for the quiet winning king moves. Regression asserts added in `tests/quality.ts` and
+`tests/tactics.ts`.
+
+**Bot Library + explicit builder modes (same session).** Navigation gained a `library` view (`View`
+union + `NAV`) between Tournament and Bot builder. `App.tsx` now tracks `builderMode: 'create' |
+'edit'`: clicking **Bot builder** in the nav (or the library's "New bot") calls `startNewBot()` → blank
+draft + create; clicking a bot card in the library (or a `.saved-bot` in the builder's quick-switch)
+calls `selectDraft()` → `builderMode='edit'`. `saveDraft()` only persists an edit when
+`botFingerprint(draft)` differs from the stored bot (rating/games/timestamp excluded), and the footer
+Save is disabled when nothing changed; "Save as new bot" duplicates instead of overwriting. The
+builder's right rail became a scrollable "quick switch" with an "Open bot library" link, and the full,
+searchable bot grid scales in the library view. `test-artifacts/library-flow.mjs` (gitignored)
+validates grid/search, create-vs-edit and the dirty-guarded save; `tests/arena.mjs` now uses the
+library flow for its "saving keeps Elo" check.
+
 ## Next steps / open items
 
 1. **K+R vs K conversion still circles** (measured with `test-artifacts/endgame-probe.ts`: 2–3 repeated

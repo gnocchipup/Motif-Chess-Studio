@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   CircleHelp, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
-  Info, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
+  Info, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
   FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, X, Zap,
 } from 'lucide-react';
 import ChessBoard from './components/ChessBoard';
@@ -52,6 +52,7 @@ const NAV: { id: View; label: string; icon: typeof Swords }[] = [
   { id: 'play', label: 'Play a game', icon: Swords },
   { id: 'study', label: 'PGN / FEN study', icon: FlaskConical },
   { id: 'tournament', label: 'Tournament', icon: Trophy },
+  { id: 'library', label: 'Bot library', icon: Library },
   { id: 'builder', label: 'Bot builder', icon: SlidersHorizontal },
   { id: 'books', label: 'Opening books', icon: BookOpen },
   { id: 'storage', label: 'Data & storage', icon: HardDrive },
@@ -94,6 +95,11 @@ function blankBot(): BotProfile {
     motifWeights: Object.fromEntries(MOTIFS.map((motif) => [motif.id, 0])), motifStats: {},
     bookId: null, tuning: { ...DEFAULT_TUNING }, rating: DEFAULT_RATING, games_played: 0,
   };
+}
+
+/** Identity of a bot's editable fields (rating/games/timestamp excluded) so "Save" can tell if anything changed. */
+function botFingerprint(bot: BotProfile): string {
+  return JSON.stringify(bot, (key, value) => (key === 'updatedAt' || key === 'rating' || key === 'games_played') ? undefined : value);
 }
 
 function Slider({ label, value, min = 0, max = 100, display, hint, onChange }: { label: string; value: number; min?: number; max?: number; display?: string; hint: string; onChange: (value: number) => void }) {
@@ -162,6 +168,9 @@ export default function App() {
   const [books, setBooks] = useState<BookRecord[]>([]);
   const [selectedBotId, setSelectedBotId] = useState('');
   const [draft, setDraft] = useState<BotProfile | null>(null);
+  /** 'create' opens a blank personality; 'edit' loads a saved one and updates it on save. */
+  const [builderMode, setBuilderMode] = useState<'create' | 'edit'>('create');
+  const [libraryQuery, setLibraryQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [engineStatus, setEngineStatus] = useState<BrowserEngine['status']>('idle');
@@ -297,6 +306,16 @@ export default function App() {
 
   const selectedBot = bots.find((bot) => bot.id === selectedBotId) || bots[0];
   const opponent = matchBot || selectedBot;
+
+  // Bot library: name/handle/description search, and whether the open draft differs from its saved bot.
+  const libraryQueryText = libraryQuery.trim().toLowerCase();
+  const libraryBots = libraryQueryText
+    ? bots.filter((bot) => bot.name.toLowerCase().includes(libraryQueryText) || botUsername(bot).toLowerCase().includes(libraryQueryText) || bot.description.toLowerCase().includes(libraryQueryText))
+    : bots;
+  const savedDraftBot = draft ? bots.find((bot) => bot.id === draft.id) : undefined;
+  const draftDirty = view === 'builder' && draft
+    ? (builderMode === 'create' || !savedDraftBot || botFingerprint(draft) !== botFingerprint(savedDraftBot))
+    : false;
 
   function applyRatingResult(whiteId: string, blackId: string, scoreWhite: number) {
     if (whiteId === 'user' || blackId === 'user') {
@@ -876,7 +895,9 @@ export default function App() {
     showNotice('PGN copied to clipboard.');
   }
 
-  function selectDraft(bot: BotProfile) { setDraft(structuredClone(bot)); setSelectedBotId(bot.id); setShowAllMotifs(false); }
+  function selectDraft(bot: BotProfile) { setDraft(structuredClone(bot)); setSelectedBotId(bot.id); setBuilderMode('edit'); setShowAllMotifs(false); }
+  /** The Bot builder opened without a library selection always starts a fresh personality. */
+  function startNewBot() { setDraft(blankBot()); setBuilderMode('create'); setShowAllMotifs(false); setView('builder'); }
   function updateDraft(updates: Partial<BotProfile>) { setDraft((current) => current ? { ...current, ...updates } : current); }
   function updateTuning(key: keyof BotProfile['tuning'], value: number) { setDraft((current) => current ? { ...current, tuning: { ...current.tuning, [key]: value } } : current); }
 
@@ -884,12 +905,34 @@ export default function App() {
     if (!draft) return;
     if (!draft.name.trim()) return showNotice('Give this personality a name before saving.', true);
     const current = botsRef.current.find((bot) => bot.id === draft.id);
+    // Editing a saved bot: only persist when something actually changed, so a stray Save cannot bump
+    // the profile (or its rating/games) for no reason. A brand-new bot has no `current` and always saves.
+    if (builderMode === 'edit' && current && botFingerprint(current) === botFingerprint(draft)) {
+      showNotice('No changes to save.');
+      return;
+    }
     const saved = { ...draft, name: draft.name.trim(), updatedAt: new Date().toISOString(), rating: current?.rating ?? draft.rating, games_played: current?.games_played ?? draft.games_played };
     try {
       await saveBot(saved);
       setBots((current) => [...current.filter((bot) => bot.id !== saved.id), saved]);
       setSelectedBotId(saved.id); setDraft(structuredClone(saved));
+      setBuilderMode('edit');
       showNotice(`${saved.name} saved to your local library.`);
+    } catch { showNotice('Could not save to browser storage. Check available space or permissions.', true); }
+  }
+
+  /** Save the current draft as a separate bot, leaving the original untouched (no accidental overwrite). */
+  async function saveAsNewBot() {
+    if (!draft) return;
+    if (!draft.name.trim()) return showNotice('Give this personality a name before saving.', true);
+    const now = new Date().toISOString();
+    const copy = { ...structuredClone(draft), id: crypto.randomUUID(), name: `${draft.name.trim()} copy`, createdAt: now, updatedAt: now, rating: DEFAULT_RATING, games_played: 0 };
+    try {
+      await saveBot(copy);
+      setBots((current) => [...current, copy]);
+      setSelectedBotId(copy.id); setDraft(structuredClone(copy));
+      setBuilderMode('edit');
+      showNotice(`${copy.name} saved as a new bot.`);
     } catch { showNotice('Could not save to browser storage. Check available space or permissions.', true); }
   }
 
@@ -900,7 +943,8 @@ export default function App() {
       await removeBot(draft.id);
       const remaining = bots.filter((bot) => bot.id !== draft.id);
       setBots(remaining); setSelectedBotId(remaining[0]?.id || '');
-      setDraft(remaining[0] ? structuredClone(remaining[0]) : blankBot());
+      if (remaining[0]) { setDraft(structuredClone(remaining[0])); setBuilderMode('edit'); }
+      else { setDraft(blankBot()); setBuilderMode('create'); }
       showNotice('Personality removed.');
     } catch { showNotice('Could not delete this bot.', true); }
   }
@@ -1244,7 +1288,7 @@ export default function App() {
           <div className="sidebar-group-label">WORKSPACE</div>
           <nav className="nav-list" aria-label="Main navigation">
             {NAV.map(({ id, label, icon: Icon }) => (
-              <button type="button" key={id} className={`nav-item ${view === id ? 'active' : ''}`} onClick={() => setView(id)} aria-label={label} aria-current={view === id ? 'page' : undefined}>
+              <button type="button" key={id} className={`nav-item ${view === id ? 'active' : ''}`} onClick={() => { if (id === 'builder') startNewBot(); else setView(id); }} aria-label={label} aria-current={view === id ? 'page' : undefined}>
                 <Icon size={18} strokeWidth={1.8} /><span>{label}</span>{view === id && <span className="nav-indicator" />}
               </button>
             ))}
@@ -1580,9 +1624,35 @@ export default function App() {
               </motion.div>
             )}
 
+            {view === 'library' && (
+              <motion.div key="library" className="view-content library-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+                <Header eyebrow="04 / BOT LIBRARY" title={<>Your stable of <em>players.</em></>} description="Every personality you have built lives here. Open one to edit it, or start a fresh profile from scratch." action={<button type="button" className="primary-button" onClick={startNewBot}><Plus size={16} /> New bot</button>} />
+                <div className="bot-library-toolbar">
+                  <label className="form-field bot-library-search"><span>SEARCH</span><input value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Search by name, handle or style" /></label>
+                  <span className="bot-library-count">{bots.length} {bots.length === 1 ? 'BOT' : 'BOTS'}</span>
+                </div>
+                <div className="bot-card-grid">
+                  {libraryBots.map((bot, index) => (
+                    <button type="button" className="bot-card" key={bot.id} onClick={() => { selectDraft(bot); setView('builder'); }} title={`Edit ${bot.name || 'this bot'}`}>
+                      <div className="bot-card-head">
+                        <span className={`bot-monogram tone-${index % 3}`}>{bot.name.charAt(0) || '?'}</span>
+                        <div className="bot-card-id"><strong>{bot.name || 'Untitled bot'}</strong><small>{botUsername(bot)}</small></div>
+                        <ChevronRight size={18} />
+                      </div>
+                      <p className="bot-card-desc">{bot.description || 'No description yet.'}</p>
+                      <div className="bot-card-stats"><span>Elo {Math.round(bot.rating)}</span><span>{bot.games_played} {bot.games_played === 1 ? 'game' : 'games'}</span>{bot.quality && <span className="measured">measured</span>}</div>
+                    </button>
+                  ))}
+                  {!libraryBots.length && (
+                    <div className="empty-library bot-library-empty"><Library size={35} strokeWidth={1.2} /><h3>{bots.length ? 'No matches' : 'No bots yet'}</h3><p>{bots.length ? 'Try a different search.' : 'Build your first personality and it will appear here.'}</p></div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+
             {view === 'builder' && (
               <motion.div key="builder" className="view-content builder-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="04 / PERSONALITY LAB" title={<>Build a player, <em>not a preset.</em></>} description="Give your bot a playing history, an opening repertoire, and its own sense of time." action={<button type="button" className="outline-button" onClick={() => { setDraft(blankBot()); setShowAllMotifs(false); }}><Plus size={16} /> New personality</button>} />
+                <Header eyebrow={builderMode === 'edit' ? '05 / PERSONALITY LAB · EDITING' : '05 / PERSONALITY LAB · NEW'} title={builderMode === 'edit' ? <>Editing <em>{draft?.name || 'this bot'}.</em></> : <>Build a player, <em>not a preset.</em></>} description="Give your bot a playing history, an opening repertoire, and its own sense of time." action={<button type="button" className="outline-button" onClick={startNewBot}><Plus size={16} /> New personality</button>} />
                 <div className="builder-grid">
                   <div className="builder-main">
                     <section className="builder-section identity-section">
@@ -1752,23 +1822,23 @@ export default function App() {
                         </div>
                       )}
                     </section>
-                    <div className="builder-footer"><button type="button" className="primary-button" onClick={saveDraft}><Save size={16} /> Save personality <ArrowRight size={17} /></button>{draft && bots.some((bot) => bot.id === draft.id) && <button type="button" className="delete-link" onClick={deleteDraft}><Trash2 size={15} /> Delete bot</button>}<span>Stored locally in this browser.</span></div>
+                    <div className="builder-footer"><button type="button" className="primary-button" onClick={saveDraft} disabled={builderMode === 'edit' && !draftDirty}><Save size={16} /> Save personality <ArrowRight size={17} /></button>{builderMode === 'edit' && <button type="button" className="outline-button compact" onClick={saveAsNewBot}><Copy size={15} /> Save as new bot</button>}{draft && bots.some((bot) => bot.id === draft.id) && <button type="button" className="delete-link" onClick={deleteDraft}><Trash2 size={15} /> Delete bot</button>}<span>{builderMode === 'edit' && !draftDirty ? 'No changes yet — the saved profile is up to date.' : 'Stored locally in this browser.'}</span></div>
                   </div>
-                  <aside className="builder-side"><div className="side-title"><span className="eyebrow">YOUR LIBRARY</span><span>{bots.length} BOTS</span></div><div className="saved-bots">{bots.map((bot, index) => <button type="button" className={`saved-bot ${draft?.id === bot.id ? 'selected' : ''}`} key={bot.id} onClick={() => selectDraft(bot)}><span className={`bot-monogram tone-${index % 3}`}>{bot.name.charAt(0)}</span><span><strong>{botUsername(bot)}</strong><small>{`Elo ${Math.round(bot.rating)} / ${bot.games_played} games`}</small></span><ChevronRight size={16} /></button>)}{!bots.length && <p className="side-empty">No saved bots yet. Make your first personality.</p>}</div><div className="side-separator" /><div className="builder-aside-note"><Sparkles size={19} /><h3>How a bot thinks</h3><p>Opening book first. Next, a selective tactical search layer calculates forcing variations, opponent replies, and quiescence while checking for hanging pieces and refutations. Learned BinProp motifs and salience decide among the tactically sound moves.</p><a href="https://github.com/oripress/BinProp" target="_blank" rel="noreferrer">About the original BinProp research <ExternalLink size={13} /></a></div><button type="button" className="side-play-link" onClick={() => { if (draft && bots.some((bot) => bot.id === draft.id)) setSelectedBotId(draft.id); setView('play'); }}>Play this bot <ArrowRight size={16} /></button></aside>
+                  <aside className="builder-side"><div className="side-title"><span className="eyebrow">QUICK SWITCH</span><span>{bots.length} BOTS</span></div><div className="saved-bots">{bots.map((bot, index) => <button type="button" className={`saved-bot ${draft?.id === bot.id ? 'selected' : ''}`} key={bot.id} onClick={() => selectDraft(bot)}><span className={`bot-monogram tone-${index % 3}`}>{bot.name.charAt(0)}</span><span><strong>{botUsername(bot)}</strong><small>{`Elo ${Math.round(bot.rating)} / ${bot.games_played} games`}</small></span><ChevronRight size={16} /></button>)}{!bots.length && <p className="side-empty">No saved bots yet. Make your first personality.</p>}</div><button type="button" className="side-link-button" onClick={() => setView('library')}><Library size={15} /> Open bot library <ArrowRight size={15} /></button><div className="side-separator" /><div className="builder-aside-note"><Sparkles size={19} /><h3>How a bot thinks</h3><p>Opening book first. Next, a selective tactical search layer calculates forcing variations, opponent replies, and quiescence while checking for hanging pieces and refutations. Learned BinProp motifs and salience decide among the tactically sound moves.</p><a href="https://github.com/oripress/BinProp" target="_blank" rel="noreferrer">About the original BinProp research <ExternalLink size={13} /></a></div><button type="button" className="side-play-link" onClick={() => { if (draft && bots.some((bot) => bot.id === draft.id)) setSelectedBotId(draft.id); setView('play'); }}>Play this bot <ArrowRight size={16} /></button></aside>
                 </div>
               </motion.div>
             )}
 
             {view === 'books' && (
               <motion.div key="books" className="view-content library-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="05 / OPENING LIBRARY" title={<>The opening is <em>yours.</em></>} description="Import a Polyglot repertoire or turn a PGN collection into one, entirely in your browser." action={<div className="header-actions"><label className="outline-button"><Upload size={16} /> Upload .bin<input type="file" accept=".bin" multiple hidden onChange={(event) => { void importBinFiles(event.target.files, false); event.target.value = ''; }} /></label><button type="button" className="outline-button" onClick={openBookFolder}><FolderOpen size={16} /> Open folder</button></div>} />
+                <Header eyebrow="06 / OPENING LIBRARY" title={<>The opening is <em>yours.</em></>} description="Import a Polyglot repertoire or turn a PGN collection into one, entirely in your browser." action={<div className="header-actions"><label className="outline-button"><Upload size={16} /> Upload .bin<input type="file" accept=".bin" multiple hidden onChange={(event) => { void importBinFiles(event.target.files, false); event.target.value = ''; }} /></label><button type="button" className="outline-button" onClick={openBookFolder}><FolderOpen size={16} /> Open folder</button></div>} />
                 <div className="library-layout"><div className="library-main"><div className="list-header"><span>BOOK LIBRARY</span><span>{books.length} {books.length === 1 ? 'BOOK' : 'BOOKS'}</span></div><div className="book-list">{books.map((book, index) => <div className="book-row" key={book.id}><div className="book-art"><BookOpen size={24} strokeWidth={1.25} /><span>0{index + 1}</span></div><div className="book-details"><strong>{book.name}</strong><span>{book.source} <i /> {book.positionCount.toLocaleString()} positions <i /> {book.entryCount.toLocaleString()} moves</span><small>{new Date(book.createdAt).toLocaleDateString()} / {(book.data.byteLength / 1024).toFixed(1)} KB</small></div><div className="book-actions"><button type="button" title="Download Polyglot book" aria-label={`Download ${book.name}`} onClick={() => downloadFile(book.data, `${book.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bin`, 'application/octet-stream')}><Download size={18} /></button><button type="button" title="Delete book" aria-label={`Delete ${book.name}`} onClick={() => deleteBook(book)}><Trash2 size={17} /></button></div></div>)}{!books.length && <div className="empty-library"><BookOpen size={35} strokeWidth={1.2} /><h3>No books in the library</h3><p>Upload a Polyglot .bin or make one below from a PGN collection.</p></div>}</div><div className="library-explainer"><Info size={17} /><p>Books are copied into this browser's IndexedDB. A folder import is not a live link. Export a workspace backup to keep your books and bots together.</p></div></div><aside className="book-creator"><span className="eyebrow">IN-BROWSER BOOK MAKER</span><h2>From games<br /><em>to repertoire.</em></h2><p>Convert the first moves of your PGN collection into a real, weighted Polyglot .bin file.</p><label className="source-box creator-upload"><FileText size={20} /><span><strong>{creatorLabel || 'Choose PGN files'}</strong><small>Multiple games supported</small></span><Upload size={16} /><input type="file" accept=".pgn,.txt" multiple hidden onChange={(event) => uploadPgn(event, true)} /></label><label className="form-field"><span>BOOK NAME</span><input value={creatorName} onChange={(event) => setCreatorName(event.target.value)} placeholder="My opening book" /></label><label className="form-field"><span>ONLY THIS PLAYER (OPTIONAL)</span><input value={creatorTarget} onChange={(event) => setCreatorTarget(event.target.value)} placeholder="Exact PGN player name" /></label><label className="form-field"><span>MAXIMUM PLY</span><input type="number" min="1" max="80" value={creatorPly} onChange={(event) => setCreatorPly(Number(event.target.value))} /></label><button type="button" className="primary-button" disabled={!creatorPgn || bookBusy} onClick={generateLibraryBook}>{bookBusy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} {bookBusy ? 'Building book...' : 'Create Polyglot book'} <ArrowRight size={17} /></button><div className="creator-footnote">Entries are weighted by how often each move appears. You can download the resulting .bin and attach it to any bot.</div></aside></div>
               </motion.div>
             )}
 
             {view === 'storage' && (
               <motion.div key="storage" className="view-content storage-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="06 / YOUR DATA" title={<>Keep your <em>workspace.</em></>} description="Your profiles and books live in this browser. Export the saved workspace or link a backup file for autosave." />
+                <Header eyebrow="07 / YOUR DATA" title={<>Keep your <em>workspace.</em></>} description="Your profiles and books live in this browser. Export the saved workspace or link a backup file for autosave." />
                 <div className="storage-grid">
                   <section className="storage-main">
                     <div className="storage-feature">

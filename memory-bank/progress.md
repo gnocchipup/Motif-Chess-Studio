@@ -101,3 +101,27 @@ the production build were re-run afterwards and still pass.
    mop-up), draw contempt, a twofold-repetition penalty, a game-history backtrack penalty, and two
    reserved progress slots in the root frontier. The node ceiling now follows the clock (the old
    formula stopped after ~31k nodes at 235 ms of a 2,600 ms budget), which adds ~2–3 plies for free.
+10. **Pawn-endgame conversion via forcing pawn pushes + king escort (2026-12-03).** A won K+P vs K was
+   drawn (hikaru_v2 gauntlet, deck: White Kh1 vs Ke3+pg3). The winning plan is all quiet moves
+   (`...g2 ... g1=Q` and the escort `Kf3`/`Kf2`), which breadth pruning dropped; our search scored the
+   unique winning `Kf3` the same as the drawing `Kf4`/`Ke4`, so selection picked by centrality/check
+   style. `orderMoves` now marks a non-capturing pawn push onto its 6th/7th rank (`push >= 5`) as
+   forcing (priority +3.4, +1 ply extension in `negamax`, kept in quiescence) and treats a king move
+   adjacent to its advanced passer's push square as forcing (priority +3.6) — the "step in front of the
+   passer" rule. `Kf3` now scores 9.48 vs `Kf4` 1.74 (unsafe) at the decisive node; the full pipeline
+   picks `Kf3` at move 72 and move 74. Regression fixtures added to `tests/tactics.ts`. All unit
+   suites + `tsc --noEmit` + `vite build` (3.69 MB) pass.
+11. **Endgame selection + check suppression (2026-12-03, follow-up).** `candidateLoss` now trusts the
+   engine's rank order at full `sfPreference` strength in endgames and takes the more pessimistic of
+   `ownLoss` and `sfShare·rankLossOf(rank)` (instead of averaging, which let a compressed global rank
+   curve dilute a confidently-seen win; the old endgame factor was 0.45). And `tactics.ts` suppresses
+   the root check bonus and the `moveSalience` `+1.45` check term for non-capturing, non-promoting
+   checks when there is no non-pawn material — so the "weird" `72...h2+` now scores 3.74 vs 9.67 for
+   the quiet winning king moves. Asserts: `tests/quality.ts` (endgame loss not diluted, rank-lift) and
+   `tests/tactics.ts` (tempo check not chosen).
+12. **Bot library split from the builder (2026-12-03).** Added a `library` view and a `builderMode`
+   (`'create' | 'edit'`). `NAV` "Bot builder" opens create-new; a library card opens edit. `saveDraft`
+   is dirty-guarded (fingerprint excludes rating/games/updatedAt) and a "Save as new bot" avoids
+   accidental overwrite. The builder rail is now a scrollable quick-switch with an "Open bot library"
+   link. Live-verified with `test-artifacts/library-flow.mjs`; all unit suites + `tsc --noEmit` +
+   `vite build` (3.70 MB) pass.

@@ -95,7 +95,10 @@ try {
   console.log('Ratings and tournament persisted after reload');
 
   // A saved builder edit must not wipe the rating
-  await nav('Bot builder');
+  await nav('Bot library');
+  await page.locator('.bot-card').first().click();
+  // A rating-neutral tweak makes the edit Save enabled; the ladder must not move after saving.
+  await page.getByRole('slider', { name: 'Fast mover / slow mover', exact: true }).press('ArrowRight');
   await page.getByRole('button', { name: /Save personality/ }).click();
   await page.getByText(/saved to your local library/).waitFor();
   await nav('Tournament');
