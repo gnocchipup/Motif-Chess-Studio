@@ -34,7 +34,7 @@ try {
   await page.locator('.chip', { hasText: 'improviser' }).locator('input').uncheck();
   await page.locator('.include-human input').check();
   await page.getByLabel('MOVE LIMIT').fill('8');
-  await page.getByLabel('SEARCH TIME / MOVE').selectOption('200');
+  await page.getByLabel('BOT THINK TIME').selectOption('200');
   await page.getByRole('button', { name: /Start tournament \(3 games\)/ }).click();
   await page.getByRole('button', { name: /Play your game vs/ }).waitFor({ timeout: 60000 });
   await page.getByRole('button', { name: /Play your game vs/ }).click();
@@ -57,6 +57,7 @@ try {
   await page.getByRole('button', { name: 'Select all', exact: true }).click();
   await page.getByLabel('Arena games').selectOption('2');
   await page.getByLabel('MOVE LIMIT').fill('6');
+  await page.getByLabel('BOT THINK TIME').selectOption('200');
   await page.getByRole('button', { name: /Start arena \(2 games\)/ }).click();
   await page.getByText('DONE', { exact: true }).waitFor({ timeout: 240000 });
   const rows = await page.locator('.standings .data-row:not(.head)').count();

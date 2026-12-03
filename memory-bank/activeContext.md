@@ -76,6 +76,19 @@ searchable bot grid scales in the library view. `test-artifacts/library-flow.mjs
 validates grid/search, create-vs-edit and the dirty-guarded save; `tests/arena.mjs` now uses the
 library flow for its "saving keeps Elo" check.
 
+**Tournament Phase 1 (same session).** Default per-move budget is now **Time control** (`arena.ts`:
+`searchCapMs === 0` → `budget = thinkTimeMs · 0.86`, no fixed clamp), with Fast/Balanced/Thorough still
+selectable. This also restores the live Stockfish rank pass in tournaments (it was skipped when the
+cap made `sfBudget < 175ms`) and removes the depth-0 greedy fallback that produced the `Bxd6`-style
+blunders. The runner warms the `EnginePool` before play (`EnginePool.warm()` + an 8s cap) and surfaces
+`warming` / `activeGames` heartbeat text; `ReviewPanel` now handles ←/→/Home/End (tournament **and**
+Study Lab review). Human-included events gained **Withdraw** (forfeit remaining games → opponent scores,
+via `withdrawHuman`) instead of any "skip/omit"; the pending-game banner is blocking and offers
+Withdraw. Arena no longer decrements `reserved` on a failed game (removed an infinite-retry risk).
+Decisions: withdrawal = forfeit; multi-session **Resume** is deferred to Phase 2. Regression tests added
+to `tests/smoke.ts` (2-player double RR = 2 games, `runJobs` completion, follow-the-clock budget);
+Playwright verified 2-bot double RR → DONE 2/2 and the withdrawal path → DONE 3/3.
+
 ## Next steps / open items
 
 1. **K+R vs K conversion still circles** (measured with `test-artifacts/endgame-probe.ts`: 2–3 repeated

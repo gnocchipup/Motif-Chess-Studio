@@ -125,3 +125,9 @@ the production build were re-run afterwards and still pass.
    accidental overwrite. The builder rail is now a scrollable quick-switch with an "Open bot library"
    link. Live-verified with `test-artifacts/library-flow.mjs`; all unit suites + `tsc --noEmit` +
    `vite build` (3.70 MB) pass.
+13. **Tournament Phase 1 (2026-12-03).** `playGame` now follows the time control by default
+   (`searchCapMs === 0`); tournament UI default is "Time control" with Fast/Balanced/Thorough caps. The
+   runner warms the engine pool and shows a preparing/in-play heartbeat; review gained arrow/Home/End
+   keys; human-included events support withdrawal (forfeit remaining games). Fixed the arena retry
+   decrement and added smoke tests (2-bot double RR = 2, `runJobs` completion, clock-following budget).
+   Playwright: 2-bot double RR → DONE 2/2, withdrawal → DONE 3/3, existing human/arena suites pass.

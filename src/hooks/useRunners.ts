@@ -49,6 +49,10 @@ export function useTournamentRunner(deps: Deps) {
   const tRef = useRef<TournamentState | null>(null);
   const ctl = useRef<RunControl>({ stop: false, paused: false });
   const waiterRef = useRef<{ key: string; resolve: (game: PlayedGame | null) => void } | null>(null);
+  const [warming, setWarming] = useState(false);
+  const [activeGames, setActiveGames] = useState(0);
+  const [withdrawnHuman, setWithdrawnHuman] = useState(false);
+  const humanWithdrawn = useRef(false);
 
   const commit = useCallback((update: (previous: TournamentState) => TournamentState) => {
     if (!tRef.current) return;
@@ -109,14 +113,38 @@ export function useTournamentRunner(deps: Deps) {
     tRef.current = initial;
     setTournament(initial);
     setPendingHuman(null);
+    humanWithdrawn.current = false;
+    setWithdrawnHuman(false);
+    setActiveGames(0);
     saveTournament(initial).catch(() => {});
     const control: RunControl = { stop: false, paused: false };
     ctl.current = control;
     const concurrency = Math.max(1, Math.min(config.concurrency, Math.max(1, pairings.length || config.concurrency)));
     const pool = new EnginePool(concurrency);
+    // Warm the workers while the UI shows "Preparing engines…" so the first games don't look stalled.
+    setWarming(true);
+    try { await Promise.race([pool.warm(), new Promise<void>((resolve) => setTimeout(resolve, 8000))]); }
+    finally { setWarming(false); }
     let failures = 0;
 
     const nameFor = (id: string) => id === USER_ENTRANT_ID ? user.username : botUsername(botsRef.current.find((bot) => bot.id === id) ?? bots.find((bot) => bot.id === id) ?? { name: id });
+
+    // A withdrawing player forfeits the games they have not played yet; the opponent gets the point.
+    const forfeitHumanPairing = (pairing: Pairing) => {
+      const humanIsWhite = pairing.white === USER_ENTRANT_ID;
+      const result: PlayedGame['result'] = humanIsWhite ? '0-1' : '1-0';
+      const whiteName = nameFor(pairing.white);
+      const blackName = nameFor(pairing.black);
+      const pgn = `[Event "Motif Studio"]\n[Round "${pairing.round}"]\n[White "${whiteName}"]\n[Black "${blackName}"]\n[Result "${result}"]\n[Termination "Withdrawal"]\n\n${result}`;
+      const forfeit: PlayedGame = {
+        id: crypto.randomUUID(), round: pairing.round, white: whiteName, black: blackName,
+        whiteId: pairing.white, blackId: pairing.black,
+        result, termination: 'Withdrawal', startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        moves: [], pgn, control: initial.control,
+      };
+      commit((previous) => previous.games.some((item) => item.id === forfeit.id) ? previous : { ...previous, games: [...previous.games, forfeit] });
+      depsRef.current.applyResult?.(forfeit.whiteId ?? '', forfeit.blackId ?? '', scoreOf(forfeit.result));
+    };
 
     const runBotPairing = async (pairing: Pairing, engine: import('../lib/engine').BrowserEngine) => {
       const { botsRef: bots_, booksRef, applyResult } = depsRef.current;
@@ -124,6 +152,7 @@ export function useTournamentRunner(deps: Deps) {
       const black = bots_.current.find((bot) => bot.id === pairing.black);
       if (!white || !black) return;
       let game: PlayedGame | null = null;
+      setActiveGames((n) => n + 1);
       try {
         game = await playGame({
           white: { kind: 'bot', bot: structuredClone(white) }, black: { kind: 'bot', bot: structuredClone(black) },
@@ -135,7 +164,7 @@ export function useTournamentRunner(deps: Deps) {
           },
           isStopped: () => control.stop, waitIfPaused: () => waitIfPaused(control),
         });
-      } catch { failures += 1; }
+      } catch { failures += 1; } finally { setActiveGames((n) => Math.max(0, n - 1)); }
       if (!game) return;
       commit((previous) => ({ ...previous, games: [...previous.games, game!] }));
       applyResult?.(white.id, black.id, scoreOf(game.result));
@@ -156,13 +185,11 @@ export function useTournamentRunner(deps: Deps) {
             const round = Math.floor(reserved / Math.max(1, currentBots.length)) + 1;
             const pairing = arenaPairing(currentBots, recentPairs, round);
             if (!pairing) { reserved -= 1; return; }
-            const beforeCount = tRef.current?.games.length ?? 0;
             const engine = await pool.acquire();
             try {
               await runBotPairing(pairing, engine);
               recentPairs.unshift([pairing.white, pairing.black].sort().join('|'));
               recentPairs.splice(24);
-              if ((tRef.current?.games.length ?? 0) === beforeCount) reserved -= 1;
             } finally { pool.release(engine); }
           }
         };
@@ -178,18 +205,23 @@ export function useTournamentRunner(deps: Deps) {
           const roundBots = botPairings.filter((p) => p.round === round);
           if (roundBots.length) botRuns.push(runJobs(roundBots, concurrency, pool, control, runBotPairing));
           const hp = humanPairings.find((p) => p.round === round);
-          if (hp) {
-            const key = `${initial.id}:${hp.round}:${hp.white}:${hp.black}`;
-            const game = await new Promise<PlayedGame | null>((resolve) => {
-              waiterRef.current = { key, resolve };
-              setPendingHuman({
-                key, pairing: hp, control: humanControl, tournamentId: initial.id,
-                whiteName: nameFor(hp.white), blackName: nameFor(hp.black),
-              });
+          if (!hp) continue;
+          // The player withdrew: forfeit the remaining human game and keep the tournament moving.
+          if (humanWithdrawn.current) { forfeitHumanPairing(hp); continue; }
+          const key = `${initial.id}:${hp.round}:${hp.white}:${hp.black}`;
+          const game = await new Promise<PlayedGame | null>((resolve) => {
+            waiterRef.current = { key, resolve };
+            setPendingHuman({
+              key, pairing: hp, control: humanControl, tournamentId: initial.id,
+              whiteName: nameFor(hp.white), blackName: nameFor(hp.black),
             });
-            waiterRef.current = null;
-            setPendingHuman(null);
-            if (control.stop || !game) break;
+          });
+          waiterRef.current = null;
+          setPendingHuman(null);
+          if (control.stop) break;
+          if (!game) {
+            if (humanWithdrawn.current) { forfeitHumanPairing(hp); continue; }
+            break; // stopped without a result
           }
         }
         if (!control.stop) await Promise.all(botRuns);
@@ -215,6 +247,11 @@ export function useTournamentRunner(deps: Deps) {
     ctl.current.stop = true; ctl.current.paused = false;
     if (waiterRef.current) { const waiter = waiterRef.current; waiterRef.current = null; setPendingHuman(null); waiter.resolve(null); }
   }, []);
+  const withdrawHuman = useCallback(() => {
+    humanWithdrawn.current = true;
+    setWithdrawnHuman(true);
+    if (waiterRef.current) { const waiter = waiterRef.current; waiterRef.current = null; setPendingHuman(null); waiter.resolve(null); }
+  }, []);
   const clear = useCallback(() => {
     if (tRef.current && (tRef.current.status === 'running' || tRef.current.status === 'paused')) return;
     tRef.current = null;
@@ -223,7 +260,7 @@ export function useTournamentRunner(deps: Deps) {
     clearTournament().catch(() => {});
   }, []);
 
-  return { tournament, pendingHuman, completeHumanGame, start, pause, resume, stop, clear };
+  return { tournament, pendingHuman, warming, activeGames, withdrawnHuman, completeHumanGame, start, pause, resume, stop, withdrawHuman, clear };
 }
 
 /* ------------------------------------------------------------ Study games */

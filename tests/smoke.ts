@@ -5,8 +5,9 @@ import { parsePgnCollection, samplePlayerPositions, STARTER_PGN } from '../src/l
 import { initialClocks, finishMove, validateTimeControl } from '../src/lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_USER } from '../src/lib/types';
 import { profilePositions, MOTIFS, hangLoss } from '../src/lib/motifs';
-import { computeStandings, eloUpdate, playGame, roundRobin, type Side } from '../src/lib/arena';
+import { computeStandings, eloUpdate, playGame, roundRobin, runJobs, type Side } from '../src/lib/arena';
 import type { BrowserEngine } from '../src/lib/engine';
+import type { EnginePool } from '../src/lib/enginePool';
 import type { PlayedGame } from '../src/lib/types';
 import { exportWorkspace, importWorkspace, starterBots } from '../src/lib/storage';
 import { computeSearchBudget, runSelectiveTacticalSearch } from '../src/lib/tactics';
@@ -71,6 +72,9 @@ async function main() {
   assert.equal(single.length, 6);
   assert.equal(roundRobin(ids, true).length, 12);
   assert.equal(roundRobin(['A', 'B', 'C'], false).length, 3);
+  // Regression: two players in a double round robin play exactly two games, not four.
+  assert.equal(roundRobin(['A', 'B'], false).length, 1);
+  assert.equal(roundRobin(['A', 'B'], true).length, 2);
   const pairKeys = new Set(single.map((p) => [p.white, p.black].sort().join('-')));
   assert.equal(pairKeys.size, 6, 'each pair meets exactly once');
   const asWhite = ids.map((id) => single.filter((p) => p.white === id).length);
@@ -84,6 +88,19 @@ async function main() {
   assert.deepEqual(elo, { a: { rating: 1520, games_played: 1 }, b: { rating: 1490, games_played: 26 } });
   const drawElo = eloUpdate({ rating: 1600, games_played: 30 }, { rating: 1400, games_played: 30 }, 0.5);
   assert.ok(drawElo.a.rating < 1600 && drawElo.b.rating > 1400);
+
+  // runJobs must attempt every job once with a bounded pool (no stalls, balanced acquire/release).
+  const ran: string[] = [];
+  let held = 0, peak = 0;
+  const fakePool = {
+    acquire: async () => { held += 1; peak = Math.max(peak, held); return {} as BrowserEngine; },
+    release: () => { held -= 1; },
+    dispose: () => {},
+  } as unknown as EnginePool;
+  await runJobs(['a', 'b', 'c', 'd', 'e'], 2, fakePool, { stop: false, paused: false }, async (job) => { await Promise.resolve(); ran.push(job); });
+  assert.deepEqual([...ran].sort(), ['a', 'b', 'c', 'd', 'e'], 'every job runs exactly once');
+  assert.equal(held, 0, 'all engines are released');
+  assert.ok(peak <= 2, 'never holds more engines than the pool allows');
 
   // ---- headless game runner with a stand-in engine (first legal moves in order)
   const fakeEngine = { search: async (fen: string) => new Chess(fen).moves({ verbose: true }).map((m) => `${m.from}${m.to}${m.promotion || ''}`) } as unknown as BrowserEngine;
@@ -106,6 +123,9 @@ async function main() {
   assert.ok(flagged && (flagged.termination === 'Time forfeit' || flagged.moves.length === 600 || flagged.result !== '*'));
   const stopped = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: DEFAULT_TIME_CONTROL, engine: fakeEngine, searchCapMs: 100, maxMoves: 10, isStopped: () => true, waitIfPaused: async () => {} });
   assert.equal(stopped, null);
+  // Follow-the-clock budget (searchCapMs 0) still completes a game (short control to keep the test quick).
+  const clocked = await playGame({ white: botSide('One'), black: botSide('Two'), books: [], control: { primary: { minutes: 0.1, increment: 0, moves: 'G' }, secondary: { minutes: 0.1, increment: 0, moves: 'G' } }, engine: fakeEngine, searchCapMs: 0, maxMoves: 8, ...hooks });
+  assert.ok(clocked && clocked.moves.length > 0, 'a clock-following budget plays normally');
 
   // ---- Selective Tactical Search Layer tests
   const testBot = {

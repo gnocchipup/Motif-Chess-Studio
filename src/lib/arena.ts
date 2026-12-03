@@ -218,10 +218,14 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
     let source: GameMove['source'];
     let used: number;
     let tacticalNote: string | undefined;
+    // searchCapMs > 0 is an explicit per-move ceiling (Fast/Balanced/Thorough). When it is 0 the move
+    // budget follows the time control: thinkTimeMs already derives a sensible amount from the remaining
+    // clock, increments, phase and the bot's pace, and bounds it by maxThinkSeconds.
+    const moveBudget = (target: number) => (o.searchCapMs > 0 ? Math.min(o.searchCapMs, target * .86) : target * .86);
     try {
       if (player.kind === 'bot') {
         const target = thinkTimeMs(features, clocks[side], movesLeft, player.bot.tuning, moves.length);
-        const budget = Math.max(0, Math.min(o.searchCapMs, target * .86, clocks[side] * .2, clocks[side] - 35));
+        const budget = Math.max(0, Math.min(moveBudget(target), clocks[side] * .2, clocks[side] - 35));
         const book = o.books.find((item) => item.id === player.bot.bookId);
         const decision = await decideBotMove(board, player.bot, book, o.engine, budget, previous, {
           remainingClockMs: clocks[side],
@@ -232,12 +236,13 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
         tacticalNote = decision.tactical?.summaryNote;
         used = decision.source === 'book' ? Math.round(350 + Math.random() * 900) : target;
       } else {
+        const target = thinkTimeMs(features, clocks[side], movesLeft, SF_TUNING, moves.length);
         let ranking: string[] = [];
-        try { ranking = await o.engine.search(board.fen(), player.depth, 1, o.searchCapMs); }
+        try { ranking = await o.engine.search(board.fen(), player.depth, 1, Math.max(150, Math.round(moveBudget(target)))); }
         catch { if (o.isStopped()) return null; }
         chosen = legal.find((move) => uci(move) === ranking[0]) ?? legal[Math.floor(Math.random() * legal.length)];
         source = 'engine';
-        used = thinkTimeMs(features, clocks[side], movesLeft, SF_TUNING, moves.length);
+        used = target;
       }
     } catch (error) {
       if (o.isStopped()) return null;

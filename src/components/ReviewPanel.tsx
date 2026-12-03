@@ -25,6 +25,21 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
     return () => window.clearTimeout(timer);
   }, [auto, ply, length]);
 
+  // Keyboard navigation while reviewing a game (tournament and study review share this panel):
+  // Arrow keys step a move, Home/End jump to either end. Ignore while typing in a field.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); setAuto(false); setPly((value) => Math.max(0, value - 1)); }
+      else if (event.key === 'ArrowRight') { event.preventDefault(); setAuto(false); setPly((value) => Math.min(length, value + 1)); }
+      else if (event.key === 'Home') { event.preventDefault(); setAuto(false); setPly(0); }
+      else if (event.key === 'End') { event.preventDefault(); setAuto(false); setPly(length); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [length]);
+
   const position = useMemo(() => {
     const board = new Chess(game?.startFen);
     if (game) for (const move of game.moves.slice(0, ply)) board.move({ from: move.from, to: move.to, promotion: move.promotion });

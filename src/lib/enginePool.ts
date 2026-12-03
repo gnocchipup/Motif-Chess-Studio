@@ -14,6 +14,11 @@ export class EnginePool {
     }
   }
 
+  /** Load every worker up front so the first games are not delayed by WASM start-up. Best effort. */
+  async warm(): Promise<void> {
+    await Promise.all(this.all.map((engine) => engine.start().catch(() => undefined)));
+  }
+
   acquire(): Promise<BrowserEngine> {
     const engine = this.idle.pop();
     if (engine) return Promise.resolve(engine);

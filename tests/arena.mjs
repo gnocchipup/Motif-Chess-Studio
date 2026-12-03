@@ -70,6 +70,7 @@ try {
   // ---- Tournament
   await nav('Tournament');
   await page.getByLabel('MOVE LIMIT').fill('12');
+  await page.getByLabel('BOT THINK TIME').selectOption('200');
   await page.getByRole('radio', { name: /Double/ }).click();
   await page.getByRole('radio', { name: /Single/ }).click();
   await page.locator('.chip', { hasText: 'improviser' }).locator('input').uncheck();

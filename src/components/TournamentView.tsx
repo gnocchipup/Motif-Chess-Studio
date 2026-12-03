@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { usePersistentState } from '../hooks/usePersistentState';
-import { Download, LoaderCircle, Pause, Play, Repeat, Repeat2, RotateCcw, Shuffle, Square as StopIcon, Target, Trash2, Trophy } from 'lucide-react';
+import { Download, LoaderCircle, Pause, Play, Repeat, Repeat2, RotateCcw, Shuffle, Square as StopIcon, Target, Trash2, Trophy, X } from 'lucide-react';
 import ReviewPanel from './ReviewPanel';
 import { SectionHeading, TimeControlEditor } from './ui';
 import { computeStandings } from '../lib/arena';
@@ -17,13 +17,14 @@ type Props = {
   pendingHuman: PendingHumanGame | null;
   runner: {
     start: (config: TournamentConfig) => void; pause: () => void; resume: () => void; stop: () => void; clear: () => void;
+    withdrawHuman: () => void; warming?: boolean; activeGames?: number; withdrawnHuman?: boolean;
   };
   onPlayHumanGame: (pending: PendingHumanGame) => void;
   onResetRatings: () => void;
   notify: (message: string, error?: boolean) => void;
 };
 
-const SPEEDS = [{ label: 'Fast', ms: 200 }, { label: 'Balanced', ms: 450 }, { label: 'Thorough', ms: 1000 }];
+const SPEEDS = [{ label: 'Time control', ms: 0 }, { label: 'Fast', ms: 200 }, { label: 'Balanced', ms: 450 }, { label: 'Thorough', ms: 1000 }];
 type Mode = TournamentConfig['mode'];
 
 export default function TournamentView({ bots, user, tournament, pendingHuman, runner, onPlayHumanGame, onResetRatings, notify }: Props) {
@@ -33,7 +34,7 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
   const [gamesPerOpponent, setGamesPerOpponent] = usePersistentState('arena.gauntletGames', 2);
   const [includeHuman, setIncludeHuman] = usePersistentState('arena.includeHuman', false);
   const [arenaGames, setArenaGames] = usePersistentState('arena.arenaGames', 20);
-  const [speed, setSpeed] = usePersistentState('arena.speed', 450);
+  const [speed, setSpeed] = usePersistentState('arena.budget', 0);
   const [parallel, setParallel] = usePersistentState('arena.parallel', 2);
   const [maxMoves, setMaxMoves] = usePersistentState('arena.maxMoves', 100);
   const [control, setControl] = usePersistentState<TimeControl>('arena.control', {
@@ -175,7 +176,7 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
               </label>
             ) : <div className="arena-spacer" />}
             <label className="form-field"><span>MOVE LIMIT</span><input type="number" min="10" max="300" value={maxMoves} onChange={(event) => setMaxMoves(Number(event.target.value))} disabled={active} /></label>
-            <label className="form-field"><span>SEARCH TIME / MOVE</span><select value={speed} onChange={(event) => setSpeed(Number(event.target.value))} disabled={active}>{SPEEDS.map((item) => <option key={item.ms} value={item.ms}>{item.label} ({item.ms} ms)</option>)}</select></label>
+            <label className="form-field"><span>BOT THINK TIME</span><select value={speed} onChange={(event) => setSpeed(Number(event.target.value))} disabled={active}>{SPEEDS.map((item) => <option key={item.ms} value={item.ms}>{item.ms === 0 ? 'Time control (use the clock)' : `${item.label} (${item.ms} ms cap)`}</option>)}</select></label>
             <label className="form-field"><span>PARALLEL GAMES</span><select value={parallel} onChange={(event) => setParallel(Number(event.target.value))} disabled={active}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
           </div>
           {mode === 'gauntlet' && hero && (
@@ -196,16 +197,20 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
             {tournament?.status === 'running' && <button type="button" className="outline-button" onClick={runner.pause}><Pause size={15} /> Pause</button>}
             {tournament?.status === 'paused' && <button type="button" className="outline-button" onClick={runner.resume}><Play size={15} /> Resume</button>}
             {active && <button type="button" className="outline-button" onClick={runner.stop}><StopIcon size={14} /> Stop</button>}
-            <span className="study-hint">{humanMode ? 'Bot games run in the background while you play. The next round starts when your game finishes.' : 'Simulated clocks finish in about a minute per game. Elo: start 1500, K 40 for the first 20 games, then 20.'}</span>
+            {active && tournament?.includeHuman && !runner.withdrawnHuman && <button type="button" className="outline-button" onClick={() => { if (window.confirm('Withdraw from the tournament? Any remaining games will be forfeited.')) runner.withdrawHuman(); }}><X size={14} /> Withdraw</button>}
+            <span className="study-hint">{humanMode ? 'Bot games run in the background while you play. The next round starts when your game finishes — or withdraw to forfeit your remaining games.' : 'Bots use simulated clocks: Time control follows the clock; caps keep games quick. Elo: start 1500, K 40 for the first 20 games, then 20.'}</span>
           </div>
         </section>
 
         {pendingHuman && (
           <section className="builder-section human-pending-section">
-            <SectionHeading number="·" title="Your tournament game is ready" detail={`Round ${pendingHuman.pairing.round}: ${pendingHuman.whiteName} vs ${pendingHuman.blackName}. The next round starts when you finish.`} />
-            <button type="button" className="primary-button" onClick={() => onPlayHumanGame(pendingHuman)}>
-              <Play size={15} fill="currentColor" /> Play your game vs {pendingHuman.whiteName === user.username ? pendingHuman.blackName : pendingHuman.whiteName}
-            </button>
+            <SectionHeading number="·" title="Your tournament game is ready" detail={`Round ${pendingHuman.pairing.round}: ${pendingHuman.whiteName} vs ${pendingHuman.blackName}. Bot games are paused until you finish.`} />
+            <div className="study-action-row">
+              <button type="button" className="primary-button" onClick={() => onPlayHumanGame(pendingHuman)}>
+                <Play size={15} fill="currentColor" /> Play your game vs {pendingHuman.whiteName === user.username ? pendingHuman.blackName : pendingHuman.whiteName}
+              </button>
+              <button type="button" className="delete-link" onClick={() => { if (window.confirm('Withdraw from the tournament? Any remaining games will be forfeited.')) runner.withdrawHuman(); }}><X size={14} /> Withdraw (forfeit remaining games)</button>
+            </div>
           </section>
         )}
 
@@ -216,6 +221,8 @@ export default function TournamentView({ bots, user, tournament, pendingHuman, r
               <div className="tourney-status">
                 <span className={`status-pill ${tournament.status}`}>{active && <LoaderCircle size={12} className={tournament.status === 'running' ? 'spin' : ''} />} {tournament.status.toUpperCase()}</span>
                 <span>{tournament.games.length}{tournament.total > 0 ? ` of ${tournament.total}` : ''} games</span>
+                {active && runner.warming && <span className="study-hint"><LoaderCircle size={12} className="spin" /> Preparing engines…</span>}
+                {active && !runner.warming && (runner.activeGames ?? 0) > 0 && <span className="study-hint">{runner.activeGames} game{runner.activeGames === 1 ? '' : 's'} in play</span>}
                 {tournament.total > 0 && <div className="progress-track grow"><span style={{ width: `${Math.round(tournament.games.length / Math.max(1, tournament.total) * 100)}%` }} /></div>}
               </div>
               <div className="data-table standings" role="table" aria-label="Standings">

@@ -63,6 +63,7 @@ try {
   await page.getByLabel('Hero bot').selectOption({ index: 1 });
   await page.getByLabel('Games per opponent').selectOption('2');
   await page.getByLabel('MOVE LIMIT').fill('12');
+  await page.getByLabel('BOT THINK TIME').selectOption('200');
   const heroLabel = await page.getByLabel('Hero bot').inputValue();
   await page.getByRole('button', { name: /Start gauntlet \(4 games\)/ }).click();
   await page.getByText('DONE', { exact: true }).waitFor({ timeout: 240000 });
