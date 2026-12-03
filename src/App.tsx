@@ -34,7 +34,7 @@ import { buildSfFitSamples, fitSfSliders } from './lib/sfFit';
 import { QUALITY_BAND_LABEL, QUALITY_BANDS, summarizeQuality } from './lib/playerQuality';
 import { collectQualitySamples, QUALITY_DEPTH, QUALITY_LINES } from './lib/qualityAssess';
 import { PUZZLES, PUZZLE_SOURCE, runPuzzleSuite } from './lib/puzzleSuite';
-import { breadthAnchorPlies, breadthAtPly } from './lib/tactics';
+import { branchWidthAtPly, breadthAnchorPlies, breadthAtPly, rootWidthFromBreadth } from './lib/tactics';
 
 type GameState = 'setup' | 'playing' | 'paused' | 'finished';
 
@@ -142,12 +142,15 @@ function BreadthControls({ tuning, onChange }: { tuning: BotProfile['tuning']; o
   const x = (ply: number) => 4 + ((ply - 1) / Math.max(1, depth - 1)) * 92;
   const y = (breadth: number) => 27 - (breadth / 100) * 24;
   const read = (key: keyof BotProfile['tuning']) => Math.round(tuning[key] ?? 65);
+  // State the reply counts the sliders actually buy: "100" used to mean seven replies, which read as
+  // "calculates widely" while the search was still narrow.
+  const replies = (plyValue: number) => branchWidthAtPly(tuning, plyValue, depth);
   return (
     <>
-      <Slider label={`Breadth at root (${ply(root.ply)})`} value={read(root.key)} hint={`Your depth is ${depth} plies. How many root moves enter the search; a low value prunes hard near the root, a high value examines the whole candidate list.`} onChange={(value) => onChange(root.key, value)} />
-      <Slider label={`Breadth ${ply(shallow.ply)}`} value={read(shallow.key)} hint={`Branching kept ${ply(shallow.ply)} of the ${depth}-ply search. The first half of the tree stays wide when this is high.`} onChange={(value) => onChange(shallow.key, value)} />
-      <Slider label={`Breadth ${ply(deep.ply)}`} value={read(deep.key)} hint={`Branching kept ${ply(deep.ply)}. Lower it to tighten the tree as the search approaches the horizon.`} onChange={(value) => onChange(deep.key, value)} />
-      <Slider label={`Breadth at horizon (${ply(horizon.ply)})`} value={read(horizon.key)} hint={`Branching kept at the last ply of the ${depth}-ply search. A low value stays wide early and prunes hard near the horizon; a high value keeps calculating widely to the end.`} onChange={(value) => onChange(horizon.key, value)} />
+      <Slider label={`Breadth at root (${ply(root.ply)})`} value={read(root.key)} hint={`Your depth is ${depth} plies. How many root moves enter the search — currently ${rootWidthFromBreadth(read(root.key))} of the legal moves. A low value prunes hard near the root.`} onChange={(value) => onChange(root.key, value)} />
+      <Slider label={`Breadth ${ply(shallow.ply)}`} value={read(shallow.key)} hint={`Branching kept ${ply(shallow.ply)} of the ${depth}-ply search — currently ${replies(shallow.ply)} replies per move. The first half of the tree stays wide when this is high.`} onChange={(value) => onChange(shallow.key, value)} />
+      <Slider label={`Breadth ${ply(deep.ply)}`} value={read(deep.key)} hint={`Branching kept ${ply(deep.ply)} — currently ${replies(deep.ply)} replies. Lower it to tighten the tree as the search approaches the horizon.`} onChange={(value) => onChange(deep.key, value)} />
+      <Slider label={`Breadth at horizon (${ply(horizon.ply)})`} value={read(horizon.key)} hint={`Branching kept at the last ply of the ${depth}-ply search — currently ${replies(horizon.ply)} replies. Wide costs depth: the search gives up a ply rather than spread itself too thin.`} onChange={(value) => onChange(horizon.key, value)} />
       <div className="breadth-curve">
         <svg viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label={`Branching width at each ply of the ${depth}-ply search`}>
           <polyline points={samples.map((value, index) => `${4 + (index / (samples.length - 1)) * 92},${y(value)}`).join(' ')} fill="none" stroke="var(--gold)" strokeWidth="1.6" />

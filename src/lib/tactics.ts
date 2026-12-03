@@ -100,6 +100,8 @@ export type TacticalSearchResult = {
   effectiveDepth: number;
   completedDepth: number;
   candidateBreadth: number;
+  /** Mean reply count per interior node: how wide the tree actually was, not just how deep. */
+  averageWidth: number;
   budgetMs: number;
   elapsedMs: number;
   interrupted: boolean;
@@ -136,9 +138,7 @@ const BREADTH_ANCHORS: { ply: number; key: keyof BotProfile['tuning'] }[] = [
   { ply: MAX_TACTICAL_DEPTH, key: 'breadthLate' },
 ];
 const BREADTH_SPAN = Math.max(1, MAX_TACTICAL_DEPTH - 1);
-/** Candidate counts at 100% breadth. They keep the default 65% curve at its previous widths. */
-const ROOT_WIDTH_BASE = 9;
-const BRANCH_WIDTH_BASE = 4.2;
+/** Candidate counts at 100% breadth. Quiescence keeps the old multiplier; the interior width does not. */
 const QUIESCENCE_WIDTH_BASE = 5.8;
 
 /** Transposition table and null-move pruning, borrowed from the material engine in engineComparison.md. */
@@ -212,9 +212,37 @@ export function breadthWidthMultiplier(breadth: number): number {
   return 0.3 + (clamp(numberOr(breadth, DEFAULT_TUNING.breadthMidLate), 0, 100) / 100) * 1.4;
 }
 
+/**
+ * Reply count a slider value buys at one node. The old mapping was `4.2 × breadthWidthMultiplier` — 5 at
+ * 65 and 7 at 100 — so "100" was still a narrow search; a personality that is meant to calculate widely
+ * could not. The range is now 2..14, and 50 (the historical baseline) is 8.
+ */
+const BRANCH_WIDTH_MIN = 2;
+const BRANCH_WIDTH_MAX = 14;
+const ROOT_WIDTH_MIN = 4;
+const ROOT_WIDTH_MAX = 20;
+
+function widthFromBreadth(breadth: number, min: number, max: number): number {
+  return Math.round(min + (clamp(numberOr(breadth, 50), 0, 100) / 100) * (max - min));
+}
+
 /** Children examined at a node on search ply `ply` (1 = the root move list). */
 export function branchWidthAtPly(tuning: BotProfile['tuning'], ply: number, depth: number): number {
-  return Math.max(1, Math.round(BRANCH_WIDTH_BASE * breadthWidthMultiplier(breadthAtPly(tuning, ply, depth))));
+  return Math.max(1, widthFromBreadth(breadthAtPly(tuning, ply, depth), BRANCH_WIDTH_MIN, BRANCH_WIDTH_MAX));
+}
+
+/** Root candidates a breadth slider value buys (the root is scored separately and can be wider). */
+export function rootWidthFromBreadth(breadth: number): number {
+  return widthFromBreadth(breadth, ROOT_WIDTH_MIN, ROOT_WIDTH_MAX);
+}
+
+/** Mean reply count across the interior plies of a search, used to keep width and depth in one budget. */
+export function averageBranchWidth(tuning: BotProfile['tuning'], depth: number): number {
+  const plies = searchDepth(depth);
+  if (plies <= 1) return Math.max(1, widthFromBreadth(breadthAtPly(tuning, 1, 1), BRANCH_WIDTH_MIN, BRANCH_WIDTH_MAX));
+  let total = 0;
+  for (let ply = 2; ply <= plies; ply++) total += branchWidthAtPly(tuning, ply, plies);
+  return total / (plies - 1);
 }
 
 /**
@@ -241,24 +269,34 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
   const trouble = Math.max(5, numberOr(bot.tuning.troubleSeconds, DEFAULT_TUNING.troubleSeconds)) * 1000;
   const highComplexity = board.isCheck() || legal.filter(isForcingMove).length >= 4;
   const inTimeTrouble = remaining < trouble;
-  const effectiveDepth = remaining < 1500 ? 1 : remaining < 4500 ? Math.min(2, depth)
+  let effectiveDepth = remaining < 1500 ? 1 : remaining < 4500 ? Math.min(2, depth)
     : inTimeTrouble ? Math.max(1, Math.ceil(depth * .65)) : depth;
   const width = remaining < 4500 ? .62 : inTimeTrouble ? .8 : highComplexity ? 1.12 : 1;
   const available = Math.max(0, Math.min(numberOr(options.budgetMs, 420), 5000, remaining * .22, remaining - 30));
   const budgetMs = Math.floor(remaining < 4500 ? Math.min(available, 110, remaining * .12)
     : available * (inTimeTrouble ? .82 : highComplexity || depth > 5 ? 1 : .9));
-  const rootBreadth = breadthAtPly(bot.tuning, 1, effectiveDepth);
+  const nodesFor = (depthToSearch: number) => Math.round(clamp(
+    budgetMs * NODES_PER_MS * (0.75 + (averageBreadth(bot.tuning, depthToSearch) / 100) * 0.5) * width,
+    4000 + depthToSearch * 700,
+    MAX_SEARCH_NODES,
+  ));
+  // Width and depth share one budget: at the node rate this search actually achieves, an alpha-beta tree
+  // fits roughly `width^(depth/2)` real nodes. A wide bot at a deep horizon cannot have both, so drop a ply
+  // instead of pretending to search eleven of them — the alternative is a tree that is wide on paper and
+  // six nodes deep in practice.
+  while (effectiveDepth > 3) {
+    const cost = Math.pow(averageBranchWidth(bot.tuning, effectiveDepth), Math.ceil(effectiveDepth / 2));
+    if (cost <= nodesFor(effectiveDepth)) break;
+    effectiveDepth -= 1;
+  }
   return {
     effectiveDepth,
     budgetMs,
-    rootBreadth: Math.min(legal.length, Math.max(2, Math.round(ROOT_WIDTH_BASE * breadthWidthMultiplier(rootBreadth) * width))),
+    rootBreadth: Math.min(legal.length, Math.max(2, Math.round(rootWidthFromBreadth(breadthAtPly(bot.tuning, 1, effectiveDepth)) * width))),
     quiescenceWidth: Math.max(2, Math.round(QUIESCENCE_WIDTH_BASE * breadthWidthMultiplier(breadthAtPly(bot.tuning, effectiveDepth, effectiveDepth)))),
+    averageWidth: averageBranchWidth(bot.tuning, effectiveDepth),
     qPlies: remaining < 4500 ? 2 : highComplexity || depth >= 6 ? 4 : 3,
-    maxNodes: Math.round(clamp(
-      budgetMs * NODES_PER_MS * (0.75 + (averageBreadth(bot.tuning, effectiveDepth) / 100) * 0.5) * width,
-      4000 + effectiveDepth * 700,
-      MAX_SEARCH_NODES,
-    )),
+    maxNodes: nodesFor(effectiveDepth),
     highComplexity,
     inTimeTrouble,
   };
@@ -311,7 +349,7 @@ export async function runSelectiveTacticalSearch(
   const motifPlies = () => (completedDepth >= 3 && !budget.inTimeTrouble ? 3 : 1);
 
   function result(chosen: TacticalVariation, variations: TacticalVariation[], verifiedMate = false, avoided?: TacticalVariation): TacticalSearchResult {
-    const depthText = completedDepth ? `d${completedDepth}+q (cap ${budget.effectiveDepth})` : 'Quick decision';
+    const depthText = completedDepth ? `d${completedDepth} × ~${Math.round(budget.averageWidth)} (cap ${budget.effectiveDepth})` : 'Quick decision';
     const mateText = verifiedMate ? ` / verified mate in ${Math.ceil(chosen.pv.length / 2)}` : '';
     const avoidedText = avoided?.safety.reason ? ` / avoided ${avoided.san}: ${avoided.safety.reason}` : '';
     // A move chosen outside the best band says so, so a review can tell "the mixture asked for this"
@@ -321,6 +359,7 @@ export async function runSelectiveTacticalSearch(
     return {
       chosen: chosen.move, chosenVariation: chosen, variations, nodesSearched, quiescenceNodes,
       effectiveDepth: budget.effectiveDepth, completedDepth, candidateBreadth: budget.rootBreadth,
+      averageWidth: budget.averageWidth,
       budgetMs: budget.budgetMs, elapsedMs: Math.round(performance.now() - started),
       interrupted, safetyTriggered: !!avoided, verifiedMate,
       debug: { ttHits, nullCuts, ttStores, ttSize: tt.size },

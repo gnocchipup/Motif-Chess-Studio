@@ -52,7 +52,10 @@ assert.ok(unaware.variations.every((variation) => variation.san !== 'Ng5'));
 
 const deeper = new Chess('6k1/8/4K3/8/8/2Q5/8/8 w - - 0 1');
 const deepResult = await runSelectiveTacticalSearch(deeper, [], attacker, { deterministic: true, budgetMs: 3000 });
-assert.equal(deepResult.effectiveDepth, 11);
+// The depth skeleton may be 11, but width and depth share one budget: a wide bot gives up a ply instead of
+// spreading itself thin, so the effective depth is budget-bound rather than fixed.
+assert.ok(deepResult.effectiveDepth >= 8 && deepResult.effectiveDepth <= MAX_TACTICAL_DEPTH,
+  `budget-bound depth ${deepResult.effectiveDepth} of ${MAX_TACTICAL_DEPTH} (width ~${Math.round(deepResult.averageWidth)})`);
 assert.ok(deepResult.verifiedMate, deepResult.summaryNote);
 // A proven mate ends the deepening pass, so a longer mate can stop it earlier than a quiet search would.
 assert.ok(deepResult.chosenVariation.pv.length >= 5, deepResult.summaryNote);
@@ -65,7 +68,7 @@ assert.equal(deeper.fen(), '6k1/8/4K3/8/8/2Q5/8/8 w - - 0 1');
 // Deep search is bounded by the breadth curve, not by the game phase: a quiet position still deepens.
 const quietPosition = new Chess('r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4');
 const quietDeep = await runSelectiveTacticalSearch(quietPosition, [], attacker, { deterministic: true, budgetMs: 3000 });
-assert.equal(quietDeep.effectiveDepth, 11);
+assert.ok(quietDeep.effectiveDepth >= 8 && quietDeep.effectiveDepth <= MAX_TACTICAL_DEPTH, `budget-bound depth ${quietDeep.effectiveDepth}`);
 assert.ok(quietDeep.completedDepth >= 6, quietDeep.summaryNote);
 assert.ok(!quietDeep.verifiedMate);
 

@@ -6,8 +6,8 @@ import { findPremoveMove } from '../src/lib/premove';
 import { rolloutToThreePly } from '../src/lib/motifs';
 import { normalizeBot, starterBots } from '../src/lib/storage';
 import {
-  averageBreadth, branchWidthAtPly, breadthAnchorPlies, breadthAtPly, breadthWidthMultiplier,
-  computeSearchBudget, selectBranchChildren,
+  averageBranchWidth, averageBreadth, branchWidthAtPly, breadthAnchorPlies, breadthAtPly, breadthWidthMultiplier,
+  computeSearchBudget, rootWidthFromBreadth, selectBranchChildren,
 } from '../src/lib/tactics';
 import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH } from '../src/lib/types';
 
@@ -47,9 +47,19 @@ async function main() {
   assert.ok(branchWidthAtPly(lateLow, MAX_TACTICAL_DEPTH, MAX_TACTICAL_DEPTH) < branchWidthAtPly(lateHigh, MAX_TACTICAL_DEPTH, MAX_TACTICAL_DEPTH));
   // A low root value prunes aggressively near the root, below every later ply of the same curve.
   const rootLow = { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 0, breadthMidEarly: 90, breadthMidLate: 90, breadthLate: 90 };
-  assert.equal(branchWidthAtPly(rootLow, 1, MAX_TACTICAL_DEPTH), 1);
+  assert.equal(branchWidthAtPly(rootLow, 1, MAX_TACTICAL_DEPTH), 2);
   assert.ok(branchWidthAtPly(rootLow, 4, MAX_TACTICAL_DEPTH) > branchWidthAtPly(rootLow, 1, MAX_TACTICAL_DEPTH));
   assert.ok(averageBreadth(rootLow, MAX_TACTICAL_DEPTH) < averageBreadth({ ...rootLow, breadthEarly: 90 }, MAX_TACTICAL_DEPTH));
+
+  // The sliders buy real reply counts: 2..14 interior, 4..20 at the root, 50 in the middle of each range.
+  const flat = (breadth: number) => ({ ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: breadth, breadthMidEarly: breadth, breadthMidLate: breadth, breadthLate: breadth });
+  assert.equal(branchWidthAtPly(flat(0), 4, MAX_TACTICAL_DEPTH), 2);
+  assert.equal(branchWidthAtPly(flat(50), 4, MAX_TACTICAL_DEPTH), 8);
+  assert.equal(branchWidthAtPly(flat(100), 4, MAX_TACTICAL_DEPTH), 14);
+  assert.equal(rootWidthFromBreadth(0), 4);
+  assert.equal(rootWidthFromBreadth(50), 12);
+  assert.equal(rootWidthFromBreadth(100), 20);
+  assert.equal(Math.round(averageBranchWidth(flat(100), MAX_TACTICAL_DEPTH)), 14);
 
   // Forcing moves survive ordinary breadth pruning; quiet children do not.
   const ranked = [{ forcing: false }, { forcing: false }, { forcing: true }, { forcing: false }, { forcing: true }];
@@ -67,6 +77,12 @@ async function main() {
   assert.ok(narrowRoot.maxNodes < wideRoot.maxNodes, 'a tight curve shrinks the node budget');
   const sameRootsLate = computeSearchBudget(opening, { tuning: { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthLate: 5 } } as never, openingLegal, {});
   assert.equal(sameRootsLate.rootBreadth, computeSearchBudget(opening, { tuning: { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthLate: 100 } } as never, openingLegal, {}).rootBreadth, 'the horizon control does not change root width');
+  // Width and depth share one budget: asking for a very wide tree at a deep horizon gives up a ply rather
+  // than silently searching six nodes per branch.
+  const wideDeep = computeSearchBudget(opening, { tuning: flat(100) } as never, openingLegal, {});
+  const narrowDeep = computeSearchBudget(opening, { tuning: flat(0) } as never, openingLegal, {});
+  assert.ok(wideDeep.averageWidth > narrowDeep.averageWidth, 'a wide bot is genuinely wider');
+  assert.ok(wideDeep.effectiveDepth <= narrowDeep.effectiveDepth, 'width is paid for in depth');
 
   // Legacy single-breadth bots migrate to a flat curve.
   const [template] = starterBots('book');
