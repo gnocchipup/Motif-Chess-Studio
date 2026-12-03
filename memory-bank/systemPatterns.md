@@ -33,14 +33,16 @@ memory-bank/              # this documentation
 
 **Bot move** (`decideBotMove`, `src/lib/bot.ts`)
 1. Polyglot book lookup → instant book move, no search.
-2. Optional Stockfish MultiPV rank pass (bounded by `sfBudget`), candidate filter trims the tail but
-   always keeps at least six survivors **plus the two worst-ranked moves**, so the blunder band can be
-   populated.
+2. Stockfish MultiPV pass (`searchScored`, depth ≥ 12, bounded by `sfBudget`): rank order **and** scores.
+   The candidate filter trims the tail but keeps at least six survivors plus the two worst-ranked moves;
+   candidates the engine measured as costing more than `blunderReach` are dropped from the search pool
+   (the tail slots first) while at least two remain, so the tactical budget goes to playable moves.
 3. `runSelectiveTacticalSearch` scores the survivors, runs the tree, then selects:
    - **measured bot** (`bot.quality` set): `chooseBandCandidate` samples a band from the player's mix
      (`mixBandWeights`), then style — motifs, salience, attack hint, static progress — picks inside it.
-   - **unmeasured bot**: the pre-quality path (safety filter, then a softmax over `combinedScore`), so
-     every saved bot that has not been re-analysed behaves exactly as before.
+   - **unmeasured bot**: the pre-quality path (safety filter, then a softmax over `combinedScore`). Both
+     paths treat an engine-graded loss past the guard's reach as unsafe.
+   - No engine ⇒ `scores` is empty, `sfLoss` is undefined, and both paths behave exactly as before.
 
 **Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
 `loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,
@@ -56,10 +58,12 @@ population. A bare player-name string is still accepted as `{ mode: 'player' }`.
 - Assessment (`qualityAssess.ts` → `PostGameAnalyzer.evaluateMultipv`) scores the top 10 lines at depth
   12 per sampled position; `summarizeQuality` stores smoothed shares, mean loss, and the **measured
   `rankLoss` curve** (mean win% lost per Stockfish rank, forced monotone).
-- Play time never reads a score: a candidate's estimated loss is
+- Play time never reads a score for style: a candidate's estimated loss is
   `sfShare·rankLossOf(rank) + (1−sfShare)·lossFromOwnScore`, with `sfShare = sfPreference/100`, halved
-  in endgames. Inside a band, quality uses a 0.35-pawn temperature and style uses
-  `0.08 + randomness·2.15`.
+  in endgames. When the scored MultiPV pass ran, the engine's measured loss replaces the rank curve
+  (`measuredLossLookup`, 40 cp noise floor, mate = full swing) and our own search may raise an estimate
+  but never lower it; scores that do not discriminate count as no measurement. Inside a band, quality
+  uses a 0.35-pawn temperature and style uses `0.08 + randomness·2.15`.
 - `mixBandWeights` = measured shares × `qualityShift` tilt × (blunder band scaled by
   `blunderFidelity`, the blunder guard and clock pressure); `fidelity` scales the whole mixture toward
   "top band only". A move that `allowsMate` and an unexamined root can never be selected.
@@ -118,12 +122,18 @@ The four tuning fields `breadthEarly / breadthMidEarly / breadthMidLate / breadt
 - anchors at plies **1 / 4 / 8 / 11** of the 1–11 depth skeleton (`BREADTH_ANCHORS`);
 - rescaled to the depth actually searched (`breadthAnchorPlies`), so the last control is always the
   horizon (depth 5 → plies 1 / 2.2 / 3.8 / 5);
-- `breadthAtPly` interpolates piecewise-linearly; `breadthWidthMultiplier` maps 0→0.30, 50→1.00,
-  100→1.70; `branchWidthAtPly` applies it per level; `averageBreadth` sizes the node budget.
-- `selectBranchChildren` is the only ordinary pruning helper — it keeps the ranked head **and every
-  `forcing` move** (`mate || check || promotion || capture that wins material`).
+- `breadthAtPly` interpolates piecewise-linearly between them (0–100 settings);
+- those settings buy **real reply counts**: interior `2 + b·0.12` → **2..14** (50 = 8, 65 = 10, 100 = 14)
+  and root `4 + b·0.16` → **4..20** (`branchWidthAtPly`, `rootWidthFromBreadth`). The old
+  `4.2 × (0.3 + b/100 × 1.4)` topped out at seven replies, so "calculates widely" was not expressible;
+- `averageBranchWidth` sizes the budget, and `computeSearchBudget` **trades a ply for width**:
+  while `averageBranchWidth^ceil(depth/2)` exceeds the node budget it drops `effectiveDepth` (floor 3),
+  so the sliders cannot oversubscribe. The move note reports the realised shape (`d7 × ~10 (cap 10)`).
+- `selectBranchChildren` is the only ordinary pruning helper — it keeps the ranked head, every
+  `forcing` move (`mate || check || promotion || capture that wins material`) and up to three `escaping`
+  moves (a quiet move that takes an attacked piece to a safe square).
 - Do **not** reintroduce `fullmove`-based breadth. Labels/tooltips live in `BreadthControls` in
-  `src/App.tsx` and must state the resolved ply numbers.
+  `src/App.tsx` and must state the resolved ply numbers **and** the resolved reply counts.
 
 **Tournaments / arena** (`hooks/useRunners.ts` + `lib/arena.ts`): jobs run through `runJobs` with a
 concurrency limit and an `EnginePool`; `waitIfPaused` supports pause/stop; results commit through a

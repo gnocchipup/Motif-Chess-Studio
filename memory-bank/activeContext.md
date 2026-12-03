@@ -1,6 +1,38 @@
 # Active Context
 
-## Current focus (as of 2026-12-04)
+## Current focus (as of 2026-12-04, later session)
+
+**The engine pass now grades the moves (it used to only order them), and the breadth sliders buy real
+reply counts.** Both decisions came from the 28.Qxh5 report: a rank alone cannot say what a move costs,
+and a slider capped at seven replies cannot express "calculates widely".
+
+- `engine.ts`: `searchScored()` returns MultiPV lines with cp/mate converted to White's point of view
+  (mate lines saturate `whiteCp` and carry `whiteMate`). `search()` is unchanged for its other callers.
+  A watchdog that fires with lines collected now resolves them as `complete: false` instead of throwing
+  the whole pass away.
+- `bot.ts`: one pass per move at **depth ≥ 12** with up to 900 ms (`min(900, total × .32)`), feeding both
+  the rank order and the scores. Roots the engine measured beyond `blunderReach` are dropped from the
+  search pool (tail slots first, floor of two roots) — on the reported position 16 → **8 roots** and
+  depth 9.8 instead of ~9 in the same 2.6 s.
+- `selection.ts` / `tactics.ts`: `candidateLoss` takes a measured loss in place of the global rank curve
+  and our own search can only raise it (`measuredLossLookup`: 40 cp noise floor, mate = full swing, "no
+  discrimination" = no measurement). An engine-graded loss past the guard's reach marks a move unsafe in
+  *both* selection paths.
+- `tactics.ts` breadth: interior `2 + b·0.12` (**2..14**, 50 = 8, 65 = 10, 100 = 14), root `4 + b·0.16`
+  (**4..20**); `computeSearchBudget` trades a ply for width so the sliders cannot oversubscribe, and the
+  move note reports the realised shape (`d7 × ~10 (cap 10)`). `BreadthControls` hints state the resolved
+  reply counts.
+- **Invariant change:** "live play never reads an engine score" is retired. Scores are used for grading,
+  safety and pruning only; style (bands, motifs, salience) never reads one, and a bot with no engine still
+  uses the measured rank curve. Written into `README.md`, `projectbrief.md` and `systemPatterns.md`.
+
+Measured on the reported position: with scores **Qxh5 12/12** (band `top`); with the same rank order and
+no scores it is a 4/4 split between Qxh5 and Rxf6 — that split is what the scored pass closes. With the
+breadth mapping in place the search still chooses Qxh5 (7 of 10 plies at ~10 replies in 2.5 s) and still
+refutes 28.Rf4 with 28...Qd5. Trade-off to watch: at a fixed clock the wider tree costs depth (an 11-ply
+bot now completes ~7-8 plies at 2.5 s), which is why the depth is now reported honestly.
+
+## Earlier focus (2026-12-04)
 
 **28.Qxh5 not played (gauntlet, third report): the search only saw captures and checks.** Position
 `r4k2/5pp1/p4b2/1p5r/3Pq3/1P2P2P/P2B2P1/3Q1RK1 w - - 0 28` (game `mbot_hikaru_v2` vs `mbot_fh2411`,

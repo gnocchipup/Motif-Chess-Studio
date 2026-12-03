@@ -31,9 +31,9 @@
 | Check | Result |
 | --- | --- |
 | `tsc --noEmit` | clean |
-| `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier) |
-| `tests/features2.ts` | pass (search-ply breadth curve, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
-| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, gauntlet fork fixture: 29.Bxe3 over Kf3/Kf2, full-depth undo-pool stress, unsearched-root honesty, clock/cancel) |
+| `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
+| `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
+| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup (noise floor, mate swing), measured-loss gating, undo-pool stress, unsearched-root honesty, clock/cancel) |
 | `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |
@@ -51,6 +51,13 @@ the production build were re-run afterwards and still pass.
 
 ## Known issues / rough edges
 
+- **A wide tree costs depth, by design.** At breadth 65 (10 replies) a depth-11 bot completes ~7-8 plies in
+  a 2.5 s budget where it used to complete 11 at five replies. The move note states the realised shape
+  (`d7 × ~10 (cap 10)`), and `computeSearchBudget` drops a ply rather than oversubscribe; if a personality
+  needs the horizon more than the width, lower the late-ply sliders.
+- **The scored pass has a price.** It runs at depth ≥ 12 for up to 900 ms (32 % of a deep bot's budget), so
+  the tactical search gets less clock than before. The root pruning is what pays for it; watch tournament
+  timings after any change to either.
 - **A very short search budget can invert the ranking.** At a 250 ms budget the P27 node scores the
   refuted `27.Rxb1` 4.96 vs `27.exf5+` 3.95 and plays it (correct from ~400 ms up, verified in
   `test-artifacts/blunder-wide.ts`), and a deep/wide profile never completes its nominal 11 plies — it is
@@ -181,7 +188,16 @@ the production build were re-run afterwards and still pass.
     with "Copy details" in the review panel. Follow-up minutes later: the stamp is `<short sha>[-dirty] ·
     YYYY-MM-DD HH:mm ±hh:mm` rather than a bare local timestamp — the deployed Pages build runs on a UTC
     runner, so a reported `2026-12-03 17:25` was 01:25 +08:00 on the reporter's clock and only *looked* stale.
-19. **Quiet refutations are searched (2026-12-04).** In the third gauntlet report the bot played 28.Rf4
+20. **Engine-checked grading + honest breadth (2026-12-04, later session).** The MultiPV pass now returns
+    scores (`engine.searchScored`), and they grade each candidate against the Lichess curve the profile
+    was measured with instead of a global rank → loss average; our own search can raise a measured loss
+    but never lower it, and roots the engine measured beyond the guard's reach are dropped from the
+    search pool. The breadth sliders now buy real reply counts (interior 2..14, root 4..20) and
+    `computeSearchBudget` trades a ply for width, so a wide bot is wide *and* honest about its depth.
+    On the reported position: Qxh5 12/12 with scores versus a 4/4 split with rank order alone; pool
+    16 → 8 roots, depth 9.8 in the same budget. The "live play never reads an engine score" invariant is
+    retired in favour of "scores grade, style stays blind".
+21. **Quiet refutations are searched (2026-12-04).** In the third gauntlet report the bot played 28.Rf4
     (Stockfish: −4.67) instead of 28.Qxh5 (+3.97), in the game *and* in the FEN check. Cause: the reply
     set at each node was the top-N by priority, which is captures and checks, so the only defence to
     28.Rf4 — the quiet 28...Qd5 — was never searched and the bot believed Black had to trade queens

@@ -18,10 +18,15 @@ no backend, no account, no server-side runtime and no remote database.
    curve, attack/defence awareness, blunder guard, trouble threshold) + optional Polyglot book + rating.
 3. **Published-model honesty.** Only the documented subset of BinProp motifs is implemented; nothing
    claims to reproduce the original Python/LLM discovery pipeline or all 192 motifs.
-4. **Evaluation-blind live play.** Live bots never read Stockfish scores — MultiPV is used for rank
-   order only. Player assessment runs a *separate*, explicitly started `PostGameAnalyzer` pass that
-   reads centipawns to measure each move's win% cost, and stores only a rank → win%-loss curve plus the
-   band mix on the profile. Post-game analysis (Stockfish 19 depth 20) is the same separate worker.
+4. **Engine check for safety, style stays blind.** A live bot runs one MultiPV pass per move: the rank
+   order picks the candidate list and the cp/mate scores grade each candidate against the same Lichess
+   win% curve the profile was measured with, so a move's cost is measured rather than inferred from a
+   global rank→loss average. The scores also tell the search which candidates the engine already rates
+   lost, so it can skip them. Style — bands, motifs, salience — never reads a score, and a bot with no
+   engine falls back to the measured rank → win%-loss curve exactly as before. Player assessment runs a
+   *separate*, explicitly started `PostGameAnalyzer` pass that reads centipawns to measure each move's
+   win% cost, and stores the band mix plus the rank curve on the profile. Post-game analysis (Stockfish
+   19 depth 20) is the same separate worker.
 5. **Tactical safety.** A local selective tactical search (GigaChess move generation + quiescence +
    verified mate proof) classifies every searched move into a Lichess win% band. The bot samples a band
    from the target player's measured mix, so blunders are bounded, reproduce a measured rate, and are
