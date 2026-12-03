@@ -7,7 +7,7 @@ import { rolloutToThreePly } from '../src/lib/motifs';
 import { normalizeBot, starterBots } from '../src/lib/storage';
 import {
   averageBranchWidth, averageBreadth, branchWidthAtPly, breadthAnchorPlies, breadthAtPly, breadthWidthMultiplier,
-  computeSearchBudget, rootWidthFromBreadth, selectBranchChildren,
+  computeSearchBudget, MAX_SEARCH_NODES, NODE_CAP_BUDGET_MS, rootWidthFromBreadth, selectBranchChildren,
 } from '../src/lib/tactics';
 import { DEFAULT_TUNING, MAX_TACTICAL_DEPTH } from '../src/lib/types';
 
@@ -92,9 +92,18 @@ async function main() {
   const shortClock = computeSearchBudget(opening, { tuning: flat(50) } as never, openingLegal, { remainingClockMs: 60000, budgetMs: 2600 });
   assert.equal(longClock.budgetMs, 11000, '11 s of a long clock is spent, not capped at 5 s');
   assert.equal(shortClock.budgetMs, 2600, 'a short budget is spent in full');
+  assert.equal(shortClock.maxNodes, 239200, 'below the threshold the node formula is byte-identical');
+  assert.equal(longClock.maxNodes, MAX_SEARCH_NODES, 'above it the clock is the limiter and the cap is only a safety net');
   assert.ok(longClock.maxNodes > shortClock.maxNodes * 4, `a long clock buys a bigger node budget (${longClock.maxNodes} vs ${shortClock.maxNodes})`);
   assert.equal(longClock.effectiveDepth, MAX_TACTICAL_DEPTH, 'breadth 50 fits the whole 11-ply skeleton on a long clock');
   assert.ok(longClock.effectiveDepth > shortClock.effectiveDepth, 'and it plans deeper than 2.6 s at the same breadth');
+  // The handover is exactly NODE_CAP_BUDGET_MS: at the threshold the planning formula still rules (so a
+  // 2.6 s search, a 200 ms cap and a 3 s one behave as they always did), just above it the clock does.
+  const atThreshold = computeSearchBudget(opening, { tuning: flat(50) } as never, openingLegal, { remainingClockMs: 900000, budgetMs: NODE_CAP_BUDGET_MS });
+  const overThreshold = computeSearchBudget(opening, { tuning: flat(50) } as never, openingLegal, { remainingClockMs: 900000, budgetMs: NODE_CAP_BUDGET_MS + 100 });
+  assert.ok(atThreshold.maxNodes < MAX_SEARCH_NODES, `at ${NODE_CAP_BUDGET_MS} ms the formula still sets the ceiling (${atThreshold.maxNodes})`);
+  assert.equal(overThreshold.maxNodes, MAX_SEARCH_NODES, 'just above it the safety net does');
+  assert.equal(overThreshold.effectiveDepth, atThreshold.effectiveDepth, 'the ceiling handover does not change the planned shape');
   // The width↔depth loop is still the single source of truth: breadth 100 cannot fit 11 plies at 1.2M
   // nodes, so it gives up exactly one ply and says so.
   const wideLong = computeSearchBudget(opening, { tuning: flat(100) } as never, openingLegal, { remainingClockMs: 900000, budgetMs: 11000 });

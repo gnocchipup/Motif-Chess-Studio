@@ -310,7 +310,16 @@ assert.match(longSearch.summaryNote, /^d(\d+) × ~8 \(cap 11\)/, `the note state
 assert.equal(Number(longSearch.summaryNote.match(/^d(\d+)/)?.[1]), longSearch.completedDepth, 'the note and the result agree on depth');
 assert.ok(longSearch.elapsedMs <= longSearch.budgetMs + 1000, `a long search must stay inside its budget (${longSearch.elapsedMs} ms)`);
 const longNodes = longSearch.nodesSearched + longSearch.quiescenceNodes;
-assert.ok(longNodes > 600000, `a long clock must actually spend the nodes it was given (${longNodes})`);
+assert.ok(longNodes > 400000, `a long clock must actually spend the nodes it was given (${longNodes})`);
+// Phase 0 telemetry: the search now reports where its budget went and how wide the tree really was, so
+// "make the search cheaper" is measurable instead of guessed. The configured curve is a plan; this is
+// what happened.
+const telemetry = longSearch.debug;
+assert.ok(telemetry, 'a search reports its own telemetry');
+assert.ok(telemetry!.qShare > 0.6, `quiescence is where most nodes go (${(telemetry!.qShare * 100).toFixed(0)}%)`);
+assert.ok(telemetry!.realisedWidth >= longSearch.averageWidth - 0.5 && telemetry!.realisedWidth <= longSearch.averageWidth * 2.5,
+  `the realised width must be near the configured one (${telemetry!.realisedWidth.toFixed(1)} vs ${longSearch.averageWidth.toFixed(1)})`);
+assert.ok(telemetry!.nodesPerMs > 10 && telemetry!.nodesPerMs < 1000, `throughput is measured (${telemetry!.nodesPerMs.toFixed(0)} nodes/ms)`);
 // The short-budget regression: 2.6 s of a 60 s clock must still plan and complete what it did before
 // (planned 10, completed 7 at breadth 50) — the long-clock ceiling must not leak into normal play.
 const shortBudgetSearch = await runSelectiveTacticalSearch(

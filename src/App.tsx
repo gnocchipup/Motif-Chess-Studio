@@ -672,7 +672,12 @@ export default function App() {
       let chosen: Move;
       let tacticalNote: string | undefined;
       try {
-        const budget = Math.max(0, Math.min(matchBot!.tuning.tacticalDepth >= 6 ? 5000 : 2800, targetMs * .86, remaining * .2, remaining - 35));
+        // The clock decides how long a move may take, exactly as the tournament runner does; the single
+        // ceiling is LONG_SEARCH_MS in tactics.ts. A deep bot used to be hard-capped at 5 s *here*, which
+        // is why a 15+10 game searched like a 3+2 one no matter what the search budget said. Shallow bots
+        // keep their short cap — they are meant to be fallible and fast.
+        const clockBudget = Math.min(targetMs * .86, remaining * .2, remaining - 35);
+        const budget = Math.max(0, matchBot!.tuning.tacticalDepth >= 6 ? clockBudget : Math.min(2800, clockBudget));
         const decision = await decideBotMove(board, matchBot!, undefined, engineRef.current, budget, previous, {
           remainingClockMs: remaining,
           shouldAbort: () => cancelled || token !== gameTokenRef.current || stateRef.current !== 'playing',

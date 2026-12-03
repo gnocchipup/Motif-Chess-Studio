@@ -109,7 +109,15 @@ export type TacticalSearchResult = {
   verifiedMate: boolean;
   summaryNote: string;
   /** Search-efficiency telemetry: table hits, null-move cutoffs and table size for this search. */
-  debug?: { ttHits: number; nullCuts: number; ttStores: number; ttSize: number };
+  debug?: {
+    ttHits: number; nullCuts: number; ttStores: number; ttSize: number;
+    /** Mean children actually searched per interior node: the realised width, not the configured curve. */
+    realisedWidth: number;
+    /** Share of the visited nodes that were quiescence nodes — where the budget actually goes. */
+    qShare: number;
+    /** Measured throughput of this search (nodes per millisecond). */
+    nodesPerMs: number;
+  };
 };
 
 type RankedMove = {
@@ -157,12 +165,21 @@ const TT_HALFMOVE_LIMIT = 80;
  */
 const NODES_PER_MS = 92;
 /**
+ * Node ceiling. Below this budget the ceiling is the planning formula (`budgetMs × NODES_PER_MS` — the
+ * shape the width↔depth loop is calibrated against), so short budgets and 200/450/1000 ms event caps are
+ * byte-identical to what they were. Above it the **wall clock** is the limiter and the ceiling is only
+ * `MAX_SEARCH_NODES`. The fixed formula stopped a long search ~15 % short of its budget (measured:
+ * 1,012,000 nodes in 9.3 s of an 11 s budget), which hid every throughput win — a cheaper search simply
+ * finished its node quota sooner, at the same depth.
+ */
+export const NODE_CAP_BUDGET_MS = 3000;
+/**
  * A safety net, not a plan. `maxNodes` grows with `budgetMs` (≈92 nodes/ms), so a short budget never
  * comes near this ceiling: 2.6 s asks for ~240-300k, and only a 10 s+ budget can reach 1.2M. It used to
  * be 420k, which capped a long clock at the same breadth/depth as a 4.5 s one and made "15+10" buy
  * nothing over "3+2".
  */
-const MAX_SEARCH_NODES = 1200000;
+export const MAX_SEARCH_NODES = 1200000;
 /**
  * The most wall clock a single search may take, however much time the clock has left. Without it a
  * depth-11 bot on a 15+10 clock was pinned to 5 s per move (two hard caps above the clock: this one and
@@ -291,7 +308,10 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
   const available = Math.max(0, Math.min(numberOr(options.budgetMs, 420), LONG_SEARCH_MS, remaining * .22, remaining - 30));
   const budgetMs = Math.floor(remaining < 4500 ? Math.min(available, 110, remaining * .12)
     : available * (inTimeTrouble ? .82 : highComplexity || depth > 5 ? 1 : .9));
-  const nodesFor = (depthToSearch: number) => Math.round(clamp(
+  // Planning model for the width↔depth trade, and (for short budgets) the hard node ceiling. Above
+  // NODE_CAP_BUDGET_MS the clock decides and the ceiling is only the MAX_SEARCH_NODES safety net, so a
+  // faster search really does buy depth instead of finishing its node quota sooner.
+  const planNodes = (depthToSearch: number) => Math.round(clamp(
     budgetMs * NODES_PER_MS * (0.75 + (averageBreadth(bot.tuning, depthToSearch) / 100) * 0.5) * width,
     4000 + depthToSearch * 700,
     MAX_SEARCH_NODES,
@@ -302,7 +322,7 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
   // six nodes deep in practice.
   while (effectiveDepth > 3) {
     const cost = Math.pow(averageBranchWidth(bot.tuning, effectiveDepth), Math.ceil(effectiveDepth / 2));
-    if (cost <= nodesFor(effectiveDepth)) break;
+    if (cost <= planNodes(effectiveDepth)) break;
     effectiveDepth -= 1;
   }
   return {
@@ -312,7 +332,7 @@ export function computeSearchBudget(board: Chess, bot: BotProfile, legal: Move[]
     quiescenceWidth: Math.max(2, Math.round(QUIESCENCE_WIDTH_BASE * breadthWidthMultiplier(breadthAtPly(bot.tuning, effectiveDepth, effectiveDepth)))),
     averageWidth: averageBranchWidth(bot.tuning, effectiveDepth),
     qPlies: remaining < 4500 ? 2 : highComplexity || depth >= 6 ? 4 : 3,
-    maxNodes: nodesFor(effectiveDepth),
+    maxNodes: budgetMs <= NODE_CAP_BUDGET_MS ? planNodes(effectiveDepth) : MAX_SEARCH_NODES,
     highComplexity,
     inTimeTrouble,
   };
@@ -354,6 +374,8 @@ export async function runSelectiveTacticalSearch(
   const sfW = 0.3 + sfShare * 1.4;
   const styleRandomness = fraction(bot.tuning.randomness, DEFAULT_TUNING.randomness);
   let nodesSearched = 0, quiescenceNodes = 0, completedDepth = 0;
+  /** Children actually expanded at interior nodes — the realised width, for telemetry only. */
+  let childrenSearched = 0;
   let ttHits = 0, nullCuts = 0, ttStores = 0;
   /** Board facts for the quality mixture, filled once the packed board is ready. */
   let phase: Phase = 'middlegame';
@@ -372,14 +394,21 @@ export async function runSelectiveTacticalSearch(
     // apart from "the search could not see anything better".
     const bandText = chosen.quality && chosen.quality.band !== 'top'
       ? ` / played ${QUALITY_BAND_LABEL[chosen.quality.band]} (−${chosen.quality.loss}% win)` : '';
+    const elapsed = Math.max(1, Math.round(performance.now() - started));
+    const totalNodes = nodesSearched + quiescenceNodes;
     return {
       chosen: chosen.move, chosenVariation: chosen, variations, nodesSearched, quiescenceNodes,
       effectiveDepth: budget.effectiveDepth, completedDepth, candidateBreadth: budget.rootBreadth,
       averageWidth: budget.averageWidth,
-      budgetMs: budget.budgetMs, elapsedMs: Math.round(performance.now() - started),
+      budgetMs: budget.budgetMs, elapsedMs: elapsed,
       interrupted, safetyTriggered: !!avoided, verifiedMate,
-      debug: { ttHits, nullCuts, ttStores, ttSize: tt.size },
-      summaryNote: `${depthText} / motifs ${motifPlies()}-ply / ${nodesSearched + quiescenceNodes} nodes${mateText}${bandText} / PV: ${chosen.pv.join(' ')}${avoidedText}`,
+      debug: {
+        ttHits, nullCuts, ttStores, ttSize: tt.size,
+        realisedWidth: nodesSearched ? childrenSearched / nodesSearched : 0,
+        qShare: totalNodes ? quiescenceNodes / totalNodes : 0,
+        nodesPerMs: totalNodes / elapsed,
+      },
+      summaryNote: `${depthText} / motifs ${motifPlies()}-ply / ${totalNodes} nodes${mateText}${bandText} / PV: ${chosen.pv.join(' ')}${avoidedText}`,
     };
   }
 
@@ -652,6 +681,7 @@ export async function runSelectiveTacticalSearch(
       + (ourTurn ? 0 : Math.round((defense - .5) * 3) + 4));
     // Check evasions are never pruned; otherwise forcing moves survive even when breadth is tight.
     const selected = checked ? ordered : selectBranchChildren(ordered, width);
+    childrenSearched += selected.length;
     const replies: Line[] | undefined = ply === 1 ? [] : undefined;
     let best: Line = { score: -Infinity, path: [], proven: false };
     let allMated = true, visited = 0;

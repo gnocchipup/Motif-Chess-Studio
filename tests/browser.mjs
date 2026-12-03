@@ -3,13 +3,14 @@ import { mkdirSync, readFileSync } from 'node:fs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const browser = await chromium.launch({ headless: true });
+const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true });
 const errors = [];
 page.on('dialog', (dialog) => dialog.accept());
 page.on('pageerror', (error) => errors.push(error.message));
 
 try {
-  await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
   await page.screenshot({ path: 'test-artifacts/play-desktop.png', fullPage: true });
   await page.screenshot({ path: 'test-artifacts/play-viewport.png' });
@@ -49,7 +50,7 @@ try {
   await page.getByLabel('TEST POSITIONS').fill('8');
   await page.getByRole('button', { name: 'Run test' }).click();
   await page.locator('.calib-report').waitFor({ timeout: 90000 });
-  console.log('Calibration:', (await page.locator('.calib-report .calib-stats').innerText()).replace(/\n/g, ' '));
+  console.log('Calibration:', (await page.locator('.calib-report .calib-stats').first().innerText()).replace(/\n/g, ' '));
   console.log('Advice:', await page.locator('.calib-suggestions li').first().innerText());
   await page.getByRole('button', { name: 'Generate .bin' }).click();
   await page.getByText('Attached: Archive repertoire').waitFor({ timeout: 20000 });
@@ -79,7 +80,7 @@ try {
 
   const blackPage = await browser.newPage({ viewport: { width: 1000, height: 850 } });
   blackPage.on('pageerror', (error) => errors.push(error.message));
-  await blackPage.goto('http://127.0.0.1:5173', { waitUntil: 'domcontentloaded' });
+  await blackPage.goto(url, { waitUntil: 'domcontentloaded' });
   await blackPage.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
   await blackPage.getByRole('button', { name: 'Black', exact: true }).click();
   await blackPage.getByRole('button', { name: 'Start game' }).click();
@@ -90,7 +91,7 @@ try {
 
   const flagPage = await browser.newPage({ viewport: { width: 1000, height: 850 }, acceptDownloads: true });
   flagPage.on('pageerror', (error) => errors.push(error.message));
-  await flagPage.goto('http://127.0.0.1:5173', { waitUntil: 'domcontentloaded' });
+  await flagPage.goto(url, { waitUntil: 'domcontentloaded' });
   await flagPage.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
   await flagPage.getByRole('button', { name: 'Game (G)' }).click();
   if (await flagPage.locator('.stage-editor').count() !== 1) throw new Error('Stage 2 was not disabled for G.');

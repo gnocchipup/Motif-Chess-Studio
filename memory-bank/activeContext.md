@@ -1,6 +1,35 @@
 # Active Context
 
-## Current focus (as of 2026-12-04, latest session)
+## Current focus (as of 2026-12-04, Phase 0 of the search-depth plan)
+
+**The budget is honest now: the clock decides, and the search reports where its nodes went.** Phase 0 of
+the plan in this file's "next steps" (pruning plan). It found a *third* cap nobody had counted.
+
+- `App.tsx` hard-capped a deep bot's live move at **5 s** (`tacticalDepth >= 6 ? 5000 : 2800`), so the
+  12 s ceiling added to `computeSearchBudget` never applied in a real game — tournaments on the clock
+  were the only place a long budget reached the search. Live play now passes `thinkTimeMs × .86` bounded
+  by `remaining·.2`, the same rule `arena.ts` uses; shallow bots keep their 2800 ms cap.
+- `tactics.ts`: the node ceiling is a **formula below `NODE_CAP_BUDGET_MS` (3 s)** — byte-identical to
+  before, which is why 2.6 s and the 200/450/1000 ms event caps are unchanged — and the **safety net
+  `MAX_SEARCH_NODES` above it**, so the deadline decides. The old fixed formula stopped an 11 s search
+  after 1 012 000 nodes at 9.3 s: ~15 % of the clock was being discarded, and any cheaper search would
+  have finished its quota sooner at the same depth.
+- Telemetry: `result.debug` gained `realisedWidth`, `qShare`, `nodesPerMs`.
+- Measured (`test-artifacts/long-budget.ts`, 900 s clock, 11 s budget, depth 11): depth is **unchanged**
+  at 8/9/8 (breadth 50), 7–8/9/8 (65), 6/7/7 (100) — Phase 0 is depth-neutral **on its own**; what changed
+  is that the search now spends the whole budget (1 200 000 nodes at breadth 50 instead of 1 012 000) and
+  that throughput now converts into depth. The 2.6 s regression is identical in depth (6/10, 7/10, 7/10 —
+  100: 6/8, 6/8, 7/8) and the node formula still fires at exactly 239 200 / 257 140 / 299 000 when the
+  machine is fast enough. 28.Qxh5 still chosen, 28.Rf4 still refuted by 28…Qd5 (d9 × ~10, cap 11).
+- **Where the nodes actually go:** `qShare` 75–93 % (quiescence), and `realisedWidth` 8.5 / 10.3 / 13.6 at
+  breadth 50 / 65 / 100 against configured 8 / 10 / 14. On the standard positions the forcing-move
+  exemption is *not* inflating the tree — so Phase 3's taper has less headroom here than assumed; it has to
+  be measured on a sharp position (the Qxh5 FEN) before it is trusted.
+- Next: **Phase 1** — stand-pat/`left === 0` before `legalMoves()` in `quiesce`, reuse the `checked` flag
+  inside `tacticalStatic`, drop `orderMoves` at leaves. Behaviour-preserving, and it is the first change
+  that can actually convert into depth because the ceiling no longer truncates.
+
+## Earlier focus (2026-12-04, long controls)
 
 **Long time controls now buy depth.** Two hard caps sat above the clock and made a 15+10 move search like
 a 3+2 move: `available = min(budgetMs, 5000, …)` in `computeSearchBudget`, and

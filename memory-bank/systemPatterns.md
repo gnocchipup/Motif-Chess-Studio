@@ -78,16 +78,25 @@ population. A bare player-name string is still accepted as `{ mode: 'player' }`.
 **Selective tactical search** (`src/lib/tactics.ts`)
 - `computeSearchBudget` derives `effectiveDepth`, `budgetMs`, `rootBreadth`, `quiescenceWidth`,
   `qPlies`, `maxNodes` from the tuning block + remaining clock + position complexity.
-- **The clock is the budget, and it is capped in exactly one place.** `budgetMs` is
-  `min(options.budgetMs, LONG_SEARCH_MS (12 s), remaining·0.22, remaining−30)` (times the tuning factor);
-  `maxNodes` is `budgetMs × NODES_PER_MS (92) × breadth scale`, clamped by `MAX_SEARCH_NODES`
-  (1.2 M) only as a safety net — a 2.6 s budget asks for 239–299 k, so short budgets never see the
-  ceiling. Both caps sat above the clock before 2026-12-04 (5 s and 420 k), which is why a 15+10
-  clock searched exactly like a 3+2 one.
-- `NODES_PER_MS = 92` is a deliberate *floor*, not a measurement: measured throughput on the three
-  standard positions is 96–170 k nodes/s (median ≈ 118 k), so the node ceiling always fires slightly
-  before the wall clock and the last, incomplete pass is dropped rather than half-trusted. Raising it
-  to the measured rate would also raise every short budget's `maxNodes`, which is why it stays at 92.
+- **The clock is the budget.** `budgetMs` is
+  `min(options.budgetMs, LONG_SEARCH_MS (12 s), remaining·0.22, remaining−30)` (times the tuning factor),
+  and there is no other ceiling: live play used to cap a deep bot at 5 s in `App.tsx` *and* the search
+  capped itself at 5 s, so a 15+10 clock searched exactly like a 3+2 one. `App.tsx` now passes
+  `thinkTimeMs × .86` (bounded by `remaining·.2`) exactly as the tournament runner does.
+- **Node ceiling: a formula below `NODE_CAP_BUDGET_MS` (3 s), a safety net above it.** At or below 3 s
+  `maxNodes = budgetMs × NODES_PER_MS (92) × breadth scale`, byte-identical to the old behaviour (a 2.6 s
+  budget asks for 239–299 k, a 200 ms cap for 19 780). Above 3 s `maxNodes = MAX_SEARCH_NODES` (1.2 M) and
+  the **deadline** decides, because the fixed formula stopped a long search ~15 % short of its budget
+  (1 012 000 nodes in 9.3 s of 11 s) and therefore hid every throughput win: a cheaper search just
+  finished its node quota sooner at the same depth.
+- `NODES_PER_MS = 92` is a deliberate *floor*, not a measurement: measured throughput is 76–170 k nodes/s
+  (median ≈ 110 k) across the standard positions and runs, so the short-budget ceiling fires slightly
+  before the wall clock and the last, incomplete pass is dropped rather than half-trusted. It is also what
+  keeps short budgets byte-identical; the long-budget path does not use it at all.
+- Search telemetry (`result.debug`) reports `realisedWidth` (mean children actually expanded per interior
+  node), `qShare` (share of nodes spent in quiescence) and `nodesPerMs`, so "make the search cheaper" is
+  measured rather than assumed. Measured on the standard positions: realisedWidth 8.3–8.8 at breadth 50
+  (configured 8), 10.1–10.5 at 65, 12.6–13.9 at 100; qShare 75–93 %.
 - Realised depth is `completedDepth`, and it lags `effectiveDepth` on a long budget: the tree is
   ~92 % quiescence nodes and the transposition table (24 k entries) saturates after ~450 k nodes, so
   each extra ply costs ~2.4× nodes (measured at breadth 50 on the start position: 460 k → 8 plies,

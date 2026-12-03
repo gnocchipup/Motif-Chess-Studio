@@ -32,15 +32,16 @@
 | --- | --- |
 | `tsc --noEmit` | clean |
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
-| `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s buys 1.01M nodes and an 11-ply plan at breadth 50 / 10 at 100, a 200 ms cap is byte-identical, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
-| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, clock/cancel) |
+| `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
+| `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
 | `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |
 | `vite build` | pass, single-file `dist/index.html` ≈ 3.71 MB |
 | Playwright `test-artifacts/gauntlet-clock.mjs` | pass — clock mode, hero vs 1 opponent × 4 → "2 in play · move 9 · 2 queued" heartbeat → DONE 4 of 4 in 18 s at 4×, 4 review rows, no stall (re-run with the 12 s search ceiling: fast events keep their behaviour) |
 | Playwright `test-artifacts/adjudication-report.mjs` | pass — boot build stamp, Data & storage stamp, seeded adjudicated game shows the message + stack and the copy button |
-| `test-artifacts/long-budget.ts` + `depth-curve.ts` (scratch) | measured — long clock plans 11 plies at breadth 50/65 and 10 at 100; completes 8 / 8 / 6–7; the 2.6 s regression is byte-identical; Qxh5 still chosen, Rf4 still refuted by Qd5 |
+| Playwright `tests/browser.mjs` | pass — live play (book move + motif move with its note), PGN `[%clk]`/`[%emt]`, calibration report, builder profile, book attach, backup, IndexedDB reload, Black-side book opening, clock forfeit; no page errors. Two stale assertions fixed first: `.calib-report .calib-stats` matches three blocks since the band comparison landed (needs `.first()`), and two `page.goto` calls hard-coded `:5173` instead of `TEST_URL` |
+| `test-artifacts/long-budget.ts` + `depth-curve.ts` (scratch) | measured — long clock plans 11 plies at breadth 50/65 and 10 at 100; completes 8–9 / 7–9 / 6–7 and now uses the whole budget (1.2 M nodes where the old formula stopped at 1.01 M); the 2.6 s regression is identical (6/10, 7/10, 7/10 — 100: 6/8, 6/8, 7/8); Qxh5 still chosen, Rf4 still refuted by Qd5; telemetry `qShare` 75–93 %, `realisedWidth` 8.5/10.3/13.6 vs configured 8/10/14 |
 
 The Storage-overflow assertion inside `tests/layout.mjs` fails on this machine (987 px > 900 px) and is
 unrelated to the quality/blunder work; the builder assertions added to that file were verified with the
@@ -53,9 +54,19 @@ the production build were re-run afterwards and still pass.
 ## Known issues / rough edges
 
 - **A long search runs on the main thread.** A 10–12 s move is cooperative-yielded every 8 ms, so the tab
-  stays responsive-ish but visibly slow during live play. Moving the tactical search into a worker is the
-  real fix and is out of scope; the tournament stall watchdog (`gameStallLimitMs`, 120 s / speedScale) is
-  re-armed by every committed move, so a long search cannot trip it.
+  stays responsive-ish but visibly slow during live play — and since 2026-12-04 live play really does use
+  the clock's allocation (a 15+10 bot move is ~10 s; the old `App.tsx` 5 s cap is gone), so live games on
+  long controls now *feel* like long games. Moving the tactical search into a worker is the real fix and is
+  out of scope; the tournament stall watchdog (`gameStallLimitMs`, 120 s / speedScale) is re-armed by every
+  committed move, so a long search cannot trip it.
+- **The node ceiling is a formula only below 3 s.** Above `NODE_CAP_BUDGET_MS` the deadline decides and the
+  cap is `MAX_SEARCH_NODES`, which means a long move's node count now depends on machine speed (measured
+  842 k–1.2 M over 11 s on the same position). Depth follows throughput, which is the point of Phase 0, but
+  it also means "the same position searched at 11 s" is no longer bit-reproducible across machines.
+- **Phase 0 is depth-neutral on its own.** At 11 s the standard positions complete 8–9 / 7–9 / 6–7 plies
+  before and after; what changed is that the clock is actually spent (1.2 M nodes instead of 1.01 M) and
+  that throughput can convert into depth. Until Phase 1/2 land, a long move is simply slower for the same
+  horizon.
 - **A big maxNodes does not buy the depth the plan promises.** At breadth 50 the start position completes
   eight plies at 460 k nodes and still eight at 1.1 M: 92 % of nodes are quiescence and the 24 k-entry
   transposition table saturates after ~450 k nodes (hits freeze at ≈1 740), so each extra ply costs
@@ -227,6 +238,24 @@ the production build were re-run afterwards and still pass.
     `maxNodes` at 420 k — exactly what a 4.5 s budget asks for — so a depth-11 bot on a 15+10 clock
     searched like a 3+2 one. Both are now named safety nets: `LONG_SEARCH_MS = 12000` in the budget
     `min(...)` and `MAX_SEARCH_NODES = 1200000` (a 2.6 s budget still asks for only 239–299 k, so short
+23. **The clock decides; the search says where the nodes went (2026-12-04, Phase 0).** The budget was
+    capped three times over: `computeSearchBudget` at 5 s, the node formula at 420 k, and — the one nobody
+    had counted — `App.tsx` hard-capped a deep bot's *live* move at 5 s
+    (`tacticalDepth >= 6 ? 5000 : 2800`), so the 12 s ceiling added earlier never applied in a real game.
+    Live play now passes `thinkTimeMs × .86` bounded by `remaining·.2`, exactly like the tournament runner;
+    shallow bots keep their 2800 ms cap. The node ceiling is the planning formula below
+    `NODE_CAP_BUDGET_MS` (3 s) — byte-identical, so 2.6 s still asks for 239 200 nodes and a 200 ms cap for
+    19 780 — and the `MAX_SEARCH_NODES` safety net above it, so the deadline decides; a long search now
+    spends its whole budget (1 200 000 nodes at 11 s instead of the 1 012 000 the formula allowed in 9.3 s).
+    `result.debug` reports `realisedWidth`, `qShare` and `nodesPerMs`: measured 8.5 / 10.3 / 13.6 realised
+    children against configured 8 / 10 / 14 at breadth 50 / 65 / 100, with 75–93 % of nodes in quiescence.
+    Depth did **not** move (8–9 / 7–9 / 6–7 plies at 11 s before and after) and the reported position still
+    plays 28.Qxh5 with 28.Rf4 refuted by 28…Qd5 — Phase 0 is the enabler, not the win: it removes the
+    ceiling that would have swallowed Phase 1/2's throughput gains. `tests/browser.mjs` had also gone
+    stale (it is not in the verified set): `.calib-report .calib-stats` matches three blocks since the band
+    comparison landed, and two of its `page.goto` calls hard-coded `:5173` instead of `TEST_URL`. Both fixed,
+    and the suite now passes end to end.
+
     budgets and 200/450/1000 ms event caps are unchanged — the 2.6 s regression is byte-identical).
     `bot.ts` gives the scored Stockfish pass a quarter of a deep bot's move (`min(1600, total·.25)`)
     instead of 900 ms / 32 %, with the 175 ms gate and the `.5` factor for shallow bots kept. Width↔depth
