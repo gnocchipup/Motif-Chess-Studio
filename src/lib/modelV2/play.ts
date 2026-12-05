@@ -14,7 +14,7 @@ import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
 import { applyGate, type GateConfig } from './gate';
-import { materialProfile, applyMaterialDebt, type MaterialProfile } from './material';
+import { materialProfile, applyMaterialDebt, type MaterialBand, type MaterialProfile } from './material';
 import { normalizeSubset, sampleIndex, temperatureOf } from './sampling';
 import type { V2Model } from './persisted';
 import type { V2Cand, V2EngineLine } from './types';
@@ -189,16 +189,21 @@ export function gateConfigFor(
   const materialFloor = Math.min(100, Math.max(0, input.materialFloorPercent ?? 0));
   const band = (value: number | undefined, fallback: number) =>
     Math.min(1, Math.max(0, (value ?? fallback) / 100));
+  // One set of bands, two axes: a material error *and* a mate are blocked on the chance of the band where the
+  // trouble first shows. They are read whether or not the material floor is on, because the floor is a win%
+  // threshold and the bands are about depth — turning the floor off must not turn mate banding off.
+  const bands: Record<MaterialBand, number> = {
+    4: band(input.materialGate4, 100), 8: band(input.materialGate8, 80), 12: band(input.materialGate12, 60),
+  };
   const config: GateConfig = {
     floor: input.floor ?? model.calibration.floor,
     // Sliders arrive as 0-100; the gate wants 0..1 and 0..2 so a stored profile and a live slider agree.
     leak: Math.min(1, Math.max(0, (input.leakPercent ?? model.calibration.leak * 100) / 100)),
     blunderLevel: Math.min(2, Math.max(0, (input.blunderLevelPercent ?? (model.calibration.blunderLevel ?? 0) * 50) / 50)),
     missMode: model.calibration.missMode ?? 'max',
+    mate: { gate: bands },
     // A floor of 0 means "leave material alone": the bands only matter once the floor says what an error is.
-    ...(materialFloor > 0
-      ? { material: { floor: materialFloor, gate: { 4: band(input.materialGate4, 100), 8: band(input.materialGate8, 80), 12: band(input.materialGate12, 60) } } }
-      : {}),
+    ...(materialFloor > 0 ? { material: { floor: materialFloor, gate: bands } } : {}),
   };
   const needBlindness = config.blunderLevel > 0
     && model.calibration.useMotifMiss !== false && model.missRates.length > 0;

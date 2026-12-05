@@ -1,6 +1,44 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — the v2 pool had no mate tier, so "SF #7" was tie-break noise)
+## Current focus (2026-12-06, latest — mate distances ride the material bands)
+
+**The ask.** "Tie it up with the material bands (ply 4, 8, 12): a mate in 12 with the bot's ply-12 at 50 % is a 50 %
+chance the move enters the pool." Mates stop being an absolute tier and become a *banded error*, exactly like material.
+The ply arithmetic needed one correction: Stockfish's `score mate n` counts moves by the mating side, so "mated in n"
+is `2n − 1` plies (mated in 1 = 1 ply, in 6 = 11, in 12 = 23 — not 24). Nothing hinges on it at the 4/8/12 anchors:
+mated in 1–2 → band 4, in 3–4 → band 8, in 5 or more → band 12 (`bandFor` clamps above 12).
+
+**What shipped.**
+- `gate.ts`: `GateConfig.mate?: { gate: Record<4|8|12, number> }`; `GateDecision` gains `bandLeak` (the banded chance,
+  the only route in) and `mateBand` — and `mate` now holds **moves**, not plies. The tier no longer removes outright:
+  a mated line's keep is `1 − band[bandFor(2n−1)]`, and when the line is **also** a material error the strictest of
+  the two keeps wins (one draw; `reason` names the binding tier, `material` on a tie). No `cfg.mate` — an old profile,
+  or a unit test that only cares about the floor — means `gate` 1, i.e. the absolute behaviour. An all-mated pool still
+  stands the tier down.
+- `play.ts`: `gateConfigFor` reads the three sliders into one `bands` object and puts it on **both** axes — `mate`
+  always, `material` only when the floor is above 0 — so turning the material floor off no longer turns mate banding off.
+- `inspect.ts`: `matePly` / `mateBand` per row, `surviveChance = bandLeak` for any banded line, `MATE GATED · LEAKS
+  THROUGH`, an explain that states distance, band and percentage, `summary.mateBlocked`, and a note carrying the mapping
+  plus "the stricter band decides".
+- `BuilderV2`: the `· LEAKS THROUGH` prefix variant, a `Mated lines (n blocked)` cell, the block renamed **Error bands**,
+  and the three sliders' aria-labels now read "…a material error **or a mate** first seen by PLY n" (the older
+  `test-artifacts/material-check.mjs` selector was updated with it).
+
+**Consequence, stated plainly.** At the shipped 100/80/60, `#-1`/`#-2` are still never played, so the Rxc6 fix stands —
+but a proven **mated in 3–6** line is now playable 20–40 % of the time. That is the player-sloppiness model applied to
+mates, and it is the knob the ask was for.
+
+**Evidence.** `tests/modelv2.ts`: the `2n−1` mapping, `bandLeak` 0 / 0.2 / 0.4, `mateBand` clamping for `#-20`, seeded
+rates (100/80/60 → 0 / 20 / 40 % over 4 000 draws), a winning mate untouched, all-mated stand-down, a discovered mated
+line gated, **strictest-tier both ways** (mate-in-5 over a ply-4 material error never leaks and reasons `material`;
+mate-in-1 over a ply-12 material error reasons `mate`), the inspector row (`mateBand`, `surviveChance 0.4` for a
+distant mate and a non-zero play weight), `gateConfigFor` with floor 0 still carrying the bands, and the note text.
+`tsc` clean, `vite build` 3 836.86 kB, `modelv2` / `smoke` / `quality` / `features2` pass,
+`test-artifacts/mate-tier-check.mjs` on the reported FEN reads `9 MATED LINES (9 BLOCKED)` at the defaults and **5 of
+the 9 carrying play weight** once the ply-4 slider drops to 50 % — the knob, proven end to end — and
+`test-artifacts/material-check.mjs` still passes with the renamed sliders.
+
+## Earlier focus (2026-12-06 — the v2 pool had no mate tier, so "SF #7" was tie-break noise)
 
 **The report.** `mbot_gnocchipup` played **23.Rxc6** on `2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23`
 with the note saying `SF #7`, and the builder's inspector did not list the move at all. Third report of this shape

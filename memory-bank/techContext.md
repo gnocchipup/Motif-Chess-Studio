@@ -49,8 +49,8 @@ on `4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1`: the note names the pre-capture parity
 `mat −3.00 p4 · 100.0 % blocked`), `rxc6-check.mjs` + `rxc6-ties.mjs` (the 23.Rxc6 report: a MultiPV-24 depth sweep and
 the app's own `go depth 12 movetime M` shapes, then **all 34 legal moves ranked** — `Rxc6` is outside the top 24 at every
 depth, 29 moves share its `#-1`, and it sits 33/34 at depth 10 vs 11/34 at depth 12, which is what "tie-break order" means),
-`mate-tier-check.mjs` (Playwright on the same FEN: 14 candidates, 9 `MATE GATED` at 0.0 %, the `Mated lines (blocked)` cell
-and the tie note), `kd7-check.mjs` (the bundled Lite engine over UCI with
+`mate-tier-check.mjs` (Playwright on the same FEN: 14 candidates, 9 mated at the default bands with `9 blocked` and
+`0.0 %`, then the ply-4 slider to 50 % and 5 of them carrying play weight — the knob, end to end), `kd7-check.mjs` (the bundled Lite engine over UCI with
 MultiPV 24: the rank of `16...Kd7` and `Rxb4` at depths 6/8/10/12 — Kd7 is 11/9/11/16, so a depth-12
 report cannot contain the move a ~d8 game pass played), and `seed-gnocchipup-backup.ts` +
 `reported-fen-check.mjs` (the reported model and FEN: `Rxb4` must read `mat −2.00 p4 · 100.0% blocked`,
@@ -82,9 +82,11 @@ Playwright output goes to `test-artifacts/` (gitignored).
   randomness slider). It also pins the **material banding** and the **capture debt**: `captureValue`, the hole
   (`…Bxc3` leaves the root a piece down, so a line that never recaptures had `deficit 0`), the fix (debt 300 → `base 0`,
   the shuffle `deficit 300` at band 4), the no-op cases, a bot-level `decideBotMove` run whose history is the capture, and
-  an inspector run with and without `materialDebt`. The **mate tier** is pinned too: a mated line is gated inside the
-  floor, a winning mate is not, all-mated stands down, a discovered mated line is gated, a `decideBotMove` note reads
-  `mate −1` (not a floor removal), and the inspector row is `MATE GATED` with no play weight and no survive chance.
+  an inspector run with and without `materialDebt`. The **mate tier** is pinned too, and it is banded by distance: the
+  `2n − 1` ply mapping (1→4, 3→8, 5→12, `#-20` clamps to 12), `bandLeak` 0 / 0.2 / 0.4, seeded 0 / 20 / 40 % rates,
+  a winning mate untouched, all-mated stand-down, a discovered mated line gated, the strictest of mate/material binding
+  both ways, a `decideBotMove` note reading `mate −1` (not a floor removal), the inspector row (`mateBand`,
+  `surviveChance`) and `gateConfigFor` carrying the bands with the material floor at 0.
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
 - `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),

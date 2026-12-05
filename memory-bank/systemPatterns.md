@@ -155,14 +155,17 @@ memory-bank/              # this documentation
   multipliers (< 5 s clock ×1.5, more near-equal moves, decided positions) and `blunderLevel` scale that rate; with
   `missCalibrated` the keep probability becomes `rate / modelProb` so the model's own avoidance is not discounted twice.
   Invariants: the best candidate is never removed, and a `discovered` candidate may never leak or blind-pass.
-- **The mate tier sits above the floor** (`applyGate`, `reason: 'mate'`). A candidate whose line is *mated* (mover-POV
-  `cand.mate < 0`) is removed outright while **any** candidate is not mated; when every candidate is mated the tier
-  stands down (there is nothing better to play and the bot must have a move). It is never leakable and never blind-passable
-  (`surviveChance` 0), so the tiers run **mate → material → floor/leak/blindness**. This is the legacy path's old
-  `allowsMate` rule, and it is load-bearing: Stockfish gives every "mated in 1" line the *same* score, so a lost position
-  produces pools of arbitrary ties (29 of 34 legal moves on `2kr1r2/…w - - 0 23`), and the model then breaks the tie by
-  motif weight — `Rxc6` fires `material_advantage`, which is how 23.Rxc6 was played as "SF #7" while no report could
-  reproduce the rank. **A rank inside a mate tie is tie-break order, never judgement.**
+- **Mate distances ride the same bands** (`applyGate`, `GateConfig.mate`, `reason: 'mate'`). A line that gets **mated**
+  (mover-POV `cand.mate < 0`, in *moves*) is a *mate error* banded by its distance — `2n − 1` plies for "mated in n", so
+  1–2 moves → ply 4, 3–4 → ply 8, 5+ → ply 12 — and that band's block chance is its only route back into play (never
+  leakable, never blind-passable, exactly like a material error). The three sliders feed both axes, and independently of
+  the material floor, so a mate is banded whether or not material banding is on. **When a line is both mated and a
+  material error the strictest of the two bands decides**, so a queen hung at ply 2 cannot leak at the mate band's rate.
+  An all-mated pool stands the tier down. This is the legacy path's `allowsMate` rule, softened into the band model, and
+  it is load-bearing: Stockfish gives every "mated in 1" line the *same* score, so a lost position produces pools of
+  arbitrary ties (29 of 34 legal moves on `2kr1r2/…w - - 0 23`), and the model then breaks the tie by motif weight —
+  `Rxc6` fires `material_advantage`, which is how 23.Rxc6 was played as "SF #7" while no report could reproduce the rank.
+  **A rank inside a mate tie is tie-break order, never judgement.**
 - **Material banding, and the capture debt that makes it honest** (`material.ts`). Alongside the win% floor: a candidate
   whose PV (≤ 12 plies) ends below its **base** parity is a *material error*, and its band — the first ply it falls below
   the base, ≤ 4 / ≤ 8 / ≤ 12 — is the chance its band blocks it (defaults 100 / 80 / 60 %, floor 0 = off). The floor is

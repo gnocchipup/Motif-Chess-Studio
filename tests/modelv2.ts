@@ -277,29 +277,99 @@ const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
 assert.equal(materialProfile(START_FEN, [], 'w'), null, 'an empty PV is never guessed at');
 assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI is never guessed at');
 {
-  // ---- the mate tier: a mated line is never played while anything survives ------------------------
+  // ---- the mate tier: banded by distance, like a material error ----------------------------------
   // Reported 2026-12-06 (`23.Rxc6`, note said `SF #7`): in a lost position Stockfish gives every
   // "mated in 1" line the same score, so a pool can be 29 arbitrary ties, and the model then breaks the tie
-  // by motif weight — `Rxc6` even fires `material_advantage`. The legacy path has always excluded such moves.
+  // by motif weight — `Rxc6` even fires `material_advantage`. The legacy path has always excluded such moves;
+  // v2 now bands them on the same three sliders as a material error, by how far away the mate is.
+  const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
   const strict = { leak: 0, blunderLevel: 0, missMode: 'max' as const, floor: 20 };
-  const pair = [cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate: -1 }), cand('c1c2', 80, 3)];
-  const mateGated = applyGate(pair, strict, {}, {}, mulberry32(21));
-  assert.deepEqual(mateGated.kept, [0, 2], 'a mated line is gated even though it is inside the win% floor');
-  assert.equal(mateGated.removed[0].reason, 'mate');
-  assert.equal(mateGated.removed[0].mate, 1, 'and the decision carries the mate distance');
+  const banded = { ...strict, mate: { gate: bands } };
+
+  // Mated in 1 → 1 ply → band 4 → blocked outright at the default 100 %.
+  const near = applyGate([cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate: -1 })], banded, {}, {}, mulberry32(21));
+  assert.deepEqual(near.kept, [0], 'a mated line is gated even though it is inside the win% floor');
+  assert.equal(near.removed[0].reason, 'mate');
+  assert.equal(near.removed[0].mate, 1, 'the decision carries the distance in moves');
+  assert.equal(near.removed[0].mateBand, 4, 'mated in 1 is ply 1 → the first band');
+  assert.equal(near.removed[0].bandLeak, 0, 'and the band is its only route in: 100 % blocked');
+  // Without a `mate` config the tier is absolute — the pre-banding behaviour any old profile keeps.
+  assert.deepEqual(
+    applyGate([cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate: -1 })], strict, {}, {}, mulberry32(21)).kept, [0],
+    'no mate config: the tier blocks outright',
+  );
+
+  // The distance picks the band, and the band's remainder is the leak — 2n−1 plies for "mated in n".
+  const midDecision = applyGate([cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate: -3 })], banded, {}, {}, mulberry32(22)).bad[0];
+  assert.equal(midDecision.mateBand, 8, 'mated in 3 is ply 5 → the ≤8 band');
+  assert.ok(Math.abs((midDecision.bandLeak ?? -1) - 0.2) < 1e-9, 'so it survives 20 % of the time');
+  const farDecision = applyGate([cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate: -5 })], banded, {}, {}, mulberry32(23)).bad[0];
+  assert.equal(farDecision.mateBand, 12, 'mated in 5 is ply 9 → the ≤12 band');
+  assert.ok(Math.abs((farDecision.bandLeak ?? -1) - 0.4) < 1e-9);
+  assert.equal(
+    applyGate([cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate: -20 })], banded, {}, {}, mulberry32(24)).bad[0].mateBand,
+    12, 'a mate past ply 12 clamps to the deepest band',
+  );
+
   // A positive mate is us mating them — never the tier's business.
   const winning = [cand('a1a2', 100, 1, 0, 0, { mate: 3 }), cand('b1b2', 90, 2, 0, 0, { mate: -1 })];
-  assert.deepEqual(applyGate(winning, strict, {}, {}, mulberry32(22)).kept, [0], 'a winning mate is kept');
+  assert.deepEqual(applyGate(winning, banded, {}, {}, mulberry32(25)).kept, [0], 'a winning mate is kept');
   // When *every* line gets mated there is nothing to prefer, so the tier stands down (the bot still has a move).
   const allMated = [cand('a1a2', 100, 1, 0, 0, { mate: -1 }), cand('b1b2', 90, 2, 0, 0, { mate: -3 })];
-  const forced = applyGate(allMated, strict, {}, {}, mulberry32(23));
+  const forced = applyGate(allMated, banded, {}, {}, mulberry32(26));
   assert.equal(forced.kept.length, 2, 'all lines mated: nothing is gated by the mate tier');
   assert.equal(forced.removed.length, 0);
   // A discovered line is no exception — the tier is about the line, not about how the move got into the pool.
   const withDiscovered = [cand('a1a2', 100, 1), cand('b1b2', 90, 0, 0, 0, { mate: -2, discovered: true })];
-  assert.deepEqual(applyGate(withDiscovered, strict, {}, {}, mulberry32(24)).kept, [0]);
+  assert.deepEqual(applyGate(withDiscovered, banded, {}, {}, mulberry32(27)).kept, [0]);
+
+  // Seeded rates over the two leaky bands: the band's remainder is exactly the play chance.
+  const leakRate = (mate: number) => {
+    const rng = mulberry32(0xbead);
+    const pair = [cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate })];
+    let leaked = 0;
+    for (let trial = 0; trial < 4000; trial++) if (applyGate(pair, banded, {}, {}, rng).kept.length === 2) leaked += 1;
+    return leaked / 4000;
+  };
+  assert.equal(leakRate(-1), 0, 'a ply-4 mate is never played at 100 %');
+  assert.ok(Math.abs(leakRate(-3) - 0.2) < 0.03, `a ply-8 mate leaks ~20 % (${(leakRate(-3) * 100).toFixed(1)})`);
+  assert.ok(Math.abs(leakRate(-5) - 0.4) < 0.03, `a ply-12 mate leaks ~40 % (${(leakRate(-5) * 100).toFixed(1)})`);
 }
 
+
+{
+  // ---- the strictest of the two bands wins -------------------------------------------------------
+  // A line can be mated *and* a material error. The queen-hang is the story a human would see, so it can never
+  // leak faster than its material band; the mate band binds only when it is the stricter of the two.
+  const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
+  const strict = { leak: 0, blunderLevel: 0, missMode: 'max' as const, floor: 20 };
+  const bothCfg = { ...strict, mate: { gate: bands }, material: { floor: 5, gate: bands } };
+  const ply4Material: MaterialProfile = { root: 0, at: [], endPly: 12, end: -400, debt: 0, base: 0, deficit: 400, winLoss: 30, band: 4 };
+  const ply12Material: MaterialProfile = { ...ply4Material, band: 12, deficit: 100, end: -100 };
+  const mateInFive = cand('b1b2', -400, 2, 0, 0, { mate: -5 });   // ply-12 block (60 %) over a ply-4 material error (100 %)
+  const mateInOne = cand('b1b2', -400, 2, 0, 0, { mate: -1 });    // ply-4 block (100 %) over a ply-12 material error (60 %)
+  {
+    const rng = mulberry32(0xfeed);
+    let leaks = 0;
+    let reason = '';
+    for (let trial = 0; trial < 500; trial++) {
+      const result = applyGate([cand('a1a2', 100, 1), mateInFive], bothCfg, {}, {}, rng, [null, ply4Material]);
+      if (result.kept.length === 2) leaks += 1;
+      if (!reason) reason = result.removed[0]?.reason ?? '';
+    }
+    assert.equal(leaks, 0, 'a mate inside a ply-4 material error never leaks');
+    assert.equal(reason, 'material', 'and the stricter band names itself');
+    const decision = applyGate([cand('a1a2', 100, 1), mateInFive], bothCfg, {}, {}, mulberry32(28), [null, ply4Material]).bad[0];
+    assert.equal(decision.mate, 5, 'the mate story is still reported');
+    assert.equal(decision.bandLeak, 0, 'the combined keep is the stricter one');
+  }
+  {
+    const decision = applyGate([cand('a1a2', 100, 1), mateInOne], bothCfg, {}, {}, mulberry32(29), [null, ply12Material]).removed[0];
+    assert.equal(decision.reason, 'mate');
+    assert.equal(decision.bandLeak, 0);
+    assert.equal(decision.material?.band, 12, 'the material reading is still on the decision');
+  }
+}
 
 {
   // ---- the opponent's last capture is a debt, not a baseline -------------------------------------
@@ -983,13 +1053,31 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const mateReport = inspectCandidates({ fen: MID_FEN, color: 'w', model: inspected!, cands: mateCands, randomness: 55 });
   assert.equal(mateReport.candidates[1].mateGated, true);
   assert.equal(mateReport.candidates[1].mateIn, 1);
+  assert.equal(mateReport.candidates[1].matePly, 1, 'mated in 1 is one ply');
+  assert.equal(mateReport.candidates[1].mateBand, 4);
   assert.equal(mateReport.candidates[1].kept, false);
-  assert.equal(mateReport.candidates[1].playWeight, 0, 'a mated line carries no play weight');
+  assert.equal(mateReport.candidates[1].playWeight, 0, 'a ply-4 mate carries no play weight at 100 %');
   assert.equal(mateReport.candidates[1].surviveChance, 0, 'and no leak or blindness can reach it');
-  assert.match(mateReport.candidates[1].explain, /gets mated in 1/);
+  assert.match(mateReport.candidates[1].explain, /gets mated in 1 \(ply 1 → the ≤4 band blocks 100\.0%\)/);
   assert.equal(mateReport.summary.mateGated, 1);
+  assert.equal(mateReport.summary.mateBlocked, 1);
   assert.equal(mateReport.summary.blunderGated, 0, 'the removal is not counted as a floor removal');
   assert.ok(mateReport.notes.some((note) => /scores the same/.test(note)), 'the note explains the tie');
+
+  // A distant mate is banded, so it keeps a play weight: that is the knob the user asked for.
+  const distantCands: V2Cand[] = [
+    cand('a1b1', -480, 1, 0, 0, { san: 'Rb1' }),
+    cand('c3b5', -480, 2, 0, 0, { san: 'Nb5', mate: -5 }),
+  ];
+  const distant = inspectCandidates({ fen: MID_FEN, color: 'w', model: inspected!, cands: distantCands, randomness: 55 });
+  assert.equal(distant.candidates[1].mateBand, 12, 'mated in 5 is ply 9');
+  assert.ok(Math.abs(distant.candidates[1].surviveChance - 0.4) < 0.02, 'and the ply-12 band leaves it 40 %');
+  assert.ok(distant.candidates[1].playWeight > 0.1, 'so a distant mate is playable — by the band, not by the leak');
+  assert.match(distant.candidates[1].explain, /plays|played/);
+  // The bands are their own axis: a material floor of 0 turns material banding off, never mate banding.
+  const noFloor = gateConfigFor(inspected!, { materialFloorPercent: 0, materialGate4: 50, materialGate8: 40, materialGate12: 30 });
+  assert.equal(noFloor.config.material, undefined, 'floor 0 leaves material alone');
+  assert.deepEqual(noFloor.config.mate?.gate, { 4: 0.5, 8: 0.4, 12: 0.3 }, 'but the bands still govern mates');
 
 
   const loose = inspectWith({ floor: 60 });

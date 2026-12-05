@@ -97,12 +97,18 @@ discovery setting the data was built with — 10 MultiPV lines **plus up to four
 priced in one `searchmoves` batch**), turns the candidates into probabilities, applies the gate, and samples with a
 temperature. The move note reports the pool size when it is wider than the MultiPV list and the depth the engine
 actually reached: `model v2 · 79% · SF #1 · 14 cand · d9 · gate 5`. There is **no tactical search**: the player's
-distribution *is* the policy, and their mistakes are part of it. One rule sits above the floor: **a line that gets
-mated is never played while a line that is not mated exists** (`MATE GATED`, and `mate −n` in the move note). That is
-not cosmetic — Stockfish gives every "mated in 1" line the *same* score, so in a lost position a pool can be 29
+distribution *is* the policy, and their mistakes are part of it. One tier sits alongside the floor: a line that gets
+**mated** is a *mate error*, banded like a material error by **how far away the mate is** — `2n − 1` plies for "mated
+in n", so mated in 1–2 moves is the ply-4 band (blocked 100 % by default), in 3–4 the ply-8 band (80 %), in 5 or more
+the ply-12 band (60 %), and the remainder is the chance it is played (`MATE GATED`, or `MATE GATED · LEAKS THROUGH` when
+the band let it through, and `mate −n` in the move note). The three **Error bands** sliders govern both tiers, and they
+do not need the material floor: a mate is banded either way. When a line is both mated and a material error, the
+**stricter band** decides, so a queen hung at ply 2 can never leak faster than the ply-4 band allows. That is not
+cosmetic — Stockfish gives every "mated in 1" line the *same* score, so in a lost position a pool can be 29
 arbitrary ties: on `2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23` **29 of the 34 legal moves are
 `#-1`**, and the engine ranks `Rxc6` 11th of 34 in one cold run and 33rd in another — a rank among them is tie-break
-order, not judgement, so the inspector cannot and does not reproduce it. Three sliders adjust the policy — move randomness
+order, not judgement, so the inspector cannot and does not reproduce it (and at the shipped bands, `#-1` is never
+played). Three sliders adjust the policy — move randomness
 (temperature), the blunder floor, the leak, motif blindness and a repetition penalty (a memoryless model would
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.

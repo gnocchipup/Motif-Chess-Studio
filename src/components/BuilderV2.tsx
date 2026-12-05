@@ -87,13 +87,14 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
   // would otherwise say "gated" next to a non-zero play weight. A removal the material band made says so too —
   // with a 30 % fitted floor, "blunder gated" would be the wrong story for a move that is inside the floor.
   const byMaterial = candidate.material?.error === true && !candidate.kept;
-  // A mated line is a tier of its own: the engine scores all of them identically, so the row's rank is noise.
-  const byMate = candidate.mateGated && !candidate.kept;
-  const prefix = candidate.verdict === 'gated'
-    ? (byMate ? 'MATE GATED'
-      : byMaterial ? (candidate.keepChance > 0 ? 'MATERIAL GATED · LEAKS THROUGH' : 'MATERIAL GATED')
+  // A mated line is banded by its distance like a material error, and its band can leak — so the row says which.
+  const byMate = candidate.mateGated;
+  const prefix = byMate
+    ? (candidate.keepChance > 0 ? 'MATE GATED · LEAKS THROUGH' : 'MATE GATED')
+    : candidate.verdict === 'gated'
+      ? (byMaterial ? (candidate.keepChance > 0 ? 'MATERIAL GATED · LEAKS THROUGH' : 'MATERIAL GATED')
         : candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
-    : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
+      : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
   // The line's material story, shown whenever it ends down material: `mat −1.00 p6 · 80% blocked` is the whole
   // band decision in one chip (ply = where the deficit first appears, % = the band's chance of blocking it).
   const material = candidate.material;
@@ -168,8 +169,8 @@ function Slider({ label, value, display, hint, onChange }: { label: string; valu
 }
 
 /**
- * One small vertical band slider: the chance a material error is blocked, keyed by how early its material
- * deficit first appears. Vertical because the three of them are one axis (depth), read left to right.
+ * One small vertical band slider: the chance a material error **or a mate** is blocked, keyed by how early the
+ * trouble first appears. Vertical because the three of them are one axis (depth), read left to right.
  */
 function BandSlider({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   return (
@@ -178,7 +179,7 @@ function BandSlider({ label, value, onChange }: { label: string; value: number; 
       <input
         type="range" min={0} max={100} value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        aria-label={`Block chance for a material error first seen by ${label}`}
+        aria-label={`Block chance for a material error or a mate first seen by ${label}`}
       />
       <span className="band-label">{label}</span>
     </div>
@@ -920,8 +921,8 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
             </div>
             <div className="material-bands">
               <div className="material-bands-head">
-                <strong>Material bands</strong>
-                <span>{materialFloorValue === 0 ? 'off — raise the material error floor' : `chance a material error is blocked`}</span>
+                <strong>Error bands</strong>
+                <span>chance a material error or a mate is blocked</span>
               </div>
               <div className="band-row">
                 <BandSlider label="PLY 4" value={materialGate4} onChange={(value) => updateTuning({ modelMaterialGate4: value })} />
@@ -929,7 +930,8 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 <BandSlider label="PLY 12" value={materialGate12} onChange={(value) => updateTuning({ modelMaterialGate12: value })} />
               </div>
               <p className="field-caption wrap">
-                Where the deficit first appears in the engine's line decides the band: on or before ply 4 the player sees it, so it is blocked {materialGate4}% of the time; a bill that only comes due by ply 8 is blocked {materialGate8}%, and by ply 12 {materialGate12}% — the rest is played, because a human misses what is far away. A line that dips and gives the material back before its end is not a material error.
+                Where the trouble first shows in the engine's line decides the band: on or before ply 4 the player sees it, so it is blocked {materialGate4}% of the time; something that only comes due by ply 8 is blocked {materialGate8}%, and by ply 12 {materialGate12}% — the rest is played, because a human misses what is far away.
+                {' '}These bands govern both a material error (where the deficit first appears) and a mate, by its distance — mated in 1–2 moves is ply ≤ 4, in 3–4 is ≤ 8, in 5 or more is ≤ 12 — and neither needs the material floor above: a mate is banded either way. A line that dips and gives the material back before its end is not a material error, and when a line is both mated and a material error the stricter band decides.
               </p>
             </div>
           </section>
@@ -1004,7 +1006,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                         <div><strong>{inspection.summary.materialErrors}</strong><span>Material errors{inspection.summary.materialGated ? ` (${inspection.summary.materialGated} blocked)` : ''}</span></div>
                       )}
                       {inspection.summary.mateGated > 0 && (
-                        <div><strong>{inspection.summary.mateGated}</strong><span>Mated lines (blocked)</span></div>
+                        <div><strong>{inspection.summary.mateGated}</strong><span>Mated lines{inspection.summary.mateBlocked ? ` (${inspection.summary.mateBlocked} blocked)` : ''}</span></div>
                       )}
                       <div><strong>T {inspection.summary.temperature.toFixed(2)}</strong><span>Temperature</span></div>
                     </div>
