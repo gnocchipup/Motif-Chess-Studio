@@ -102,17 +102,22 @@ distribution *is* the policy, and their mistakes are part of it. Three sliders a
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.
 
-**Material banding.** A sixth control holds a bad move to its *material* instead of its win%: with a **Material error
-floor** of, say, 5% win (about half a pawn), a move that is already past the blunder floor and whose engine line ends
-down material by at least that much is a *material error*. The three small **band** sliders decide how often such an
-error is blocked, by the ply at which its material deficit first appears — **100%** if it shows on or before ply 4 (a
-human sees that), **80%** by ply 8, **60%** by ply 12 — and the remainder is the chance it is played anyway. The deficit
-is *root parity minus parity at the end of the line* (mover-POV; 1 pawn = 100), so a line that dips and gives the
-material back before its end is not an error at all, and the band is taken from the ply where it first goes below the
-root. The floor is **off at 0**, which leaves the win% gate exactly as it was, and the band replaces the generic leak
-for a material error (blindness can still let it through). The inspector reports the whole story per candidate:
-`mat −2.00 p8 · 80% blocked`, the profile (`root 0.00 · p4 0.00 · p8 −2.00 · p12 −2.00 · ends −2.00`), a
-`Material errors (n blocked)` cell, and one note that states the floor and every band.
+**Material banding.** A sixth control holds a move to its *material* instead of its win%: with a **Material error
+floor** of, say, 5% win (about half a pawn), any candidate whose engine line ends down material by at least that much
+is a *material error* — the gate does **not** wait for the blunder floor, because a line that ends two pawns down is a
+material error even when the engine thinks the position was already lost (reported: `Rxb4` at −6% win was "inside the 30%
+floor" and was still played; it is now blocked). Two exemptions keep it honest: the engine's own **first choice** is
+never material-gated (a sound sacrifice it rates best must survive, and the bot must have a move), and for a material
+error the **band is the only route** back into play — motif blindness cannot rescue a material bill that shows up at ply
+4, because that is not a calculation miss. The three small **band** sliders decide how often such an error is blocked, by
+the ply at which its material deficit first appears — **100%** if it shows on or before ply 4 (a human sees that), **80%**
+by ply 8, **60%** by ply 12 — and the remainder is the chance it is played anyway. The deficit is *root parity minus
+parity at the end of the line* (mover-POV; 1 pawn = 100), so a line that dips and gives the material back before its end
+is not an error at all, and the band is taken from the ply where it first goes below the root. The floor is **off at 0**,
+which leaves the gate exactly as it was. The inspector reports the whole story per candidate:
+`mat −2.00 p4 · 100% blocked`, the profile (`root 0.00 · p4 −2.00 · p8 −2.00 · p12 −2.00 · ends −2.00`), a
+`Material errors (n blocked)` cell, a `MATERIAL GATED` verdict on the row (so it is never confused with the win% floor),
+and one note that states the floor and every band.
 
 **The ranked pass is the whole policy, so it is never starved.** On the v2 path one search decides the move, so the
 pass takes the entire budget the clock allows (the two cheap follow-ups — a depth-4 discovery scan and the off-list
@@ -136,6 +141,8 @@ model v2 · …` instead of leaving the real budget to be guessed.
 - a summary of how the final weights were produced: how many candidates were inside the floor, how many the gate removed, the leak and blindness settings, any repetition discount, and the temperature.
 
 When the attached book covers the pasted position it says so first, with the book's own moves and weights (`Opening book plays here: c5 ×38 (95%) · e5 ×2 (5%)`). A book move is played instantly and never scored, so that is the honest answer for the opening — and the direct way to check that a book follows the target player rather than the collection.
+
+A move the bot actually played can be **missing from this list entirely**, and that is not a bug: the list is a reference pass. In the reported game `16...Kd7` is **rank 16** at depth 12 (outside 10 MultiPV + 4 discovered) but **rank 9** at depth 8, so the game's own pass must have stopped around d8 — which the move tooltip's `d…` and its spent seconds confirm. Since `V2_MIN_BUDGET_MS` (2.5 s) floors a v2 decision in Play and in a tournament, a new game searches the same pass the inspector describes.
 
 The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled. The report also states its own limits: it lists the engine pass it ran and the build (`d12 × 10 lines + 4 discovered` on Stockfish 19 lite), it **never sees book moves** (a book move is played without the model), and it has **no game history**, so the repetition prior is off — a move the game discounted for repeating is not discounted here.
 

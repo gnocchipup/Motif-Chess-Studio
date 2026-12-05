@@ -83,22 +83,28 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
   const more = candidate.pills.length - shown.length;
   const families = candidate.contributions.filter((entry) => Math.abs(entry.value) >= 0.01);
   // Verdict prefix. A below-floor move that leaks through some of the time is labelled as such, because the row
-  // would otherwise say "gated" next to a non-zero play weight.
+  // would otherwise say "gated" next to a non-zero play weight. A removal the material band made says so too —
+  // with a 30 % fitted floor, "blunder gated" would be the wrong story for a move that is inside the floor.
+  const byMaterial = candidate.material?.error === true && candidate.material.exempt !== true && !candidate.kept;
   const prefix = candidate.verdict === 'gated'
-    ? (candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
+    ? (byMaterial ? (candidate.keepChance > 0 ? 'MATERIAL GATED · LEAKS THROUGH' : 'MATERIAL GATED')
+      : candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
     : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
   // The line's material story, shown whenever it ends down material: `mat −1.00 p6 · 80% blocked` is the whole
   // band decision in one chip (ply = where the deficit first appears, % = the band's chance of blocking it).
+  // The engine's own first choice is never material-gated, so it says so instead of quoting a chance.
   const material = candidate.material;
   const materialChip = material && material.deficit > 0 ? (
     <span
-      className={`inspect-material ${material.error ? 'error' : ''}`}
+      className={`inspect-material ${material.error && !material.exempt ? 'error' : ''}`}
       title={`${material.label}${material.error
-        ? ` — material error: the ≤${material.band} band blocks ${pct(material.gate ?? 0)} of these`
+        ? material.exempt
+          ? ' — material error, but the engine\'s first choice is never material-gated'
+          : ` — material error: the ≤${material.band} band blocks ${pct(material.gate ?? 0)} of these`
         : ' — under the material floor, so the band does not apply'}`}
     >
       mat −{material.deficit.toFixed(2)} p{material.band ?? material.endPly}
-      {material.error ? ` · ${pct(material.gate ?? 0)} blocked` : ' · under floor'}
+      {material.error ? (material.exempt ? ' · best line, exempt' : ` · ${pct(material.gate ?? 0)} blocked`) : ' · under floor'}
     </span>
   ) : null;
   return (
@@ -910,7 +916,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                     <div className="calib-stats inspect-stats">
                       <div><strong>{inspection.summary.n}</strong><span>Candidates</span></div>
                       <div><strong>{inspection.summary.withinFloor}</strong><span>Inside {inspection.summary.floor}% floor</span></div>
-                      <div><strong>{inspection.summary.gated}</strong><span>Blunder gated</span></div>
+                      <div><strong>{inspection.summary.blunderGated}</strong><span>Blunder gated</span></div>
                       {inspection.summary.materialFloor > 0 && (
                         <div><strong>{inspection.summary.materialErrors}</strong><span>Material errors{inspection.summary.materialGated ? ` (${inspection.summary.materialGated} blocked)` : ''}</span></div>
                       )}

@@ -40,10 +40,14 @@ which moves the .bin holds, 20 000 `bookMove` draws, and what *Target only* off 
 `seed-book-backup.ts` + `book-note-check.mjs` (Playwright: import a backup whose v2 bots carry a
 target-only book and a Target-only-off one, then read section 06's `built from PGN / …` line, the amber
 mixed-population warning, and the inspector's `Opening book plays here` line for the start position,
-after 1. e4 and after 1. d4), and `material-check.mjs` (Playwright: the material floor slider and the
+after 1. e4 and after 1. d4), `material-check.mjs` (Playwright: the material floor slider and the
 three vertical band sliders — `writing-mode: vertical-lr`, defaults 100/80/60 — must reach the pipeline;
 the report must go from `Material banding is off` to the four material-error rows on the Rxf2 FEN and
-move its play weights when the bands go to 0).
+move its play weights when the bands go to 0), `kd7-check.mjs` (the bundled Lite engine over UCI with
+MultiPV 24: the rank of `16...Kd7` and `Rxb4` at depths 6/8/10/12 — Kd7 is 11/9/11/16, so a depth-12
+report cannot contain the move a ~d8 game pass played), and `seed-gnocchipup-backup.ts` +
+`reported-fen-check.mjs` (the reported model and FEN: `Rxb4` must read `mat −2.00 p4 · 100.0% blocked`,
+`MATERIAL GATED`, 29.3 % → 0.0 %, 0 blunder gated / 7 material blocked).
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.

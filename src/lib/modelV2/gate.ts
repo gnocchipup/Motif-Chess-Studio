@@ -24,9 +24,10 @@ export type GateConfig = {
   blunderLevel: number;
   missMode: MissMode;
   /**
-   * Material banding, applied on top of the win% floor: a bad move that also ends down material is held to
-   * the band's own chance of being played, so an error a human would see at once survives less often than one
-   * whose material bill only comes due deep in the line. Absent (or `floor` 0) leaves the leak alone.
+   * Material banding, applied alongside the win% floor: a line that ends down material is a *material error*
+   * whether or not its win% loss cleared the blunder floor, and its own band then decides whether it is played.
+   * An error a human would see at once survives less often than one whose material bill only comes due deep in
+   * the line. Absent (or `floor` 0) leaves the gate exactly as it was.
    */
   material?: MaterialGateConfig;
 };
@@ -93,7 +94,13 @@ export function applyGate(
   const missed: GateDecision[] = [];
   const bad: GateDecision[] = [];
   for (let index = 0; index < cands.length; index++) {
-    if (losses[index] <= cfg.floor) {
+    // The material gate is its own dimension: it does not wait for the win% floor, because a line that ends
+    // two pawns down is a material error even when the engine thinks the position was already lost anyway.
+    // The engine's own first choice is exempt — a sound sacrifice it rates best must survive, and the bot must
+    // always have something to play.
+    const banded = materialError(material?.[index], cfg.material);
+    const materialApplies = banded !== null && index !== 0;
+    if (losses[index] <= cfg.floor && !materialApplies) {
       kept.push(index);
       continue;
     }
@@ -102,27 +109,26 @@ export function applyGate(
     const effective = keepProbability(
       base, miss.modelProbs?.[index] ?? 0, { clock: ctx.clock, nClose, bestCp }, cfg.blunderLevel, miss.calibrated === true,
     );
-    // Fixed number of uniforms per bad candidate, so gate configurations are comparable on one seed.
+    // Fixed number of uniforms per candidate that enters the gate, so gate configurations are comparable on
+    // one seed. For a material error the band *is* the leak — and the only route: a material bill that shows
+    // up at ply 4 is not a calculation miss, so motif blindness cannot rescue it.
     const leakDraw = rnd();
     const missDraw = rnd();
-    // The material band, when enabled, *is* this candidate's leak: a deficit first seen at ply 4 is blocked on
-    // its band's chance, one that only shows at ply 12 is given the band's own (larger) chance to be played.
-    const banded = materialError(material?.[index], cfg.material);
-    const leakChance = banded ? banded.leak : cfg.leak;
+    const leakChance = materialApplies ? banded.leak : cfg.leak;
     let survived = false;
     let reason: GateDecision['reason'] = cfg.blunderLevel > 0 ? 'noticed' : 'floor';
     const discovered = cands[index].discovered === true;
     if (discovered) reason = 'floor';
-    if (banded && !discovered) reason = 'material';
+    if (materialApplies) reason = 'material';
     if (!discovered && leakChance > 0 && leakDraw < leakChance) {
       survived = true;
       reason = 'leak';
-    } else if (!discovered && effective > 0 && missDraw < effective) {
+    } else if (!discovered && !materialApplies && effective > 0 && missDraw < effective) {
       survived = true;
       reason = 'blind';
     }
     const decision: GateDecision = {
-      index, loss: losses[index], reason, hidden, missRate: effective, survived,
+      index, loss: losses[index], reason, hidden, missRate: materialApplies ? 0 : effective, survived,
       ...(banded ? { material: banded } : {}),
     };
     bad.push(decision);

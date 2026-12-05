@@ -286,6 +286,28 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
     applyGate(pair, cfgFor({ 4: 1, 8: 1, 12: 1 }, 0, 1), {}, {}, mulberry32(7), [null, profileAt(4)]).kept.length, 2,
     'floor 0 leaves the gate alone',
   );
+  // ...and it does not wait for the blunder floor: a move inside the floor is still a material error.
+  assert.equal(
+    applyGate(pair, cfgFor({ 4: 1, 8: 1, 12: 1 }, 5, 1), {}, {}, mulberry32(8), [null, profileAt(4)]).kept.length, 1,
+    'a material error inside the win% floor is still blocked',
+  );
+  assert.ok(
+    Math.abs(applyGate(pair, cfgFor({ 4: 0, 8: 0, 12: 0 }, 5, 0), {}, {}, mulberry32(9), [null, profileAt(12)]).kept.length - 2) < 1e-9,
+    'and a band of 0 still lets it through inside the floor',
+  );
+  // The engine's own first choice is exempt: a sound sacrifice it rates best must never be material-gated.
+  const sacrifice = [profileAt(4), null];
+  assert.equal(
+    applyGate(pair, cfgFor({ 4: 1, 8: 1, 12: 1 }), {}, {}, mulberry32(10), sacrifice).kept.includes(0), true,
+    'the best candidate survives even when its own line ends down material',
+  );
+  // Motif blindness cannot rescue a material error: the band is its only route back into play.
+  const blindMiss = { missRates: [1], missGlobal: 1, useMotifs: false };
+  assert.equal(
+    applyGate(pair, { ...cfgFor({ 4: 1, 8: 1, 12: 1 }), blunderLevel: 2 }, blindMiss, {}, mulberry32(11), [null, profileAt(4)]).kept.length,
+    1,
+    'a guaranteed miss rate does not save a material error',
+  );
 }
 {
   // Slider mapping: 0-100 in, gate units out, and a floor of 0 means the whole feature is off.
@@ -714,10 +736,31 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(materialOn.summary.materialFloor, 5);
   assert.equal(materialOn.summary.materialErrors, 1, 'one line ends down material by more than the floor');
   assert.equal(materialOn.candidates[1].material?.gate, 1, 'band 4 blocks it outright');
+  assert.equal(materialOn.candidates[1].material?.exempt, false);
   assert.equal(materialOn.candidates[1].verdict, 'gated');
   assert.equal(materialOn.candidates[1].playWeight, 0, 'a ply-4 material error at 100 % is never played');
   assert.equal(materialOn.summary.materialGated, 1);
+  assert.equal(materialOn.summary.blunderGated, 0, 'the removal is attributed to the material band, not the floor');
+  assert.equal(materialOff.summary.blunderGated, 1, 'with the gate off the same move is removed by the floor');
   assert.match(materialOn.candidates[1].explain, /Material: the line ends/);
+  // The material gate is not waiting for the win% floor: with a floor of 60 the rook move is *inside* it and
+  // is still blocked, which is the report that produced this rule (Rxb4: -6 % win, -2 material at ply 4).
+  const insideFloor = libWith({ floor: 60, materialFloorPercent: 5, materialGate4: 100 });
+  assert.ok(insideFloor.candidates[1].loss <= 60, 'the move is inside the win% floor here');
+  assert.equal(insideFloor.candidates[1].playWeight, 0, 'and the material band still blocks it');
+  assert.match(insideFloor.candidates[1].explain, /material band blocks it every time/);
+  // The engine's own first choice is exempt even when its line ends down material.
+  const exemptCands: V2Cand[] = [
+    cand('a1a7', 0, 1, 0, 0, { pv: ['a1a7', 'a8a7'], san: 'Ra7' }),
+    cand('a1a2', -300, 2, 0, 0, { pv: ['a1a2'], san: 'Ra2' }),
+  ];
+  const exempt = inspectCandidates({
+    fen: libFen, color: 'w', model: inspected!, cands: exemptCands, randomness: 55, materialFloorPercent: 5, materialGate4: 100,
+  });
+  assert.equal(exempt.candidates[0].material?.error, true, 'the best line does end down material');
+  assert.equal(exempt.candidates[0].material?.exempt, true);
+  assert.equal(exempt.candidates[0].kept, true, 'and it is never material-gated');
+  assert.ok(exempt.candidates[0].playWeight > 0);
   const materialLeaky = libWith({ materialFloorPercent: 5, materialGate4: 0 });
   assert.ok(materialLeaky.candidates[1].playWeight > 0.02, 'band 4 at 0 % lets the same move through');
   assert.ok(materialLeaky.candidates[0].playWeight < materialOn.candidates[0].playWeight, 'and it takes weight from the good move');

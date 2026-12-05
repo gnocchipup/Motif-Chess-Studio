@@ -73,6 +73,8 @@ export type V2CandidateMaterial = {
   band: number | null;
   /** True when the deficit cleared the material floor, so the band decides. */
   error: boolean;
+  /** True for the engine's own first choice, which the material gate never removes (a sound sacrifice). */
+  exempt: boolean;
   /** Chance the band blocks it (0..1); null when it is not a material error. */
   gate: number | null;
   /** `root 0.00 · p4 −1.00 · p8 −1.00 · p12 −1.00 · ends −1.00` */
@@ -134,7 +136,10 @@ export type V2Inspection = {
   summary: {
     n: number;
     withinFloor: number;
+    /** Every candidate the gate removed, whatever the reason. */
     gated: number;
+    /** Removals from the win% floor itself (material removals are counted separately). */
+    blunderGated: number;
     leaked: number;
     blind: number;
     floor: number;
@@ -307,7 +312,11 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
 
   const candidates: V2CandidateReport[] = input.cands.map((cand, index) => {
     const decision = bad.get(index);
-    const surviveChance = decision ? 1 - (1 - plan.config.leak) * (1 - Math.min(1, decision.missRate)) : 0;
+    // A material error's only route back into play is its band's leak, so that is its survive chance — the
+    // blunder floor's leak and blindness are not consulted for it.
+    const surviveChance = decision
+      ? decision.material ? decision.material.leak : 1 - (1 - plan.config.leak) * (1 - Math.min(1, decision.missRate))
+      : 0;
     const pills = pillsFor(model, layout, cand, zPhase);
     const hidden = pills.filter((pill) => pill.hidden).map((pill) => pill.label);
     const kept = deterministicKept.has(index);
@@ -323,6 +332,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     const playedText = playWeight > 0 ? `played ${pct(playWeight)} of the time` : 'never played';
     const profile = profiles[index];
     const reading = materialError(profile, plan.config.material);
+    const insideFloor = losses[index] <= plan.config.floor;
     const material: V2CandidateMaterial | undefined = profile ? {
       root: profile.root / 100,
       end: profile.end / 100,
@@ -331,15 +341,21 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       winLoss: profile.winLoss,
       band: profile.band,
       error: !!reading,
+      exempt: index === 0,
       gate: reading ? reading.gate : null,
       label: materialLabel(profile),
     } : undefined;
     const materialNote = reading && profile
-      ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below the root at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these.`
+      ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below the root at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these${index === 0 ? ' (the engine\'s first choice is never material-gated)' : ''}.`
       : '';
-    const explain = (kept
-      ? `Model ${pct(weight)}${repeat} · inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}${hiddenNote}`
-      : `Model ${pct(weight)}${repeat} · gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}${hiddenNote}`) + materialNote;
+    const gateText = kept
+      ? `inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}`
+      : insideFloor
+        ? (keepChance > 0
+          ? `inside the ${plan.config.floor}% win floor, but its material band gates it in ${pct(1 - keepChance)} of draws → ${playedText}`
+          : `inside the ${plan.config.floor}% win floor, but its material band blocks it every time → never played`)
+        : `gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}`;
+    const explain = `Model ${pct(weight)}${repeat} · ${gateText}${hiddenNote}${materialNote}`;
     return {
       index,
       uci: cand.uci,
@@ -371,7 +387,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     if (candidate.playWeight > candidates[favouriteIndex].playWeight) favouriteIndex = index;
   });
 
-  const withinFloor = candidates.filter((candidate) => candidate.verdict !== 'gated').length;
+  const withinFloor = candidates.filter((candidate) => candidate.loss <= plan.config.floor).length;
   // Below-floor moves that still reach the board some of the time, and how many of those owe it to blindness.
   const leaking = candidates.filter((candidate) => !candidate.kept && candidate.keepChance > 0);
   const leaked = leaking.length;
@@ -379,21 +395,22 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const gated = candidates.length - plan.gate.kept.length;
   const materialErrors = candidates.filter((candidate) => candidate.material?.error).length;
   const materialGated = candidates.filter((candidate) => candidate.material?.error && !candidate.kept).length;
+  const blunderGated = plan.gate.removed.filter((decision) => decision.reason !== 'material').length;
   const engineLines = input.cands.filter((cand) => cand.rank > 0).length;
   const engineDepth = Math.max(0, ...input.cands.map((cand) => cand.depth));
   const extras = input.cands.length - engineLines;
   const notes = [
     `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''} on Stockfish 19 ${input.engineBuild ?? 'unknown build'}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
-    `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${leaked > 0 ? ` (${leaked} still reachable through leak or blindness)` : ''}.`,
+    `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${materialGated > 0 ? ` (${materialGated} by the material band)` : ''}${leaked > 0 ? `, ${leaked} still reachable through leak or blindness` : ''}.`,
     `The gate removes anything that gives up more than ${plan.config.floor}% win, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — the slider is 0, or this model has no miss rates in use)'}.`,
-    `This is a reference pass at depth ${engineDepth} from a fixed ~2.5 s search. A game move can search less — a Tournament "Fast/Balanced/Thorough" cap or a short clock gives the ranked pass fewer milliseconds — and the engine's top move (and with it this whole list) can change with them. The move note states the depth it actually reached (d…) and the review tooltip states the seconds and the build it bought.`,
+    `This is a reference pass at depth ${engineDepth} from a fixed ~2.5 s search. A game move can search less — a Tournament "Fast/Balanced/Thorough" cap or a short clock gives the ranked pass fewer milliseconds — and the engine's ranking changes with it, so a move the bot actually played may sit outside this list altogether (measured: 16...Kd7 was rank 16 at depth 12 and rank 9 at depth 8). The move note states the depth it actually reached (d…) and the review tooltip states the seconds and the build it bought.`,
     'The **Lite** and **Full** Stockfish builds are not the same engine: on a sharp position they can disagree about the best move by pawns (measured 2026-12-06 on a 3-rook position — Full ranked Rxf2 first, Lite ranked Rxc1 first by 3.3), so compare a move note only with a report from the build the review tooltip names.',
     `The number after the arrow is the chance this move is actually played, so every Play-style slider moves it: it averages ${REPORT_GATE_DRAWS} seeded gate draws (Blunder floor, Leak, Motif blindness) with the temperature draw (Move randomness). The gated/kept verdict on each row is the modal one, from a single draw.`,
     ...(plan.repetitions.length
       ? [`${plan.repetitions.length} move${plan.repetitions.length === 1 ? '' : 's'} recreate an earlier position → ×${plan.repeatFactor.toFixed(2)} before the gate.`]
       : []),
     plan.config.material
-      ? `Material banding is on (floor ${plan.config.material.floor}% win): ${materialErrors} of these lines end down material, and each one is blocked on the chance of the band where the deficit first appears — ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked here)` : ''}. A line that dips and gives the material back before its end is not a material error.`
+      ? `Material banding is on (floor ${plan.config.material.floor}% win): ${materialErrors} of these lines end down material, and each one is blocked on the chance of the band where the deficit first appears — ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked here)` : ''}. It does not wait for the win% floor, the band is the only way such a move is played (blindness cannot rescue it), and the engine's own first choice is always exempt. A line that dips and gives the material back before its end is not a material error.`
       : 'Material banding is off (Material error floor 0): every candidate is judged on win% alone.',
     `Survivors are renormalised into the play pool, then drawn at temperature T ${temperature.toFixed(2)} (randomness ${Math.round(input.randomness ?? 55)}). Lower T sharpens toward the model's favourite; higher T flattens it.`,
     'Score families are w · x over this position\'s own features: the number next to each family is how much that family moved the candidate up (+) or down (−).',
@@ -409,6 +426,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       n: candidates.length,
       withinFloor,
       gated,
+      blunderGated,
       leaked,
       blind,
       floor: plan.config.floor,

@@ -338,6 +338,8 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
   // Material errors the band actually blocked: the note says so, because "the gate removed it" is not the same
   // answer as "its material bill came due too early for this player to miss".
   const materialGated = gate.removed.filter((decision) => decision.reason === 'material').length;
+  // The win% floor's own removals, so the note does not count the material ones twice.
+  const floorGated = gate.removed.length - materialGated;
   const chosenLoss = gate.bad.find((decision) => decision.index === chosenIndex)?.loss ?? 0;
   const band = bandOf(chosenLoss);
   // The search that produced the ranking, not the one that was asked for: two passes that disagree about the
@@ -350,7 +352,7 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     // Only when the pool grew beyond the MultiPV list: proof that the discovered extras were actually priced.
     ...(cands.length > model.multipv ? [`${cands.length} cand`] : []),
     ...(realisedDepth > 0 ? [`d${realisedDepth}`] : []),
-    `gate ${floor}${gate.removed.length ? ` (−${gate.removed.length}${blind ? `, ${blind} missed` : ''})` : ''}`,
+    `gate ${floor}${floorGated ? ` (−${floorGated}${blind ? `, ${blind} missed` : ''})` : ''}`,
     ...(materialGated > 0 ? [`material −${materialGated}`] : []),
     ...(repetitions.includes(chosenIndex) ? [`repeat ×${repeatFactor.toFixed(2)}`] : []),
     ...(band !== 'top' ? [`−${chosenLoss.toFixed(0)}% win`] : []),

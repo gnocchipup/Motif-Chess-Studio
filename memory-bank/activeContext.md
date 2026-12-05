@@ -1,6 +1,42 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — material banding for the v2 gate)
+## Current focus (2026-12-06, latest — the Rxb4/"Kd7 missing" report: decoupled material gate)
+
+**The report.** On `1rbq1bnr/4kp1p/p1pNp1p1/4P3/1P1p1P2/3P1N2/2P3PP/R1BQK2R b KQ - 1 16` (their model, attached):
+`Rxb4` showed `−6% win · mat −2.00 p4 · 100% blocked` yet its weight only moved 29% → 27%, and `16...Kd7` — the move the
+bot played — was **not on the inspector list**. Two different faults, one of them mine.
+
+**1. The material gate waited for the blunder floor, and the chip did not say so.** `applyGate` short-circuited every
+candidate with `loss <= cfg.floor`, so on this model (fitted floor **30 %**, leak 90 %, blindness 2×) a −6 % move never
+reached the material check — while `materialError()` happily reported `100 % blocked` for it. Fixes:
+- The material gate is now **its own dimension**: it runs on any candidate except the **engine's first choice** (index 0,
+  which is exempt so a sound sacrifice the engine rates best survives and the bot always has a move). `materialApplies =
+  banded && index !== 0`, and the `loss <= floor` shortcut is skipped for it.
+- For a material error the **band is the only route**: `missRate` is forced to 0 for it, so motif blindness cannot rescue
+  a material bill that shows at ply 4 (that is not a calculation miss). `surviveChance` reads `decision.material.leak`.
+- Reporting follows the truth: the row says **`MATERIAL GATED`** (not "BLUNDER GATED"), the explain reads *"inside the
+  30 % win floor, but its material band blocks it every time → never played"*, the summary gained `blunderGated` (floor
+  removals only) next to `materialGated`, `withinFloor` is now counted from losses (not verdicts), and the move note no
+  longer double-counts (`gate 30 (−n)` excludes material removals). `V2CandidateMaterial.exempt` drives a
+  `· best line, exempt` chip.
+- Verified on their model (`test-artifacts/seed-gnocchipup-backup.ts` + `reported-fen-check.mjs`, screenshot
+  `reported-fen.png`): 14 candidates, 14 inside the 30 % floor, **0 blunder gated, 7 material errors (7 blocked)**;
+  `Rxb4` 29.3 % → **0.0 %**, `f6`/`h6`/`Nf6` likewise, while `Qb6`/`Nh6`/`Qd7`/`Bb7`/`f5`/`a5`/`Rb6` survive.
+
+**2. `Kd7` was never in the depth-12 pool — the game's pass was shallower.** `test-artifacts/kd7-check.mjs` runs the
+bundled Lite Stockfish over UCI on that FEN with MultiPV 24: `Kd7` is rank **11** at d6, **9** at d8, **11** at d10 and
+**16** at d12 (outside 10 MultiPV + 4 discovered ⇒ invisible to the inspector), while `Rxb4` is 4/11/7/10. So the played
+move came from a ~d8 pass — the game is dated 2026-12-05, i.e. the build before `V2_MIN_BUDGET_MS = 2500` floored a v2
+decision (a "Thorough 1000 ms" cap gave the rank pass 600 ms). The inspector's reference-pass note now says a played move
+can be absent altogether and quotes this measurement; the README does too. **Not a bug, and it should not recur on the
+new budget** — but the tooltip's `d…` is the thing to read when a move looks impossible.
+
+**Tests.** `tests/modelv2.ts`: a material error inside the win% floor is still blocked (and still leaks at band 0), the
+best candidate survives even when its own line ends down material, a guaranteed miss rate does not save a material error,
+and the inspector attributes the removal to `materialGated` rather than `blunderGated`. `tsc` clean, `vite build`
+3 829.89 kB, `modelv2` passes, both browser checks pass on the rebuilt bundle.
+
+## Earlier focus (2026-12-06 — material banding for the v2 gate)
 
 **The ask.** A second floor next to the blunder floor — a **material error floor** — plus three small *vertical* sliders
 for ply 4 / 8 / 12: capture material parity at the root, then at the end of the engine's line (≤ ply 12; a mid-line dip
@@ -10,11 +46,10 @@ the deficit *first* appears (100 / 80 / 60 % blocked in the request, the remaind
 **What shipped.** `src/lib/modelV2/material.ts` walks a candidate's PV with chess.js (max 12 plies) and reports
 `{ root, at[], endPly, end, deficit, band, winLoss }`; parity is mover-POV centipawns and `winLoss` is the deficit on the
 app's own Lichess curve (100 cp ≈ 9.5 win %, so a 5 % floor is about half a pawn). `materialError()` turns a profile into
-a gate verdict. The gate is an extra dimension of the **existing** realism gate, deliberately not a second policy: only
-candidates already past the blunder floor are examined, so an engine-best sacrifice is never touched, and the best move
-can never be removed. For a material error the band's `1 − gate` **replaces** `cfg.leak` (blindness still applies as its
-own route). `planV2Candidates` walks the PVs once per decision (only when the floor is on) and hands them to `applyGate`,
-so the inspector's 512 draws and the live decision share one computation.
+a gate verdict. The gate is an extra dimension of the **existing** realism gate, deliberately not a second policy — see
+the Rxb4 section above for the final rule (it does not wait for the blunder floor, the engine's first choice is exempt,
+and the band is the only route back into play). `planV2Candidates` walks the PVs once per decision (only when the floor is
+on) and hands them to `applyGate`, so the inspector's 512 draws and the live decision share one computation.
 
 **Tuning + UI.** `modelMaterialFloor` (0-100 win %, **0 = off**, so every existing v2 bot plays exactly as before),
 `modelMaterialGate4/8/12` (0-100, defaults **100/80/60**), clamped in `storage.normalizeBot` and documented in
