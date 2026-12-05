@@ -9,6 +9,7 @@
  */
 import { Chess } from 'chess.js';
 import type { ScoredLine } from '../engine';
+import type { MissSource } from './blindness';
 import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
@@ -145,6 +146,20 @@ export function gateConfigFor(
   return { config, needBlindness, needB: model.cfg.motifB === true || needBlindness };
 }
 
+/**
+ * The blindness data the gate reads, resolved once from the model. Shared with the inspector so a report
+ * prices the same miss rates (and the same importance-weighting flag) the live policy uses.
+ */
+export function missSourceFor(model: V2Model, weighted: number[], needBlindness: boolean): MissSource {
+  return {
+    missRates: needBlindness ? model.missRates : undefined,
+    missGlobal: model.missGlobal,
+    useMotifs: model.calibration.useMotifMiss !== false,
+    calibrated: model.calibration.missCalibrated === true,
+    modelProbs: weighted,
+  };
+}
+
 export type V2PlanInput = GateSliderInput & {
   fen: string;
   color: 'w' | 'b';
@@ -211,13 +226,7 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
   }
 
   const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
-  const gate = applyGate(input.cands, config, {
-    missRates: needBlindness ? model.missRates : undefined,
-    missGlobal: model.missGlobal,
-    useMotifs: model.calibration.useMotifMiss !== false,
-    calibrated: model.calibration.missCalibrated === true,
-    modelProbs: weighted,
-  }, { clock: clockSeconds }, rng);
+  const gate = applyGate(input.cands, config, missSourceFor(model, weighted, needBlindness), { clock: clockSeconds }, rng);
 
   return {
     probs, weighted, gate, repetitions, config, needBlindness, repeatFactor,

@@ -1,4 +1,24 @@
 /**
+ * The distribution `sampleIndex` actually draws from: `p^(1/T)`, renormalised.
+ *
+ * Exported because it is the only honest answer to "what is the chance this move is played?" — the builder's
+ * inspector reports it row by row, so moving the Move randomness slider is visible in the numbers instead of
+ * only in a temperature caption. Keeping one function means the report and the draw cannot drift apart.
+ * temperature <= 0.01 → one-hot on the argmax (the deterministic choice).
+ */
+export function temperedSubset(probs: number[], temperature: number): number[] {
+  if (!probs.length) return [];
+  if (temperature <= 0.01) {
+    const best = probs.indexOf(Math.max(...probs));
+    return probs.map((_, index) => (index === best ? 1 : 0));
+  }
+  const weights = probs.map((p) => Math.pow(Math.max(p, 1e-12), 1 / temperature));
+  const total = weights.reduce((sum, value) => sum + value, 0);
+  if (!(total > 0)) return probs.map(() => 1 / probs.length);
+  return weights.map((value) => value / total);
+}
+
+/**
  * Temperature sampling over the model's probabilities — the same rule the live bot and every offline
  * simulation use, so a calibration sweep measures the sampler that actually plays.
  *
@@ -7,12 +27,12 @@
 export function sampleIndex(probs: number[], temperature: number, rnd: () => number = Math.random): number {
   if (!probs.length) return -1;
   if (temperature <= 0.01) return probs.indexOf(Math.max(...probs));
-  const weights = probs.map((p) => Math.pow(Math.max(p, 1e-12), 1 / temperature));
-  const total = weights.reduce((sum, value) => sum + value, 0);
-  let draw = rnd() * total;
+  const weights = temperedSubset(probs, temperature);
+  const target = rnd();
+  let cumulative = 0;
   for (let index = 0; index < weights.length; index++) {
-    draw -= weights[index];
-    if (draw <= 0) return index;
+    cumulative += weights[index];
+    if (target < cumulative) return index;
   }
   return weights.length - 1;
 }

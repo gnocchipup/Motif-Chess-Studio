@@ -1,6 +1,53 @@
 # Active Context
 
-## Current focus (2026-12-06, later still — the candidate pool: 10 → 14, train/serve parity)
+## Current focus (2026-12-06, latest — the Play-style sliders now move the reported weights)
+
+**The report.** "In Bot builder v2 nothing happens when I change *Leak through the floor* or *Move randomness* — I
+expected the weights to change. Blunder floor works, it changes what moves are gated." Correct on both counts, and
+the live bot was fine: `decideV2Move` already passed every slider into the gate and the draw. **The inspector was the
+thing lying**, in two independent ways:
+
+1. `planV2Candidates` was called with a fixed RNG (`() => 1`). `1 < leak` and `1 < keepProbability` are never true, so
+   a below-floor move was *always* "gated" and its `playWeight` was *exactly 0* — the leak and motif-blindness
+   sliders could only ever change a sentence. (`leaked`/`blind` in the summary were dead for the same reason.)
+2. `playWeight` was the pool **before** the temperature draw, so `sampleIndex`'s `p^(1/T)` lived only in a caption.
+
+A third, smaller one: the sliders displayed `?? 0` / `?? 20` while `gateConfigFor` falls back to `model.calibration`,
+so a model fitted with leak 50 % showed "0 %".
+
+**The fix — report the chance the move is played, not the pre-draw pool.** `inspectCandidates` now averages the whole
+pipeline over `REPORT_GATE_DRAWS = 512` seeded gate draws (`mulberry32`, fixed seed ⇒ a report is reproducible) and the
+temperature step, so `playWeight` is `Σ_draws [kept ? temperedSubset(normalizeSubset(weighted, kept), T) : 0] / 512`
+and still sums to 1. New `keepChance` per row; the modal verdict (`kept`, `verdict`, `surviveChance`) stays for the
+row styling and the wording. Shared code instead of copies: `temperedSubset` (new) is the single definition of
+`p^(1/T)` and `sampleIndex` now draws from it, and `missSourceFor` (new) is the one miss-rate object `planV2Candidates`
+and the inspector both pass to `applyGate`. The builder's sliders show the effective values (explicit slider, else
+`model.calibration`), which is also what `inspectNow` passes. Section 07's detail now says the effect is visible below.
+
+**Measured in a real browser** (`test-artifacts/slider-check.mjs`: seeded `v2-backup.json` bot, real Stockfish in the
+preview build, the 28.Qxh5 FEN — 14 candidates, 13 gated at the seeded 5 % floor):
+
+| sliders | reported play chance |
+| --- | --- |
+| baseline (leak 0, randomness 38 → T 1.07) | `Qxh5 100.0%`, 13 gated, "no below-floor move can leak in" |
+| leak 80 % | `Qxh5 96.7% · Bb4+ 2.9% · Rf4 0.2% · Rxf6 0.1% …` — "9 below-floor moves can leak in" (the 4 `discovered` extras can never leak, by the gate's invariant) |
+| randomness 100 (T 2.00) | `Qxh5 80.2% · Bb4+ 10.8% · Rf4 2.9% · Rxf6 1.5% · Qb1 1.1% …` |
+| randomness 0 (T 0.50) | `Qxh5 99.9% · Bb4+ 0.1% …` |
+| blunder floor 0 | `Qxh5 100.0%`, 13 gated (this position has one move at 0 % loss) |
+| blunder floor 60 | 0 gated, `Qxh5 95.8% · Bb4+ 3.6% · Rf4 0.3% …` |
+
+`test-artifacts/inspect-sliders.ts` is the engine-free probe of the same table (fitted synthetic model, so the leak
+sweep 0 → 10 → 50 % and T 0.50 / 1.33 / 2.00 print as numbers). Repetition penalty is still a no-op in the report by
+design (no game history ⇒ no repetition prior) — the user's own note, now also what the first note says.
+
+Tests: `tests/modelv2.ts` grew a slider block — leak 0 keeps a below-floor move at 0 and keep-chance 0, leak 60 gives
+it weight and `keepChance ≈ 0.6 ± 0.08`, the weights stay a distribution, floor 0 gates a move floor 60 keeps,
+temperature 0 vs 100 moves the favourite's weight and flattens the rest, blindness alone can keep a move (miss rate
+0.5), and `temperedSubset` is asserted against a 4 000-draw frequency check. Verified: `tsc --noEmit`, `modelv2`,
+`smoke`, `quality`, `features2`, `vite build` 3 816.63 kB, `test-artifacts/polish-check.mjs` (14 candidates / 13 gated
+/ 65 pills / 6 notes, live move `model v2 · 79% · SF #1 · 14 cand · gate 5 (−2)`) and `test-artifacts/slider-check.mjs`.
+
+## Earlier focus (2026-12-06, later still — the candidate pool: 10 → 14, train/serve parity)
 
 **The question.** "Why only 10 candidates in the inspector? I expected 14 — we trained for off-list moves and added
 4." The answer had two halves, and the second was a bug:

@@ -25,11 +25,11 @@ import {
 } from '../src/lib/modelV2/model';
 import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
-import { evalLabelOf, inspectCandidates } from '../src/lib/modelV2/inspect';
+import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates } from '../src/lib/modelV2/inspect';
 import { createPlayAnalyser } from '../src/lib/modelV2/play';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
-import { normalizeSubset, sampleIndex, temperatureOf } from '../src/lib/modelV2/sampling';
+import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
 import { simulateMoves, type SimPosition } from '../src/lib/modelV2/simulate';
 import { mulberry32, type V2Analyzed, type V2Cand } from '../src/lib/modelV2/types';
 
@@ -220,6 +220,20 @@ assert.equal(sampleIndex([0.2, 0.5, 0.3], 1.2, mulberry32(9)), sampleIndex([0.2,
 assert.ok(Math.abs(normalizeSubset([0.2, 0.5, 0.3], [0, 2])[0] - 0.4) < 1e-12);
 assert.deepEqual(normalizeSubset([0, 0], [0, 1]), [0.5, 0.5], 'an all-zero pool becomes uniform rather than NaN');
 assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slider lands near the artifact 1.2');
+{
+  // `temperedSubset` is the distribution `sampleIndex` draws from, which is what the inspector reports. If the
+  // two drift apart the report stops explaining the bot, so the frequency is checked against the formula.
+  const flat = temperedSubset([0.5, 0.5], 0.5);
+  assert.ok(Math.abs(flat[0] - 0.5) < 1e-12, 'a uniform pool stays uniform at any temperature');
+  const sharp = temperedSubset([0.9, 0.1], 0.5);
+  assert.ok(Math.abs(sharp[0] - (0.9 * 0.9) / (0.9 * 0.9 + 0.1 * 0.1)) < 1e-12, 'p^(1/T) is renormalised');
+  assert.deepEqual(temperedSubset([0.2, 0.7, 0.1], 0.01), [0, 1, 0], 'T 0 is one-hot on the argmax');
+  assert.ok(Math.abs(temperedSubset([0.2, 0.7, 0.1], 1.2).reduce((sum, p) => sum + p, 0) - 1) < 1e-12);
+  const drawn = new Array<number>(2).fill(0);
+  const sampler = mulberry32(424242);
+  for (let i = 0; i < 4000; i++) drawn[sampleIndex([0.7, 0.3], 1.5, sampler)] += 1;
+  assert.ok(Math.abs(drawn[0] / 4000 - temperedSubset([0.7, 0.3], 1.5)[0]) < 0.03, 'the sampler draws the tempered distribution');
+}
 
 {
   const positions: SimPosition[] = [
@@ -515,10 +529,59 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(favourite.playWeight, Math.max(...inspection.candidates.map((entry) => entry.playWeight)));
   assert.ok(inspection.notes.length >= 4, 'the report explains how the weights were arrived at');
   assert.match(inspection.candidates[2].explain, /gated/);
+  assert.equal(inspection.summary.draws, REPORT_GATE_DRAWS, 'the play weights state how many gate draws they average');
+  assert.ok(inspection.notes.some((note) => /averages \d+ seeded gate draws/.test(note)), 'and that the sliders move them');
   assert.equal(evalLabelOf({ cp: 120 }), '+1.20');
   assert.equal(evalLabelOf({ cp: 0 }), '0.00');
   assert.equal(evalLabelOf({ cp: 2950, mate: 5 }), '#5');
   assert.equal(evalLabelOf({ cp: -2950, mate: -5 }), '-#5');
+
+  // Every Play-style slider must move the reported weights. A slider whose only effect is a caption is
+  // indistinguishable from a broken one — which is how "Leak through the floor" and "Move randomness" read
+  // before this: the gate ran a fixed RNG (so a below-floor move was always 0 %) and the pool was reported
+  // before the temperature draw (so T moved nothing).
+  const inspectWith = (over: Partial<Parameters<typeof inspectCandidates>[0]>) =>
+    inspectCandidates({ fen: MID_FEN, color: 'w', model: inspected!, cands: inspCands, randomness: 55, ...over });
+
+  const noLeak = inspectWith({ leakPercent: 0 });
+  const leaky = inspectWith({ leakPercent: 60 });
+  assert.equal(noLeak.candidates[2].playWeight, 0, 'leak 0 keeps a below-floor move unreachable');
+  assert.equal(noLeak.candidates[2].keepChance, 0);
+  assert.equal(noLeak.summary.leaked, 0);
+  assert.ok(leaky.candidates[2].playWeight > 0.02, 'raising the leak gives the below-floor move a play weight');
+  assert.ok(Math.abs(leaky.candidates[2].keepChance - 0.6) < 0.08, 'and its keep chance follows the slider');
+  assert.equal(leaky.summary.leaked, 1, 'the report counts the below-floor move that can now leak in');
+  assert.ok(leaky.candidates[0].playWeight < noLeak.candidates[0].playWeight, 'a leaking blunder takes weight from the good move');
+  assert.ok(Math.abs(leaky.candidates.reduce((sum, entry) => sum + entry.playWeight, 0) - 1) < 1e-9, 'the weights stay a distribution');
+
+  // Blunder floor: a stricter floor removes a move that a looser one kept, and the pool renormalises.
+  const loose = inspectWith({ floor: 60 });
+  const strict = inspectWith({ floor: 0 });
+  assert.ok(strict.summary.gated > loose.summary.gated, 'the floor decides what is gated');
+  assert.equal(strict.candidates[1].playWeight, 0, 'a move inside the loose floor is gated by the strict one');
+  assert.ok(loose.candidates[1].playWeight > 0);
+
+  // Move randomness: the reported weight is the chance the move is played, so temperature must move it.
+  const cold = inspectWith({ randomness: 0 });
+  const hot = inspectWith({ randomness: 100 });
+  assert.equal(cold.favouriteIndex, hot.favouriteIndex, 'temperature does not change the model, only the draw');
+  assert.ok(cold.candidates[cold.favouriteIndex].playWeight > hot.candidates[hot.favouriteIndex].playWeight + 0.02, 'low T sharpens toward the favourite');
+  const other = hot.candidates.findIndex((entry, index) => index !== hot.favouriteIndex && entry.playWeight > 0);
+  assert.ok(other >= 0 && hot.candidates[other].playWeight > cold.candidates[other].playWeight, 'high T flattens it');
+
+  // Motif blindness: the same below-floor move becomes reachable without any leak, priced by the miss rate.
+  const blindModel = normalizeV2Model({
+    ...inspected!,
+    calibration: { ...inspected!.calibration, leak: 0, blunderLevel: 1 },
+    missRates: new Array<number>(30).fill(0.5),
+    missGlobal: 0.5,
+  })!;
+  const blindInspect = inspectCandidates({
+    fen: MID_FEN, color: 'w', model: blindModel, cands: inspCands, randomness: 55, leakPercent: 0, blunderLevelPercent: 50,
+  });
+  assert.ok(blindInspect.candidates[2].playWeight > 0, 'blindness alone can keep a below-floor move');
+  assert.ok(blindInspect.candidates[2].surviveChance > 0, 'and the row names the chance it is missed');
+  assert.equal(inspectWith({ blunderLevelPercent: 0 }).candidates[2].playWeight, 0, 'blindness 0 removes that route');
 }
 
 // ---- the candidate pool: what the model was fitted on is what it plays from ------------------------

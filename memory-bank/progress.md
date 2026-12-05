@@ -17,9 +17,10 @@
   A v2 bot is an ordinary `BotProfile` (`tuning.policy` + `modelV2`), so library/Play/tournaments/Elo/books/
   backups and Calibration all keep working; without Stockfish it falls back to the original policy. The screen also
   has its **own opening-book section** (attach / upload `.bin` / Generate with max ply + Target only), a
-  **position inspector** (FEN → board → per-candidate model weight, repeat discount, gate verdict with its
-  slip-through chance, play weight, motif pills incl. hidden ones, and a `w · x` score-family breakdown with a
-  plain-language summary), and **library routing** so a v2 bot's card opens v2 rather than v1.
+  **position inspector** (FEN → board → per-candidate model weight → **chance the move is played** — averaged over
+  512 seeded gate draws and the temperature draw, so Leak / Blunder floor / Motif blindness / Move randomness all move
+  it — with the modal gate verdict and its keep chance, motif pills incl. hidden ones, and a `w · x` score-family
+  breakdown with a plain-language summary), and **library routing** so a v2 bot's card opens v2 rather than v1.
 - **Move quality:** a scored Stockfish MultiPV pass (depth 12, 10 lines) measures the target player's
   Lichess win%-loss bands (`top` / `−5` / `−10` / `−15` / `blunder`), the mean loss, exact-top rate,
   outside-list rate, a per-phase breakdown and the rank → win%-loss curve; the bot samples that mix at
@@ -62,6 +63,9 @@
 | `test-artifacts/qxb7-check.mjs` (scratch) | measured — the reported FEN is ply 50 of the reported PGN (right after `25.Bxb7`); Stockfish 19 MultiPV 10 at d13–14: `Qxb7 +1.95`, every alternative `−3.2 … −4.4`, so no engine-scored path can play `25…b5` (the game's move came from the v1 fallback that the `reclaimStale` + `fallback` fixes now prevent and report) |
 | Playwright `tests/arena.mjs` (after the engine changes) | pass — real 2-bot tournaments with real Stockfish workers, ratings persist across a reload, saving keeps Elo, backup round-trip, no page errors |
 | Playwright `test-artifacts/polish-check.mjs` (pool parity) | pass — inspector on the 28.Qxh5 FEN now reports **14 candidates / 13 gated / 65 pills / 5 notes** (`d12 × 10 lines + 4 discovered`), and a live Play move through `BrowserEngine` reads `Clock 10:05 / spent 0.7s / motif / model v2 · 79% · SF #1 · 14 cand · gate 5 (−2)` |
+| `tests/modelv2.ts` (slider block) | pass — the reported play weights respond to every Play-style slider: leak 0 → below-floor move at 0 % / keep-chance 0, leak 60 → weight > 0 with `keepChance ≈ 0.6 ± 0.08`, weights stay a distribution, floor 0 gates a move floor 60 keeps, randomness 0 vs 100 sharpens/flattens, blindness alone (miss rate 0.5) can keep a move; `temperedSubset` matches a 4 000-draw frequency check and is what `sampleIndex` draws |
+| Playwright `test-artifacts/slider-check.mjs` | pass — seeded v2 bot, real Stockfish: baseline `Qxh5 100.0%`/13 gated → **leak 80 %** `Qxh5 96.7 · Bb4+ 2.9 · Rf4 0.2 …` ("9 below-floor moves can leak in") → **T 2.00** `Qxh5 80.2 · Bb4+ 10.8 …` → **T 0.50** `Qxh5 99.9 …` → **floor 60** 0 gated `Qxh5 95.8 …` |
+| `test-artifacts/inspect-sliders.ts` (scratch) | measured — engine-free fitted model: leak 0 / 10 / 50 % moves the gated move 0.0 → 0.2 → 0.9 %, randomness 0 / 55 / 100 moves the favourite 82.6 → 64.3 → 59.6 % |
 | `tests/layout.mjs` | still fails on this machine at the **pre-existing** Storage-overflow assertion (`1013 > 900 px`, it was `987 > 900` before this work). Measured separately: the sidebar's nav ends at 486 px in a 768 px viewport and the page fits exactly (`768/768`, `900/900`), so the extra nav row does not cut anything off |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
@@ -384,3 +388,18 @@ number did grow by one row's worth of slack.
     nodes, 1.1 M nodes buy the same 8 plies as 460 k. Raising `TT_LIMIT`, cheapening quiescence,
     killer/history ordering and a worker are the next levers; `effectiveDepth` (plan) and
     `completedDepth` (realised) stay separate and the note prints both (`d8 × ~8 (cap 11)`).
+
+28. **The Play-style sliders report as well as play (2026-12-06, latest).** The user reported that in Bot builder v2
+    "nothing happens" when moving *Leak through the floor* or *Move randomness*, while *Blunder floor* visibly changed
+    what was gated. The live policy was already correct — `decideV2Move` passes every slider through `gateConfigFor`
+    into `applyGate` and `sampleIndex` — so the fault was the inspector, twice over: it gated with a **fixed RNG**
+    (`() => 1`), which can never leak or blind-pass, so below-floor moves were always 0 % no matter what the leak
+    slider said; and it reported the pool **before** the temperature draw, so `p^(1/T)` existed only in a caption.
+    Decision: the inspector reports the **chance a move is played**, averaging 512 seeded gate draws and the
+    temperature step (`playWeight`, sums to 1, plus `keepChance` per row), and keeps the single-draw modal verdict for
+    row styling and wording. `temperedSubset` was extracted so `sampleIndex` and the report share one definition of
+    `p^(1/T)`, and `missSourceFor` so the report and the policy price blindness with one object. The sliders also
+    display the **effective** gate values (explicit slider, else `model.calibration`) — the old `?? 0` default showed a
+    fitted 50 % leak as 0 %. Measured in the browser (`slider-check.mjs`): baseline `Qxh5 100.0 %` → leak 80 %
+    `Qxh5 96.7 · Bb4+ 2.9 · Rf4 0.2` → T 2.00 `Qxh5 80.2 · Bb4+ 10.8` → floor 60 0 gated. Repetition penalty stays a
+    no-op in a report by design (no game history ⇒ no repetition prior), which the first note already states.

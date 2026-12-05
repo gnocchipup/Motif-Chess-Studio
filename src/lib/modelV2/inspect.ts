@@ -8,25 +8,37 @@
  * the deterministic verdict; `surviveChance` says how often a below-floor move would be kept anyway.
  *
  * Nothing here invents a number: the weights are `w · x` over the model's own rows, the losses are the one
- * Lichess curve the gate uses, and the play weights are `planV2Candidates`' renormalised survivors.
+ * Lichess curve the gate uses, and the play weights are the chance each move is actually played — averaged
+ * over the gate's leak/blindness draws and the temperature draw, so every Play-style slider moves them.
  */
 import { Chess } from 'chess.js';
 import { hiddenMotifIndices } from './blindness';
 import { lossesFor } from './calibration';
 import { buildRows } from './features';
 import { layoutOfModel } from './fit';
+import { applyGate } from './gate';
 import { phaseLabel, phaseValue, type Layout } from './layout';
-import { gateConfigFor, planV2Candidates } from './play';
+import { gateConfigFor, missSourceFor, planV2Candidates } from './play';
 import { analyseCandidates, trajectoryDepthsFor, type Analyser } from './pipeline';
-import { temperatureOf } from './sampling';
+import { normalizeSubset, temperatureOf, temperedSubset } from './sampling';
+import { mulberry32, type Color, type V2Cand } from './types';
 import type { V2Model } from './persisted';
-import type { Color, V2Cand } from './types';
 
 /** Feature families in `Layout.group` order (0..6). */
 export const FAMILY_NAMES = [
   'Engine evaluation', 'Move type', 'Motifs after the move', 'Motifs at end of PV',
   'Clock context', 'Phase shift', 'Mate progress',
 ] as const;
+
+/**
+ * Gate draws the reported play weights average over. The gate is a *draw* (leak, blindness) and so is the
+ * sampler, so a single deterministic verdict cannot say what the bot will actually play; averaging a fixed
+ * seeded stream gives the chance per move, reproducibly. 512 draws put the sampling noise around 1 win% of
+ * the reported number and cost microseconds on a candidate list this size.
+ */
+export const REPORT_GATE_DRAWS = 512;
+/** Fixed seed: two runs on the same FEN and sliders report identical numbers. */
+const REPORT_GATE_SEED = 0x5eed_1234;
 
 export type V2FamilyContribution = { name: string; value: number };
 
@@ -60,11 +72,18 @@ export type V2CandidateReport = {
   weight: number;
   /** Probability after the repetition discount. */
   discounted: number;
-  /** Final play probability: renormalised over the gate's survivors; 0 when gated out. */
+  /**
+   * Chance this move is actually played: averaged over `REPORT_GATE_DRAWS` seeded gate draws (leak and
+   * blindness) and the temperature draw, so it sums to 1 across the whole list. A move that is gated every
+   * time is 0; one that leaks through a fraction of the time keeps that fraction.
+   */
   playWeight: number;
+  /** Fraction of the gate draws that kept this move — 1 for a move inside the floor. */
+  keepChance: number;
+  /** The gate's modal verdict, from one canonical draw: the row is "gated" when that draw removed it. */
   kept: boolean;
   verdict: V2CandidateVerdict;
-  /** Chance a below-floor move is kept anyway (leak or blindness); 0 inside the floor. */
+  /** Chance a below-floor move is kept by one draw (leak or blindness); 0 inside the floor. */
   surviveChance: number;
   /** Labels of the motifs that are off after the move but on at the end of the PV. */
   hidden: string[];
@@ -95,6 +114,8 @@ export type V2Inspection = {
     leak: number;
     blunderLevel: number;
     temperature: number;
+    /** Gate draws the play weights average over. */
+    draws: number;
     repeatDiscount: number;
     repeatCount: number;
     /** Deepest line the engine reported, and how many MultiPV lines it produced. */
@@ -213,16 +234,36 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const analysed = contributionsOf(model, layout, input);
   const zPhase = phaseValue(input.fen);
   const bad = new Map(plan.gate.bad.map((decision) => [decision.index, decision]));
-  const playIndex = new Map<number, number>();
-  plan.gate.kept.forEach((candidate, position) => playIndex.set(candidate, plan.subset[position] ?? 0));
+  const deterministicKept = new Set(plan.gate.kept);
+
+  /**
+   * Chance each move is played. Two draws decide it — the gate (leak, blindness) and the sampler (temperature)
+   * — and a single deterministic gate verdict hides both: it would show every below-floor move at 0 % even
+   * when the leak slider says one in four of them survives. Average the whole pipeline over a seeded stream so
+   * the reported number is the probability, and moving any Play-style slider on the form moves it.
+   */
+  const miss = missSourceFor(model, plan.weighted, plan.needBlindness);
+  const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
+  const gateRnd = mulberry32(REPORT_GATE_SEED);
+  const played = new Array<number>(input.cands.length).fill(0);
+  const keptDraws = new Array<number>(input.cands.length).fill(0);
+  for (let draw = 0; draw < REPORT_GATE_DRAWS; draw++) {
+    const gate = applyGate(input.cands, plan.config, miss, { clock: clockSeconds }, gateRnd);
+    const shares = temperedSubset(normalizeSubset(plan.weighted, gate.kept), temperature);
+    gate.kept.forEach((index, position) => {
+      played[index] += shares[position];
+      keptDraws[index] += 1;
+    });
+  }
 
   const candidates: V2CandidateReport[] = input.cands.map((cand, index) => {
     const decision = bad.get(index);
     const surviveChance = decision ? 1 - (1 - plan.config.leak) * (1 - Math.min(1, decision.missRate)) : 0;
     const pills = pillsFor(model, layout, cand, zPhase);
     const hidden = pills.filter((pill) => pill.hidden).map((pill) => pill.label);
-    const kept = playIndex.has(index);
-    const playWeight = playIndex.get(index) ?? 0;
+    const kept = deterministicKept.has(index);
+    const playWeight = played[index] / REPORT_GATE_DRAWS;
+    const keepChance = keptDraws[index] / REPORT_GATE_DRAWS;
     const verdict: V2CandidateVerdict = !kept ? 'gated' : !decision ? 'within' : decision.reason === 'leak' ? 'leak' : 'blind';
     const discounted = plan.weighted[index] ?? 0;
     const weight = plan.probs[index] ?? 0;
@@ -230,9 +271,10 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     const hiddenNote = hidden.length && surviveChance > 0
       ? ` Hidden: ${hidden.join(', ')} — this player misses it ${pct(surviveChance)} of the time.`
       : '';
+    const playedText = playWeight > 0 ? `played ${pct(playWeight)} of the time` : 'never played';
     const explain = kept
-      ? `Model ${pct(weight)}${repeat} · inside the ${plan.config.floor}% win floor → ${pct(playWeight)} of the play pool${hiddenNote}`
-      : `Model ${pct(weight)}${repeat} · gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${surviveChance > 0 ? ` (${pct(surviveChance)} chance it slips through)` : ''}${hiddenNote}`;
+      ? `Model ${pct(weight)}${repeat} · inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}${hiddenNote}`
+      : `Model ${pct(weight)}${repeat} · gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}${hiddenNote}`;
     return {
       index,
       uci: cand.uci,
@@ -246,6 +288,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       weight,
       discounted,
       playWeight,
+      keepChance,
       kept,
       verdict,
       surviveChance,
@@ -263,16 +306,19 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   });
 
   const withinFloor = candidates.filter((candidate) => candidate.verdict !== 'gated').length;
-  const leaked = candidates.filter((candidate) => candidate.verdict === 'leak').length;
-  const blind = candidates.filter((candidate) => candidate.verdict === 'blind').length;
+  // Below-floor moves that still reach the board some of the time, and how many of those owe it to blindness.
+  const leaking = candidates.filter((candidate) => !candidate.kept && candidate.keepChance > 0);
+  const leaked = leaking.length;
+  const blind = leaking.filter((candidate) => (bad.get(candidate.index)?.missRate ?? 0) > 0).length;
   const gated = candidates.length - plan.gate.kept.length;
   const engineLines = input.cands.filter((cand) => cand.rank > 0).length;
   const engineDepth = Math.max(0, ...input.cands.map((cand) => cand.depth));
   const extras = input.cands.length - engineLines;
   const notes = [
     `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
-    `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out.`,
-    `The gate removes anything that gives up more than ${plan.config.floor}% win, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — no blindness data)'}.`,
+    `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${leaked > 0 ? ` (${leaked} still reachable through leak or blindness)` : ''}.`,
+    `The gate removes anything that gives up more than ${plan.config.floor}% win, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — the slider is 0, or this model has no miss rates in use)'}.`,
+    `The number after the arrow is the chance this move is actually played, so every Play-style slider moves it: it averages ${REPORT_GATE_DRAWS} seeded gate draws (Blunder floor, Leak, Motif blindness) with the temperature draw (Move randomness). The gated/kept verdict on each row is the modal one, from a single draw.`,
     ...(plan.repetitions.length
       ? [`${plan.repetitions.length} move${plan.repetitions.length === 1 ? '' : 's'} recreate an earlier position → ×${plan.repeatFactor.toFixed(2)} before the gate.`]
       : []),
@@ -296,6 +342,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       leak: plan.config.leak,
       blunderLevel: plan.config.blunderLevel,
       temperature,
+      draws: REPORT_GATE_DRAWS,
       repeatDiscount: plan.repeatFactor,
       repeatCount: plan.repetitions.length,
       engineDepth,

@@ -81,7 +81,11 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
   const shown = candidate.pills.slice(0, 6);
   const more = candidate.pills.length - shown.length;
   const families = candidate.contributions.filter((entry) => Math.abs(entry.value) >= 0.01);
-  const prefix = candidate.verdict === 'gated' ? 'BLUNDER GATED' : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
+  // Verdict prefix. A below-floor move that leaks through some of the time is labelled as such, because the row
+  // would otherwise say "gated" next to a non-zero play weight.
+  const prefix = candidate.verdict === 'gated'
+    ? (candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
+    : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
   return (
     <div className={`inspect-row ${candidate.kept ? '' : 'gated'} ${favourite ? 'favourite' : ''}`}>
       <div className="inspect-row-head">
@@ -89,7 +93,12 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
         <span className="inspect-eval">{candidate.evalLabel}</span>
         <span className="inspect-rank">{candidate.rank > 0 ? `SF #${candidate.rank}` : candidate.discovered ? 'discovered' : 'off-list'}</span>
         <span className="inspect-loss">{candidate.loss < 0.05 ? 'best' : `−${candidate.loss.toFixed(1)}% win`}</span>
-        <span className="inspect-weights">{pct(candidate.weight)} → <b>{pct(candidate.playWeight)}</b></span>
+        <span
+          className="inspect-weights"
+          title={`Model ${pct(candidate.weight)} → chance this move is played ${pct(candidate.playWeight)}${candidate.keepChance < 1 ? ` · the gate keeps it in ${pct(candidate.keepChance)} of draws` : ''}`}
+        >
+          {pct(candidate.weight)} → <b>{pct(candidate.playWeight)}</b>
+        </span>
       </div>
       <p className={`inspect-explain ${candidate.verdict}`}>{prefix ? `${prefix} · ` : ''}{candidate.explain}</p>
       {candidate.pills.length > 0 && (
@@ -200,6 +209,15 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   /** The saved profile this workshop was opened on, if any — kept for the source caption only. */
   const openedFrom = openBot ? `${openBot.source || 'Saved profile'} · ${openBot.samplesAnalyzed} positions` : '';
   const model = draft.modelV2;
+  /**
+   * The gate values the bot will actually play with: an explicit slider wins, the model's frozen calibration
+   * fills the rest — exactly the rule `gateConfigFor` applies at play time. Defaulting the *display* to 0/20
+   * would label a fitted 50 % leak as 0 % and make the inspector look like it ignored the slider.
+   */
+  const calibration = model?.calibration;
+  const floorValue = draft.tuning.modelFloor ?? Math.round(calibration?.floor ?? 20);
+  const leakValue = draft.tuning.modelLeak ?? Math.round((calibration?.leak ?? 0) * 100);
+  const blindnessValue = draft.tuning.modelBlunderLevel ?? Math.round((calibration?.blunderLevel ?? 0) * 50);
   const selector: SampleSelector = sampleMode === 'player'
     ? { mode: 'player', name: targetPlayer.trim() }
     : { mode: sampleMode };
@@ -435,9 +453,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         model,
         analyser: browserAnalyser(analyzer, INSPECT_MS),
         randomness: draft.tuning.randomness,
-        floor: draft.tuning.modelFloor,
-        leakPercent: draft.tuning.modelLeak,
-        blunderLevelPercent: draft.tuning.modelBlunderLevel,
+        floor: floorValue,
+        leakPercent: leakValue,
+        blunderLevelPercent: blindnessValue,
         repeatPenaltyPercent: draft.tuning.modelRepeatPenalty,
         // The same extra candidates the bot asks its engine for at play time, so the report is the pool the
         // bot really sees (10 MultiPV lines + up to `model.discover` discovered ones).
@@ -703,7 +721,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
           </section>
 
           <section className="builder-section">
-            <SectionHeading number="07" title="Play style" detail="How the model is drawn from, and how far it may stray. The gate values above are measured; these sliders override them." />
+            <SectionHeading number="07" title="Play style" detail="How the model is drawn from, and how far it may stray. The gate values above are measured; these sliders override them, and the inspector below reports the chance each move is played, so a change here is visible there." />
             <div className="slider-grid">
               <Slider
                 label="Move randomness" value={draft.tuning.randomness ?? 55}
@@ -712,20 +730,20 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 onChange={(value) => updateTuning({ randomness: value })}
               />
               <Slider
-                label="Blunder floor" value={draft.tuning.modelFloor ?? 20}
-                display={`${Math.round(draft.tuning.modelFloor ?? 20)}% win`}
+                label="Blunder floor" value={floorValue}
+                display={`${Math.round(floorValue)}% win`}
                 hint="Moves that give up more than this are removed. Lower = more of the player's real mistakes survive."
                 onChange={(value) => updateTuning({ modelFloor: value })}
               />
               <Slider
-                label="Leak through the floor" value={draft.tuning.modelLeak ?? 0}
-                display={`${Math.round(draft.tuning.modelLeak ?? 0)}%`}
+                label="Leak through the floor" value={leakValue}
+                display={`${Math.round(leakValue)}%`}
                 hint="How often a below-floor move is played anyway, because a win% model cannot see everything a human misses."
                 onChange={(value) => updateTuning({ modelLeak: value })}
               />
               <Slider
-                label="Motif blindness" value={draft.tuning.modelBlunderLevel ?? 0}
-                display={`${((draft.tuning.modelBlunderLevel ?? 0) / 50).toFixed(2)}×`}
+                label="Motif blindness" value={blindnessValue}
+                display={`${(blindnessValue / 50).toFixed(2)}×`}
                 hint="How often the bot misses a refutation that only appears at the end of the engine's line. 0 never misses it."
                 onChange={(value) => updateTuning({ modelBlunderLevel: value })}
               />
@@ -767,7 +785,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                   const favourite = inspection.candidates[inspection.favouriteIndex];
                   return favourite ? (
                     <p className="field-caption">
-                      Most likely here: <strong>{favourite.san}</strong> at {pct(favourite.playWeight)} of the play pool
+                      Most likely here: <strong>{favourite.san}</strong>, played {pct(favourite.playWeight)} of the time
                       {inspection.summary.repeatCount ? ` · ${inspection.summary.repeatCount} repetition${inspection.summary.repeatCount === 1 ? '' : 's'} discounted` : ''}.
                     </p>
                   ) : null;
@@ -785,7 +803,13 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                       <div><strong>T {inspection.summary.temperature.toFixed(2)}</strong><span>Temperature</span></div>
                     </div>
                     <p className="inspect-favourite">
-                      Play pool (d{inspection.summary.engineDepth} × {inspection.summary.engineLines} lines): {inspection.candidates.filter((candidate) => candidate.kept).map((candidate) => `${candidate.san} ${pct(candidate.playWeight)}`).join(' · ') || 'empty'}
+                      Play chance (d{inspection.summary.engineDepth} × {inspection.summary.engineLines} lines, {inspection.summary.draws} gate draws
+                      {inspection.summary.leaked ? `, ${inspection.summary.leaked} below-floor move${inspection.summary.leaked === 1 ? '' : 's'} can leak in` : ''}): {inspection.candidates
+                        .filter((candidate) => candidate.playWeight > 0)
+                        .slice()
+                        .sort((a, b) => b.playWeight - a.playWeight)
+                        .map((candidate) => `${candidate.san} ${pct(candidate.playWeight)}`)
+                        .join(' · ') || 'empty'}
                     </p>
                     <div className="inspect-rows">
                       {inspection.candidates.map((candidate) => (

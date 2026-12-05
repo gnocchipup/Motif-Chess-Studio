@@ -183,13 +183,18 @@ memory-bank/              # this documentation
   non-finite weights, out-of-range gate) and `normalizeBot` then drops `policy`, so a damaged model degrades to the
   original pipeline instead of playing garbage.
 - **Inspector** (`inspect.ts`, section 08 of the workshop). `inspectCandidates` is pure: it runs `planV2Candidates`
-  with a fixed RNG (`() => 1`, so nothing below the floor ever leaks) and reports, per candidate, `weight`
-  (model probability), `discounted` (after the repetition prior), `playWeight` (renormalised over the gate's kept
-  indices), `verdict` (`within` / `leak` / `blind` / `gated`), `surviveChance`
-  (`1 − (1 − leak)(1 − keepProbability)`), motif `pills` (dashed = hidden at the end of the PV) and `contributions`
-  (`w · x` per `Layout.group` family, summing exactly to `score`). `inspectV2Position` is the async wrapper that
-  analyses the FEN through an `Analyser` with the model's own depth/multipv/motif settings. The builder drives it with
-  `PostGameAnalyzer` (2.5 s slice) — never `BrowserEngine`, which keeps its score-blind role.
+  with a fixed RNG (`() => 1`) for the **modal verdict**, then reports, per candidate, `weight` (model probability),
+  `discounted` (after the repetition prior), `playWeight` (**chance this move is actually played**: averaged over
+  `REPORT_GATE_DRAWS` (512) seeded `applyGate` draws and `temperedSubset` at the reported temperature, so it sums to 1
+  and *every* Play-style slider moves it), `keepChance` (fraction of draws the gate kept it), `verdict` (`within` /
+  `leak` / `blind` / `gated`), `surviveChance` (`1 − (1 − leak)(1 − keepProbability)`), motif `pills` (dashed = hidden
+  at the end of the PV) and `contributions` (`w · x` per `Layout.group` family, summing exactly to `score`).
+  `temperedSubset` is the one definition of `p^(1/T)` and `sampleIndex` draws from it, so the report and the sampler
+  cannot drift; `missSourceFor` is shared with `planV2Candidates` for the same reason. `inspectV2Position` is the async
+  wrapper that analyses the FEN through an `Analyser` with the model's own depth/multipv/motif settings. The builder
+  drives it with `PostGameAnalyzer` (2.5 s slice) — never `BrowserEngine`, which keeps its score-blind role. Its
+  sliders show the **effective** gate values (explicit slider, else `model.calibration`), because a `?? 0` default
+  displayed a fitted 50 % leak as 0 %.
 
 **Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
 `loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,
