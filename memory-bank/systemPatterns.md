@@ -155,6 +155,16 @@ memory-bank/              # this documentation
   multipliers (< 5 s clock ×1.5, more near-equal moves, decided positions) and `blunderLevel` scale that rate; with
   `missCalibrated` the keep probability becomes `rate / modelProb` so the model's own avoidance is not discounted twice.
   Invariants: the best candidate is never removed, and a `discovered` candidate may never leak or blind-pass.
+- **Win conversion: a seen win is played outright** (`winTargetOf` / `drawConversion` in `play.ts`, `CONVERTED`). The
+  mirror of the loss tiers — those band what a move *loses*, this bands what the player *notices*. Trigger: a line that
+  ends **a pawn or more up** (`WIN_THRESHOLD`, held to the end) or **mates**; the ply at which that gain first shows picks
+  the band (1–2 → ply 4, 3–4 → ply 8, 5+ → ply 12) and the slider is the chance it is **seen**. Seen → the winning move
+  takes 100 % of the play weight, skipping the sampler (no temperature draw is consumed); missed → *nothing changes*. It is
+  a **selection rule, not a gate**: no candidate is removed, so the pool, `lossesFor`/`baseWin` and the gate's tiers are
+  untouched. Only candidates the gate kept can be forced, and an all-winners pool is fine (there is always one target).
+  Defaults: **0 (off)** in `DEFAULT_TUNING` so a profile saved before the control cannot change play, and
+  `NEW_V2_WIN_SEEN` (100 / 95 / 90) for a new bot — attack is easier than defence, hence above the 100/80/60 error bands.
+  Reported 2026-12-07 as the converse of the mate tier: "if I see a move which wins material at 8 ply, I'm playing it".
 - **Mate distances ride the same bands** (`applyGate`, `GateConfig.mate`, `reason: 'mate'`). A line that gets **mated**
   (mover-POV `cand.mate < 0`, in *moves*) is a *mate error* banded by its distance — `2n − 1` plies for "mated in n", so
   1–2 moves → ply 4, 3–4 → ply 8, 5+ → ply 12 — and that band's block chance is its only route back into play (never

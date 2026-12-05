@@ -1,6 +1,56 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — mate distances ride the material bands)
+## Current focus (2026-12-06, latest — win conversion: a seen win is played outright)
+
+**The ask.** The converse of the loss tiers: "if I see a move which wins material at 8 ply, I'm playing it". Not a clamp
+(that word restricts) but a **forced pick**: when the player *sees* a concrete win, that move is played at **100 %**; when
+they miss it, **the weight distribution is untouched**. Three sliders ("win bands") are the chance the win is seen, by the
+ply at which it first shows — a new bot starts at **100 / 95 / 90** at ply 4 / 8 / 12, well above the error bands' 100 / 80
+/ 60, because attacking is easier than defending.
+
+**The trigger (agreed).** A line that ends **a pawn or more up** (`WIN_THRESHOLD = 100`, held to the end — a gain given
+back is not a win) **or mates** (`2n − 1` plies). The ply at which that gain first appears picks the band; the shallowest
+of the material and mate ply is used, so a mate in 2 counts as visible even if the pawn comes later. **Positional wins are
+not covered** — no material, no mate, no conversion — which is the honest limit of "wins material at N ply".
+
+**What shipped.**
+- `material.ts`: `WIN_THRESHOLD`, and `MaterialProfile.gain` / `.gainPly` from the same `measure()` walk (the mirror of
+  `deficit` / `band`, measured against `base` so a capture debt lines up).
+- `play.ts`: `winTargetOf(cands, profiles, kept)` — the **best-rated** winner, its ply and band, restricted to candidates
+  the gate kept (a seen win may never force a gated move); `drawConversion(target, seen, rnd)` — **one uniform, always
+  consumed**, so configs stay comparable on a seed; `winLabel` (`+1.00` / `#3`); `WinSightConfig`, `conversionOn`.
+  `gateConfigFor` returns `convert`, read from `winSeen4/8/12` with **fallback 0 (off)**; `planV2Candidates` walks the PVs
+  when the material gate *or* the conversion needs them, draws the conversion **after** the gate, and exposes `winTarget`
+  / `conversion` / `convert`; `decideV2Move` uses `conversion.index` when seen (skipping the sampler entirely, so no
+  temperature draw is consumed) and notes `converted +1.00 @p8` / `missed win +1.00 @p8`.
+- `inspect.ts`: the 512-draw loop draws the conversion per draw and takes the one-hot when seen, so `playWeight` =
+  `seen + (1 − seen) × normal` and the sliders move the report; rows gain `converted` / `winPly` / `winBand` /
+  `seenChance` / `forcedShare`, an explain that states the win, the ply and the band, `summary.conversions`, and a note
+  that says outright that this is a *selection* rule (the pool and the loss base are untouched).
+- `types.ts` / `storage.ts`: `Tuning.modelWinSeen4/8/12`; `DEFAULT_TUNING` keeps them at **0** and `NEW_V2_WIN_SEEN`
+  (`{4:100, 8:95, 12:90}`) is what `blankV2Bot()` fills, so **loading an old profile cannot change how it plays**;
+  `normalizeBot` clamps 0..100 and deletes them from non-v2 bots.
+- `BuilderV2` + CSS: a second vertical band block, **Win bands (attacking)**, aria-labels "Chance the player sees a win
+  first visible by PLY n", an accent border, the `CONVERTED` verdict and a `Win converted` stat cell.
+
+**Evidence.** `tests/modelv2.ts`: the gain mirror (a rook won at ply 1 → `gain 500 / gainPly 1`; a gain given back → 0 /
+null; a pawn push → nothing), `winTargetOf` (target = best winner, mate in 3 → ply 5 → band 8, a gated winner cannot be
+forced, no win → null), seeded seen-rates (100/95/90 → 1.00 / 0.95 / 0.90 over 4 000 draws), the always-consumed draw,
+`conversionOn`, a `decideBotMove` run on `4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1` (forced `bxc3` at randomness 100, note
+`converted +3.00 @p1`; off → no conversion at all), the inspector row (`converted`, `winPly 1`, `winBand 4`,
+`playWeight 1`, `summary.conversions 1`, the note) and the persistence rules. `tsc` clean, `vite build` 3 841.82 kB,
+`modelv2` / `smoke` / `quality` / `features2` pass, and `test-artifacts/win-convert-check.mjs` (Playwright, screenshot
+`test-artifacts/win-convert.png`) reads it out of the bundle: the seeded profile starts at 0 %, `bxc3` plays 81.8 % → with
+ply-4 at 100 % it reads `CONVERTED · wins +4.00 by ply 1 (band ≤4, seen 100.0% of these) → played 100.0 % … forced
+outright`, the other two moves drop to 0.0 %, the stats show `1 WIN CONVERTED`, and dropping the band back to 0 restores
+the ordinary policy.
+
+**What to watch.** At 100 / 95 / 90 a v2 bot converts essentially every concrete win, so it plays far sharper than the
+player it was modelled on — which is the point of the knob (the user calibrates it per bot against the tactics they
+actually see or miss). The model and its realism gate were fitted without it, so the honest follow-up is one
+`test-artifacts/v2-probe.ts` run to state the agreement cost as a number.
+
+## Earlier focus (2026-12-06 — mate distances ride the material bands)
 
 **The ask.** "Tie it up with the material bands (ply 4, 8, 12): a mate in 12 with the bot's ply-12 at 50 % is a 50 %
 chance the move enters the pool." Mates stop being an absolute tier and become a *banded error*, exactly like material.

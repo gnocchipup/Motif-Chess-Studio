@@ -34,7 +34,12 @@
   (1–2 moves → ply 4, 3–4 → ply 8, 5+ → ply 12) and that band's block chance is its only route into play, with the
   strictest of mate/material deciding when both apply. It is banded even with the material floor at 0, and Stockfish
   scores every "mated in 1" line the same, so a lost position's pool is a pile of arbitrary ties (29 of 34 legal moves
-  on the reported 23.Rxc6 FEN) whose rank is tie-break order, not judgement. A capture by the opponent is a debt, not the
+  on the reported 23.Rxc6 FEN) whose rank is tie-break order, not judgement. **The converse is win conversion**: a line
+  that ends a pawn (or more) up — held to the end — or that mates is a *win*, and three **Win bands (attacking)** sliders
+  give the chance the player **sees** it by ply 4 / 8 / 12 (a new bot: 100 / 95 / 90; a profile saved before the control:
+  0, i.e. off). Seen → the winning move is played outright at 100 % (`CONVERTED`, `converted +1.00 @p8`), weights and
+  temperature bypassed; missed → the ordinary distribution, untouched. It is a *selection* rule, not a gate: nothing is
+  removed. A capture by the opponent is a debt, not the
   baseline**: the root parity is measured after their move, so `applyMaterialDebt` re-measures every line from the
   pre-capture parity when the engine's best line wins the material back (otherwise the material is gone and nothing moves);
   `bot.ts` reads it from the history's last move, and the inspector takes it from the *Opponent's last move* piece row under

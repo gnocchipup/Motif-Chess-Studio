@@ -312,6 +312,9 @@ a { color: inherit; text-decoration: none; }
 .material-bands-head strong { color: #e9ece1; font-size: 12px; font-weight: 700; }
 .material-bands-head span { color: var(--gold-light); font-size: 11px; font-weight: 700; }
 .material-bands p { margin: 12px 0 0; color: #899b8b; font-size: 10px; line-height: 1.5; }
+/* The win-sight bands are the mirror of the error bands (a seen win is forced, not blocked), so they carry an accent. */
+.win-bands { padding-left: 12px; border-left: 2px solid #4a5c3d; }
+.win-bands .material-bands-head strong { color: var(--gold-light); }
 .band-row { display: flex; gap: 30px; margin-top: 14px; }
 .band-slider { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 52px; }
 .band-value { color: var(--gold-light); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }

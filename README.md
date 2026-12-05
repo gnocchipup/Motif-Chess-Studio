@@ -108,7 +108,16 @@ cosmetic — Stockfish gives every "mated in 1" line the *same* score, so in a l
 arbitrary ties: on `2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23` **29 of the 34 legal moves are
 `#-1`**, and the engine ranks `Rxc6` 11th of 34 in one cold run and 33rd in another — a rank among them is tie-break
 order, not judgement, so the inspector cannot and does not reproduce it (and at the shipped bands, `#-1` is never
-played). Three sliders adjust the policy — move randomness
+played).
+**The converse — converting a win.** A winning move is treated the mirror way: a line that ends **a pawn or more up**
+(held to the end, not a gain given back) or that **mates** is a *win*, and the ply at which it first shows is how hard it
+is to spot. Three **Win bands (attacking)** sliders say how often this player *sees* such a win — a new bot starts at
+**100 / 95 / 90 %** at ply 4 / 8 / 12 (attack is easier than defence, so these sit above the error bands), while any
+profile saved before the control existed plays **0 %**, i.e. off. When the win is seen the winning move is **played
+outright** — 100 %, whatever the weights, the leak or the temperature say (`CONVERTED`, and `converted +1.00 @p8` in the
+move note); when it is missed nothing changes and the ordinary distribution stands (`missed win +1.00 @p8`). It is a
+selection rule, not a gate: no candidate is removed, the pool and the loss base stay exactly as they were.
+Three sliders adjust the policy — move randomness
 (temperature), the blunder floor, the leak, motif blindness and a repetition penalty (a memoryless model would
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.

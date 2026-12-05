@@ -14,7 +14,7 @@ import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
 import { applyGate, type GateConfig } from './gate';
-import { materialProfile, applyMaterialDebt, type MaterialBand, type MaterialProfile } from './material';
+import { applyMaterialDebt, bandFor, materialProfile, type MaterialBand, type MaterialProfile } from './material';
 import { normalizeSubset, sampleIndex, temperatureOf } from './sampling';
 import type { V2Model } from './persisted';
 import type { V2Cand, V2EngineLine } from './types';
@@ -55,6 +55,10 @@ export type V2DecideInput = {
   materialGate4?: number;
   materialGate8?: number;
   materialGate12?: number;
+  /** 0-100: chance this player sees a win that only becomes visible by ply N (0 = never force). */
+  winSeen4?: number;
+  winSeen8?: number;
+  winSeen12?: number;
   /**
    * Centipawns the opponent's last move took from the mover, when that move was a capture. The material gate
    * then measures every line from the parity *before* that capture (see `applyMaterialDebt`), so a move that
@@ -80,6 +84,11 @@ export type V2Decision = {
   gate: { floor: number; leak: number; blunderLevel: number; removed: number; missed: number; mate: number };
   /** Candidates whose move would recreate a position from the game so far. */
   repetitions: number[];
+  /**
+   * The win this decision converted or missed. Absent when the pool held no win (or the win-sight bands are off).
+   * `seen` means the move was forced outright (100 %), `!seen` means the ordinary policy chose instead.
+   */
+  conversion?: V2Conversion;
 };
 
 /** Convert one engine line to the model's convention: mover-POV centipawns, mates at ±(3000 − 10n). */
@@ -175,6 +184,14 @@ export type GateSliderInput = {
   materialGate4?: number;
   materialGate8?: number;
   materialGate12?: number;
+  /**
+   * 0-100: chance this player **sees** a win that only becomes visible by ply N — a pawn (or more) held to the end
+   * of the line, or a forced mate. A seen win is *converted*: that move is played outright. 0 = never force, which
+   * is what a profile saved before these fields existed plays.
+   */
+  winSeen4?: number;
+  winSeen8?: number;
+  winSeen12?: number;
 };
 
 /**
@@ -185,7 +202,7 @@ export type GateSliderInput = {
  */
 export function gateConfigFor(
   model: V2Model, input: GateSliderInput,
-): { config: GateConfig; needBlindness: boolean; needB: boolean; needMaterial: boolean } {
+): { config: GateConfig; needBlindness: boolean; needB: boolean; needMaterial: boolean; convert: WinSightConfig } {
   const materialFloor = Math.min(100, Math.max(0, input.materialFloorPercent ?? 0));
   const band = (value: number | undefined, fallback: number) =>
     Math.min(1, Math.max(0, (value ?? fallback) / 100));
@@ -207,7 +224,23 @@ export function gateConfigFor(
   };
   const needBlindness = config.blunderLevel > 0
     && model.calibration.useMotifMiss !== false && model.missRates.length > 0;
-  return { config, needBlindness, needB: model.cfg.motifB === true || needBlindness, needMaterial: !!config.material };
+  // The win-sight bands are their own axis and their own policy: they never remove anything, they *force* the
+  // winning move when the player notices it. No fallback is given, so a profile saved before these fields plays
+  // exactly as it did (0 % seen = never force).
+  const convert: WinSightConfig = {
+    seen: {
+      4: band(input.winSeen4, 0), 8: band(input.winSeen8, 0), 12: band(input.winSeen12, 0),
+    },
+  };
+  return {
+    config, needBlindness, needB: model.cfg.motifB === true || needBlindness,
+    needMaterial: !!config.material || conversionOn(convert), convert,
+  };
+}
+
+/** True when any win-sight band can force a move (all 0 = the feature is off and nothing is walked or drawn). */
+export function conversionOn(convert: WinSightConfig): boolean {
+  return convert.seen[4] > 0 || convert.seen[8] > 0 || convert.seen[12] > 0;
 }
 
 /**
@@ -239,10 +272,81 @@ export type V2PlanInput = GateSliderInput & {
   rng?: () => number;
 };
 
+/** The three win-sight bands: chance the player *notices* a win that only shows by that ply. */
+export type WinSightConfig = { seen: Record<MaterialBand, number> };
+
+/** A win in the pool: the candidate a seen win forces, and where in the line the win first shows. */
+export type V2WinTarget = {
+  /** Index of the candidate that gets the whole play weight when the win is seen. */
+  index: number;
+  /** Ply at which the win first shows — the axis the bands read. */
+  ply: number;
+  /** The band that ply falls in (4 / 8 / 12). */
+  band: MaterialBand;
+  /** Material gain in centipawns; 0 when the win is a forced mate. */
+  gain: number;
+  /** Moves to a mate for the mover, when the win *is* a mate. */
+  mateIn?: number;
+};
+
+/** One decision's draw on that target: `seen` means the move is played outright. */
+export type V2Conversion = V2WinTarget & { seenChance: number; seen: boolean };
+
+/** `+1.00` for a material win, `#3` for a mate — the label the move note and the report use. */
+export function winLabel(win: Pick<V2WinTarget, 'gain' | 'mateIn'>): string {
+  return win.mateIn ? `#${win.mateIn}` : `+${(win.gain / 100).toFixed(2)}`;
+}
+
+/**
+ * The candidate a *seen* win converts, if the pool holds one.
+ *
+ * The mirror of the loss tiers: a line that ends **a pawn or more up** (`MaterialProfile.gainPly`, i.e. the gain is
+ * still there at the end of the line) or **mates**, is a win — and the ply at which it first shows is how hard it is
+ * to spot. The target is the best-rated winner (by engine score, so normally SF #1), and its own ply picks the band:
+ * a win visible by ply 4 is one every player sees, one that only lands by ply 12 is the one people miss.
+ *
+ * Only candidates the gate kept are eligible: a seen win may never force a move the gate removed.
+ */
+export function winTargetOf(
+  cands: V2Cand[], profiles: (MaterialProfile | null)[], kept: number[],
+): V2WinTarget | null {
+  let best: V2WinTarget | null = null;
+  let bestCp = -Infinity;
+  for (const index of kept) {
+    const cand = cands[index];
+    if (!cand) continue;
+    const profile = profiles[index] ?? null;
+    const matePly = typeof cand.mate === 'number' && cand.mate > 0 ? 2 * cand.mate - 1 : 0;
+    const gainPly = profile?.gainPly ?? 0;
+    // The *shallowest* way this line wins: a mate in 2 is easier to spot than the pawn it also wins later.
+    const ply = [matePly, gainPly].filter((value) => value > 0).sort((a, b) => a - b)[0] ?? 0;
+    if (!ply || cand.cp <= bestCp) continue;
+    bestCp = cand.cp;
+    best = {
+      index, ply, band: bandFor(ply),
+      gain: profile?.gain ?? 0,
+      ...(matePly > 0 ? { mateIn: cand.mate as number } : {}),
+    };
+  }
+  return best;
+}
+
+/**
+ * Draw whether the player sees it. **One uniform, always consumed**, so two gate configurations compared on the same
+ * seed stay comparable even when one of them has the feature switched off.
+ */
+export function drawConversion(
+  target: V2WinTarget, seen: Record<MaterialBand, number>, rnd: () => number,
+): V2Conversion {
+  const seenChance = Math.min(1, Math.max(0, seen[target.band] ?? 0));
+  const draw = rnd();
+  return { ...target, seenChance, seen: draw < seenChance };
+}
+
 /**
  * Everything between the candidate list and the draw: model probabilities, the repetition prior, the
- * realism gate and the renormalised play weights. `decideV2Move` and the builder's position inspector both
- * call this, so what a report shows is literally what the bot would do.
+ * realism gate, the win conversion and the renormalised play weights. `decideV2Move` and the builder's position
+ * inspector both call this, so what a report shows is literally what the bot would do.
  */
 export type V2Plan = {
   /** Model probabilities before the repetition prior. */
@@ -254,8 +358,14 @@ export type V2Plan = {
   repetitions: number[];
   config: GateConfig;
   needBlindness: boolean;
-  /** One material profile per candidate, when the material gate is on; `null` where the PV could not be read. */
+  /** One material profile per candidate, when the material gate or the win conversion needs one. */
   material?: (MaterialProfile | null)[];
+  /** The win a seen player would force here (no draw), when the pool holds one and the bands are on. */
+  winTarget?: V2WinTarget;
+  /** What this decision did with it: one draw. `seen` means the target takes the whole play weight. */
+  conversion?: V2Conversion;
+  /** The win-sight bands this plan was resolved with (all 0 = off). */
+  convert: WinSightConfig;
   /** Play weights: `weighted` renormalised over the gate's kept indices. */
   subset: number[];
   repeatFactor: number;
@@ -265,7 +375,7 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
   const model = input.model;
   const layout = layoutOfModel(model);
   const rng = input.rng ?? Math.random;
-  const { config, needBlindness } = gateConfigFor(model, input);
+  const { config, needBlindness, convert } = gateConfigFor(model, input);
 
   const root = {
     fen: input.fen, color: input.color, prevUci: '', prevHeroUci: '', clock: (input.remainingClockMs ?? 0) / 1000,
@@ -294,18 +404,29 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
   }
 
   const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
-  // Material is read from the engine's own PVs, once per decision: the gate then bands its block chance by the
-  // ply where the deficit first appears, and the inspector shows the same numbers the bot acted on. The opponent's
-  // last capture is a debt the root parity cannot show, so it is re-paid here when the best line wins it back.
-  const rawMaterial = config.material
+  // Material is read from the engine's own PVs, once per decision: the gate bands its block chance by the ply where
+  // the deficit first appears, the win conversion reads the ply where a gain first appears, and the inspector shows
+  // the same numbers the bot acted on. The opponent's last capture is a debt the root parity cannot show, so it is
+  // re-paid here when the best line wins it back.
+  const gatherProfiles = !!config.material || conversionOn(convert);
+  const rawMaterial = gatherProfiles
     ? input.cands.map((cand) => materialProfile(input.fen, cand.pv, input.color))
     : undefined;
   const material = rawMaterial ? applyMaterialDebt(rawMaterial, input.materialDebt ?? 0) : undefined;
   const gate = applyGate(input.cands, config, missSourceFor(model, weighted, needBlindness), { clock: clockSeconds }, rng, material);
 
+  // Win conversion, drawn *after* the gate so `decideV2Move` and the inspector consume the stream in one order: a
+  // seen win takes the whole play weight (100 % — no temperature, no weights), a missed one changes nothing.
+  const winTarget = conversionOn(convert) && material
+    ? winTargetOf(input.cands, material, gate.kept)
+    : null;
+  const conversion = winTarget ? drawConversion(winTarget, convert.seen, rng) : undefined;
+
   return {
-    probs, weighted, gate, repetitions, config, needBlindness, repeatFactor,
+    probs, weighted, gate, repetitions, config, needBlindness, repeatFactor, convert,
     ...(material ? { material } : {}),
+    ...(winTarget ? { winTarget } : {}),
+    ...(conversion ? { conversion } : {}),
     subset: normalizeSubset(weighted, gate.kept),
   };
 }
@@ -341,12 +462,19 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     materialGate4: input.materialGate4,
     materialGate8: input.materialGate8,
     materialGate12: input.materialGate12,
+    winSeen4: input.winSeen4,
+    winSeen8: input.winSeen8,
+    winSeen12: input.winSeen12,
     materialDebt: input.materialDebt,
     rng,
   });
-  const { weighted, gate, repetitions, subset, repeatFactor } = plan;
+  const { weighted, gate, repetitions, subset, repeatFactor, conversion } = plan;
   const temperature = input.deterministic ? 0 : temperatureOf(input.randomness);
-  const chosenIndex = gate.kept[Math.max(0, sampleIndex(subset, temperature, rng))];
+  // A seen win is played outright — that is the whole point of the win-sight bands — and the sampler is not even
+  // asked, so a converted decision consumes no temperature draw.
+  const chosenIndex = conversion?.seen
+    ? conversion.index
+    : gate.kept[Math.max(0, sampleIndex(subset, temperature, rng))];
 
   const sfRank = cands[chosenIndex].rank;
   const rankLabel = sfRank > 0 ? `SF #${sfRank}` : 'outside the SF list';
@@ -374,6 +502,9 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     `gate ${floor}${floorGated ? ` (−${floorGated}${blind ? `, ${blind} missed` : ''})` : ''}`,
     ...(materialGated > 0 ? [`material −${materialGated}`] : []),
     ...(mateGated > 0 ? [`mate −${mateGated}`] : []),
+    // A seen win is the whole explanation for the move, and a missed one explains why a quiet move was played.
+    ...(conversion?.seen ? [`converted ${winLabel(conversion)} @p${conversion.ply}`] : []),
+    ...(conversion && !conversion.seen ? [`missed win ${winLabel(conversion)} @p${conversion.ply}`] : []),
     ...(repetitions.includes(chosenIndex) ? [`repeat ×${repeatFactor.toFixed(2)}`] : []),
     ...(band !== 'top' ? [`−${chosenLoss.toFixed(0)}% win`] : []),
   ].join(' · ');
@@ -386,6 +517,7 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     chosenIndex,
     band,
     note,
+    ...(conversion ? { conversion } : {}),
     gate: {
       floor, leak: gateConfig.leak, blunderLevel: gateConfig.blunderLevel,
       removed: gate.removed.length, missed: gate.missed.length, mate: mateGated,

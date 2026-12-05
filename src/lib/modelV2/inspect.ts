@@ -19,7 +19,7 @@ import { layoutOfModel } from './fit';
 import { applyGate } from './gate';
 import { phaseLabel, phaseValue, type Layout } from './layout';
 import { applyMaterialDebt, materialError, materialLabel, materialProfile, type MaterialProfile } from './material';
-import { gateConfigFor, missSourceFor, planV2Candidates } from './play';
+import { conversionOn, drawConversion, gateConfigFor, missSourceFor, planV2Candidates, winLabel } from './play';
 import { analyseCandidates, trajectoryDepthsFor, type Analyser } from './pipeline';
 import { normalizeSubset, temperatureOf, temperedSubset } from './sampling';
 import { mulberry32, type Color, type V2Cand } from './types';
@@ -128,6 +128,19 @@ export type V2CandidateReport = {
   matePly?: number;
   /** The band the mate fell in: 4 / 8 / 12. */
   mateBand?: number;
+  /**
+   * True when this is the candidate a **seen win converts**: the win-sight band decides whether the move is played
+   * outright (100 %, no weights and no temperature) or left to the ordinary policy.
+   */
+  converted: boolean;
+  /** Ply at which this line's win first shows, when `converted`. */
+  winPly?: number;
+  /** The win-sight band that ply falls in (4 / 8 / 12), when `converted`. */
+  winBand?: number;
+  /** Chance the player sees a win this deep (0..1), when `converted`. */
+  seenChance?: number;
+  /** Share of the report's draws in which a seen win forced this move. */
+  forcedShare?: number;
   /** Labels of the motifs that are off after the move but on at the end of the PV. */
   hidden: string[];
   pills: V2MotifPill[];
@@ -160,6 +173,8 @@ export type V2Inspection = {
     mateGated: number;
     /** How many of those its band actually blocked this time (the rest leaked through, by design). */
     mateBlocked: number;
+    /** Rows a seen win can force outright (0 or 1 in practice: the best winning line). */
+    conversions: number;
     leaked: number;
     blind: number;
     floor: number;
@@ -204,6 +219,10 @@ export type V2InspectInput = {
   materialGate4?: number;
   materialGate8?: number;
   materialGate12?: number;
+  /** 0-100: chance this player sees a win that only becomes visible by ply N (0 = never force). */
+  winSeen4?: number;
+  winSeen8?: number;
+  winSeen12?: number;
   /**
    * Centipawns the opponent's last move took from the mover, when it was a capture. A FEN cannot record the last
    * move, so paste-from-game inspections only know this when it is stated (`captureValue(piece)`).
@@ -305,6 +324,9 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     materialGate4: input.materialGate4,
     materialGate8: input.materialGate8,
     materialGate12: input.materialGate12,
+    winSeen4: input.winSeen4,
+    winSeen8: input.winSeen8,
+    winSeen12: input.winSeen12,
     materialDebt: input.materialDebt,
     rng: () => 1,
   });
@@ -336,8 +358,18 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const gateRnd = mulberry32(REPORT_GATE_SEED);
   const played = new Array<number>(input.cands.length).fill(0);
   const keptDraws = new Array<number>(input.cands.length).fill(0);
+  const convertedDraws = new Array<number>(input.cands.length).fill(0);
   for (let draw = 0; draw < REPORT_GATE_DRAWS; draw++) {
     const gate = applyGate(input.cands, plan.config, miss, { clock: clockSeconds }, gateRnd, profiles);
+    // The win draw comes after the gate's, in the same order the live decision consumes the stream. A seen win
+    // takes the whole weight — 100 % — so this average reports `seen + (1 − seen) × normal` for that move.
+    const conversion = plan.winTarget ? drawConversion(plan.winTarget, plan.convert.seen, gateRnd) : null;
+    if (conversion?.seen) {
+      played[conversion.index] += 1;
+      keptDraws[conversion.index] += 1;
+      convertedDraws[conversion.index] += 1;
+      continue;
+    }
     const shares = temperedSubset(normalizeSubset(plan.weighted, gate.kept), temperature);
     gate.kept.forEach((index, position) => {
       played[index] += shares[position];
@@ -395,15 +427,21 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     // The mate's own band chance, and whether the material band was the stricter of the two.
     const mateBlock = mateBand ? plan.config.mate?.gate[mateBand] ?? 1 : 0;
     const materialBound = mateIn > 0 && decision?.reason === 'material' && reading;
-    const gateText = mateIn > 0
-      ? `gets mated in ${mateIn} (ply ${matePly} → the ≤${mateBand} band blocks ${pct(mateBlock)}${materialBound ? `, and its material band is stricter: ≤${reading!.band} blocks ${pct(reading!.gate)}` : ''}) and another move does not → ${playedText} (mated lines all score the same, so this row's rank is tie-break order, not judgement)`
-      : kept
-        ? `inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}`
-        : insideFloor
-          ? (keepChance > 0
-            ? `inside the ${plan.config.floor}% win floor, but its material band gates it in ${pct(1 - keepChance)} of draws → ${playedText}`
-            : `inside the ${plan.config.floor}% win floor, but its material band blocks it every time → never played`)
-          : `gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}`;
+    // The win this row would convert: the target's band chance, and the share of draws it was forced outright.
+    const target = plan.winTarget && plan.winTarget.index === index ? plan.winTarget : null;
+    const seenChance = target ? plan.convert.seen[target.band] ?? 0 : 0;
+    const forcedShare = convertedDraws[index] / REPORT_GATE_DRAWS;
+    const gateText = target && seenChance > 0
+      ? `wins ${winLabel(target)} by ply ${target.ply} (band ≤${target.band}, seen ${pct(seenChance)} of these) → played ${pct(playWeight)} of the time, ${pct(forcedShare)} of it forced outright by a seen win (no weights, no temperature)`
+      : mateIn > 0
+        ? `gets mated in ${mateIn} (ply ${matePly} → the ≤${mateBand} band blocks ${pct(mateBlock)}${materialBound ? `, and its material band is stricter: ≤${reading!.band} blocks ${pct(reading!.gate)}` : ''}) and another move does not → ${playedText} (mated lines all score the same, so this row's rank is tie-break order, not judgement)`
+        : kept
+          ? `inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}`
+          : insideFloor
+            ? (keepChance > 0
+              ? `inside the ${plan.config.floor}% win floor, but its material band gates it in ${pct(1 - keepChance)} of draws → ${playedText}`
+              : `inside the ${plan.config.floor}% win floor, but its material band blocks it every time → never played`)
+            : `gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}`;
     const explain = `Model ${pct(weight)}${repeat} · ${gateText}${hiddenNote}${materialNote}`;
     return {
       index,
@@ -424,6 +462,10 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       surviveChance,
       mateGated: mateIn > 0,
       ...(mateIn > 0 ? { mateIn, matePly, ...(mateBand ? { mateBand } : {}) } : {}),
+      converted: !!target && seenChance > 0,
+      ...(target && seenChance > 0
+        ? { winPly: target.ply, winBand: target.band, seenChance, forcedShare }
+        : {}),
       hidden,
       pills,
       ...(material ? { material } : {}),
@@ -449,6 +491,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   // Mated lines the tier banded, and how many of those its band actually blocked (the rest leaked, by design).
   const mateGated = candidates.filter((candidate) => candidate.mateGated).length;
   const mateBlocked = candidates.filter((candidate) => candidate.mateGated && !candidate.kept).length;
+  const conversions = candidates.filter((candidate) => candidate.converted).length;
   const blunderGated = plan.gate.removed.filter((decision) => decision.reason !== 'material' && decision.reason !== 'mate').length;
   // A capture debt the gate actually used: the root parity is below the pre-capture one only when the best line
   // won the material back, so this is exactly the case a reader would otherwise misread as "level at the root".
@@ -457,6 +500,13 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const engineLines = input.cands.filter((cand) => cand.rank > 0).length;
   const engineDepth = Math.max(0, ...input.cands.map((cand) => cand.depth));
   const extras = input.cands.length - engineLines;
+  // The win-sight bands are a *selection* rule, not a gate: say so, and say which win (or that there was none).
+  const seenBands = `seen ${pct(plan.convert.seen[4])} / ${pct(plan.convert.seen[8])} / ${pct(plan.convert.seen[12])} at ply 4 / 8 / 12`;
+  const winNote = plan.winTarget
+    ? `A win is on the table: ${candidates[plan.winTarget.index]?.san ?? input.cands[plan.winTarget.index]?.uci} wins ${winLabel(plan.winTarget)} by ply ${plan.winTarget.ply} (band ≤${plan.winTarget.band}). The win-sight bands are ${seenBands}, and a seen win is played outright — 100 %, whatever the weights, the leak or the temperature say. A missed one leaves the ordinary policy untouched: nothing is removed, the pool and the loss base are unchanged.`
+    : conversionOn(plan.convert)
+      ? `The win-sight bands are ${seenBands}: a line that ends a pawn up (held to the end) or mates is forced when it is seen. No line here wins material that way, so nothing is forced on this move.`
+      : '';
   const notes = [
     `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''} on Stockfish 19 ${input.engineBuild ?? 'unknown build'}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
     `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${materialGated > 0 ? ` (${materialGated} by the material band)` : ''}${mateGated > 0 ? ` (${mateGated} mated, ${mateBlocked} blocked by the mate band)` : ''}${leaked > 0 ? `, ${leaked} still reachable through leak or blindness` : ''}.`,
@@ -476,6 +526,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     ...(mateGated > 0
       ? [`${mateGated} of these lines get mated and every one of them scores the same, so the engine's order among them is tie-break noise: two runs can return a different move at the same rank, and a game's move note may quote an SF #n this report cannot reproduce (measured 2026-12-06: on 2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23, 29 of 34 legal moves are mated in 1, and Rxc6 ranked 11/34 cold at depth 12 but 33/34 at depth 10). A mated line is banded by its distance — mated in 1–2 moves is ply ≤ 4, in 3–4 is ≤ 8, in 5 or more is ≤ 12 — and that band's chance is its only route into play, whether or not the material floor is on: ${pct(plan.config.mate?.gate[4] ?? 1)} / ${pct(plan.config.mate?.gate[8] ?? 1)} / ${pct(plan.config.mate?.gate[12] ?? 1)} blocked here. When a line is both mated and a material error, the stricter band decides.`]
       : []),
+    ...(winNote ? [winNote] : []),
     `Survivors are renormalised into the play pool, then drawn at temperature T ${temperature.toFixed(2)} (randomness ${Math.round(input.randomness ?? 55)}). Lower T sharpens toward the model's favourite; higher T flattens it.`,
     'Score families are w · x over this position\'s own features: the number next to each family is how much that family moved the candidate up (+) or down (−).',
   ];
@@ -493,6 +544,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       blunderGated,
       mateGated,
       mateBlocked,
+      conversions,
       leaked,
       blind,
       floor: plan.config.floor,

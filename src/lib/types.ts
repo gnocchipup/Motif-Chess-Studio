@@ -87,6 +87,15 @@ export type BotTuning = {
   modelMaterialGate4?: number;
   modelMaterialGate8?: number;
   modelMaterialGate12?: number;
+  /**
+   * v2 win conversion: 0-100 chance this player *sees* a win that only becomes visible by ply N — a pawn (or more)
+   * held to the end of the engine's line, or a forced mate. A seen win is played outright (100 %, whatever the
+   * weights or the temperature say); a missed one leaves the ordinary policy untouched. 0 = never force, which is
+   * what every profile saved before these fields plays.
+   */
+  modelWinSeen4?: number;
+  modelWinSeen8?: number;
+  modelWinSeen12?: number;
   /** 0-100 discount applied to a move that recreates an earlier position (0 = off). */
   modelRepeatPenalty?: number;
 };
@@ -276,7 +285,19 @@ export const DEFAULT_TUNING: BotTuning = {
   modelMaterialGate4: 100,
   modelMaterialGate8: 80,
   modelMaterialGate12: 60,
+  // Win conversion ships OFF here on purpose: it changes how a bot plays (a seen win is forced outright), so a
+  // profile saved before it existed must keep playing as it did. A new bot fills these from `NEW_V2_WIN_SEEN`.
+  modelWinSeen4: 0,
+  modelWinSeen8: 0,
+  modelWinSeen12: 0,
 };
+
+/**
+ * What a **new** v2 bot starts with for the win-sight bands: the player sees a win that shows at once, and misses
+ * about one in ten that only lands twelve plies out. Attack is easier than defence, so these sit well above the
+ * error bands' 100 / 80 / 60 — a human finds the tactic far more often than they spot the refutation.
+ */
+export const NEW_V2_WIN_SEEN = { 4: 100, 8: 95, 12: 90 } as const;
 export type GameMove = {
   color: Color;
   san: string;

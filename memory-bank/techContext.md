@@ -50,7 +50,10 @@ on `4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1`: the note names the pre-capture parity
 the app's own `go depth 12 movetime M` shapes, then **all 34 legal moves ranked** — `Rxc6` is outside the top 24 at every
 depth, 29 moves share its `#-1`, and it sits 33/34 at depth 10 vs 11/34 at depth 12, which is what "tie-break order" means),
 `mate-tier-check.mjs` (Playwright on the same FEN: 14 candidates, 9 mated at the default bands with `9 blocked` and
-`0.0 %`, then the ply-4 slider to 50 % and 5 of them carrying play weight — the knob, end to end), `kd7-check.mjs` (the bundled Lite engine over UCI with
+`0.0 %`, then the ply-4 slider to 50 % and 5 of them carrying play weight — the knob, end to end), `win-convert-check.mjs`
+(Playwright on `4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1`: the seeded profile starts with the win bands at 0 and forces
+nothing, ply-4 → 100 % makes `bxc3` read `CONVERTED … played 100.0 %` and drops the other moves to 0.0 %, and back to 0 %
+restores the ordinary policy; screenshot `win-convert.png`), `kd7-check.mjs` (the bundled Lite engine over UCI with
 MultiPV 24: the rank of `16...Kd7` and `Rxb4` at depths 6/8/10/12 — Kd7 is 11/9/11/16, so a depth-12
 report cannot contain the move a ~d8 game pass played), and `seed-gnocchipup-backup.ts` +
 `reported-fen-check.mjs` (the reported model and FEN: `Rxb4` must read `mat −2.00 p4 · 100.0% blocked`,
@@ -86,7 +89,12 @@ Playwright output goes to `test-artifacts/` (gitignored).
   `2n − 1` ply mapping (1→4, 3→8, 5→12, `#-20` clamps to 12), `bandLeak` 0 / 0.2 / 0.4, seeded 0 / 20 / 40 % rates,
   a winning mate untouched, all-mated stand-down, a discovered mated line gated, the strictest of mate/material binding
   both ways, a `decideBotMove` note reading `mate −1` (not a floor removal), the inspector row (`mateBand`,
-  `surviveChance`) and `gateConfigFor` carrying the bands with the material floor at 0.
+  `surviveChance`) and `gateConfigFor` carrying the bands with the material floor at 0. **Win conversion** is pinned the
+  same way: the `gain`/`gainPly` mirror (a rook won at ply 1; a gain given back is not a win), `winTargetOf` (best winner,
+  mate in 3 → ply 5 → band 8, a gated winner cannot be forced), seeded seen-rates (100/95/90 → 1.00/0.95/0.90), the
+  always-consumed draw, a `decideBotMove` run that forces `bxc3` at randomness 100 (note `converted +3.00 @p1`) and does
+  nothing with the bands at 0, the inspector row/summary/note, and `normalizeBot` keeping a legacy profile OFF while
+  `NEW_V2_WIN_SEEN` is what a new bot starts with.
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
 - `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),

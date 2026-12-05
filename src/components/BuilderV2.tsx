@@ -27,7 +27,7 @@ import type { V2Analyzed } from '../lib/modelV2/types';
 import { downloadFile, fetchChessComGames, fetchLichessGames, parsePgnCollection, sampleSelectorLabel, type SampleMode, type SampleSelector } from '../lib/pgn';
 import { bookOptions, createBook, inspectBook } from '../lib/polyglot';
 import { normalizeBot, saveBook, saveBot } from '../lib/storage';
-import { DEFAULT_TUNING, type BotProfile, type BookRecord, type ParsedGame } from '../lib/types';
+import { DEFAULT_TUNING, NEW_V2_WIN_SEEN, type BotProfile, type BookRecord, type ParsedGame } from '../lib/types';
 import { Header, SectionHeading } from './ui';
 import ChessBoard from './ChessBoard';
 
@@ -55,7 +55,14 @@ function blankV2Bot(): BotProfile {
   return {
     id: crypto.randomUUID(), name: '', description: '', createdAt: now, updatedAt: now,
     source: '', gamesAnalyzed: 0, samplesAnalyzed: 0, motifWeights: {}, motifStats: {},
-    bookId: null, tuning: { ...DEFAULT_TUNING, policy: 'v2' }, rating: 1500, games_played: 0,
+    bookId: null,
+    // A new bot starts with the win-sight bands on (100 / 95 / 90): it converts a win it sees and misses roughly one
+    // in ten that only lands deep. `DEFAULT_TUNING` keeps them at 0 so a profile saved earlier plays as it did.
+    tuning: {
+      ...DEFAULT_TUNING, policy: 'v2',
+      modelWinSeen4: NEW_V2_WIN_SEEN[4], modelWinSeen8: NEW_V2_WIN_SEEN[8], modelWinSeen12: NEW_V2_WIN_SEEN[12],
+    },
+    rating: 1500, games_played: 0,
   };
 }
 
@@ -89,12 +96,14 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
   const byMaterial = candidate.material?.error === true && !candidate.kept;
   // A mated line is banded by its distance like a material error, and its band can leak — so the row says which.
   const byMate = candidate.mateGated;
-  const prefix = byMate
-    ? (candidate.keepChance > 0 ? 'MATE GATED · LEAKS THROUGH' : 'MATE GATED')
-    : candidate.verdict === 'gated'
-      ? (byMaterial ? (candidate.keepChance > 0 ? 'MATERIAL GATED · LEAKS THROUGH' : 'MATERIAL GATED')
-        : candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
-      : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
+  const prefix = candidate.converted
+    ? 'CONVERTED'
+    : byMate
+      ? (candidate.keepChance > 0 ? 'MATE GATED · LEAKS THROUGH' : 'MATE GATED')
+      : candidate.verdict === 'gated'
+        ? (byMaterial ? (candidate.keepChance > 0 ? 'MATERIAL GATED · LEAKS THROUGH' : 'MATERIAL GATED')
+          : candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
+        : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
   // The line's material story, shown whenever it ends down material: `mat −1.00 p6 · 80% blocked` is the whole
   // band decision in one chip (ply = where the deficit first appears, % = the band's chance of blocking it).
   const material = candidate.material;
@@ -172,14 +181,16 @@ function Slider({ label, value, display, hint, onChange }: { label: string; valu
  * One small vertical band slider: the chance a material error **or a mate** is blocked, keyed by how early the
  * trouble first appears. Vertical because the three of them are one axis (depth), read left to right.
  */
-function BandSlider({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function BandSlider({ label, value, onChange, aria }: {
+  label: string; value: number; onChange: (value: number) => void; aria?: string;
+}) {
   return (
     <div className="band-slider">
       <span className="band-value">{value}%</span>
       <input
         type="range" min={0} max={100} value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        aria-label={`Block chance for a material error or a mate first seen by ${label}`}
+        aria-label={aria ?? `Block chance for a material error or a mate first seen by ${label}`}
       />
       <span className="band-label">{label}</span>
     </div>
@@ -331,6 +342,10 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const materialGate4 = draft.tuning.modelMaterialGate4 ?? 100;
   const materialGate8 = draft.tuning.modelMaterialGate8 ?? 80;
   const materialGate12 = draft.tuning.modelMaterialGate12 ?? 60;
+  // Win-sight bands: 0 is "off" and is what a profile saved before the fields existed carries.
+  const winSeen4 = draft.tuning.modelWinSeen4 ?? 0;
+  const winSeen8 = draft.tuning.modelWinSeen8 ?? 0;
+  const winSeen12 = draft.tuning.modelWinSeen12 ?? 0;
   const selector: SampleSelector = sampleMode === 'player'
     ? { mode: 'player', name: targetPlayer.trim() }
     : { mode: sampleMode };
@@ -579,6 +594,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         materialGate4,
         materialGate8,
         materialGate12,
+        winSeen4,
+        winSeen8,
+        winSeen12,
         // Without it a line that fails to win the piece back reads as level from a root that already excludes it.
         materialDebt,
         // The same extra candidates the bot asks its engine for at play time, so the report is the pool the
@@ -934,6 +952,32 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 {' '}These bands govern both a material error (where the deficit first appears) and a mate, by its distance — mated in 1–2 moves is ply ≤ 4, in 3–4 is ≤ 8, in 5 or more is ≤ 12 — and neither needs the material floor above: a mate is banded either way. A line that dips and gives the material back before its end is not a material error, and when a line is both mated and a material error the stricter band decides.
               </p>
             </div>
+            <div className="material-bands win-bands">
+              <div className="material-bands-head">
+                <strong>Win bands (attacking)</strong>
+                <span>chance a win is seen — a seen win is played outright</span>
+              </div>
+              <div className="band-row">
+                <BandSlider
+                  label="PLY 4" value={winSeen4}
+                  aria="Chance the player sees a win first visible by PLY 4"
+                  onChange={(value) => updateTuning({ modelWinSeen4: value })}
+                />
+                <BandSlider
+                  label="PLY 8" value={winSeen8}
+                  aria="Chance the player sees a win first visible by PLY 8"
+                  onChange={(value) => updateTuning({ modelWinSeen8: value })}
+                />
+                <BandSlider
+                  label="PLY 12" value={winSeen12}
+                  aria="Chance the player sees a win first visible by PLY 12"
+                  onChange={(value) => updateTuning({ modelWinSeen12: value })}
+                />
+              </div>
+              <p className="field-caption wrap">
+                The mirror of the error bands: a line that ends a pawn (or more) up — held to the end, not a gain given back — or that mates is a <em>win</em>, and the ply at which it first shows is how hard it is to spot. When the player sees it, that winning move is played outright (<strong>100 %</strong>, whatever the weights, the leak or the temperature say); when they miss it, nothing changes and the usual distribution stands. The bands are read from the ply at which the <em>best</em> winning line's gain first appears: 1–2 plies is PLY 4, 3–4 is PLY 8, 5 or more is PLY 12. Attack is easier than defence, so these sit above the error bands — a player finds the tactic far more often than they spot the refutation. <strong>0 %</strong> never forces, which is what every bot saved before this control plays.
+              </p>
+            </div>
           </section>
 
           <section className="builder-section last-section">
@@ -1007,6 +1051,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                       )}
                       {inspection.summary.mateGated > 0 && (
                         <div><strong>{inspection.summary.mateGated}</strong><span>Mated lines{inspection.summary.mateBlocked ? ` (${inspection.summary.mateBlocked} blocked)` : ''}</span></div>
+                      )}
+                      {inspection.summary.conversions > 0 && (
+                        <div><strong>{inspection.summary.conversions}</strong><span>Win converted</span></div>
                       )}
                       <div><strong>T {inspection.summary.temperature.toFixed(2)}</strong><span>Temperature</span></div>
                     </div>

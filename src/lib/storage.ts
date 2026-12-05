@@ -112,6 +112,11 @@ export function normalizeBot(bot: BotProfile): BotProfile {
     tuning.modelMaterialGate4 = clamp100(tuning.modelMaterialGate4, DEFAULT_TUNING.modelMaterialGate4);
     tuning.modelMaterialGate8 = clamp100(tuning.modelMaterialGate8, DEFAULT_TUNING.modelMaterialGate8);
     tuning.modelMaterialGate12 = clamp100(tuning.modelMaterialGate12, DEFAULT_TUNING.modelMaterialGate12);
+    // Win conversion is a policy change, not a bug fix, so its default is OFF (0 % seen): a profile saved before
+    // these fields existed plays exactly as it did. A *new* bot fills them from `NEW_V2_WIN_SEEN` (100 / 95 / 90).
+    tuning.modelWinSeen4 = clamp100(tuning.modelWinSeen4, 0);
+    tuning.modelWinSeen8 = clamp100(tuning.modelWinSeen8, 0);
+    tuning.modelWinSeen12 = clamp100(tuning.modelWinSeen12, 0);
   } else {
     delete tuning.policy;
     delete tuning.modelFloor;
@@ -122,6 +127,9 @@ export function normalizeBot(bot: BotProfile): BotProfile {
     delete tuning.modelMaterialGate4;
     delete tuning.modelMaterialGate8;
     delete tuning.modelMaterialGate12;
+    delete tuning.modelWinSeen4;
+    delete tuning.modelWinSeen8;
+    delete tuning.modelWinSeen12;
   }
   return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning, quality, modelV2 };
 }

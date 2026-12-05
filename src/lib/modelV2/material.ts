@@ -25,6 +25,12 @@ export type MaterialBand = (typeof MATERIAL_BANDS)[number];
 /** How far into the variation material is followed. Ply 12 is the deepest band. */
 export const MATERIAL_HORIZON: MaterialBand = 12;
 
+/**
+ * What counts as **winning material**: a full pawn (100 cp), held to the end of the line. It is the mirror of the
+ * deficit rule — a gain that is given back is not a win — and it is the trigger for the win-conversion tier below.
+ */
+export const WIN_THRESHOLD = 100;
+
 /** Centipawn values per piece — the same scale `features.ts` uses for the move-type features. */
 const PIECE_CP: Record<string, number> = { p: 100, n: 300, b: 300, r: 500, q: 900, k: 0 };
 
@@ -82,6 +88,13 @@ export type MaterialProfile = {
   band: MaterialBand | null;
   /** Win% the final deficit costs (0 when nothing is lost). */
   winLoss: number;
+  /** `max(0, end − base)`: how much material the variation ends *up* by — the mirror of `deficit`. */
+  gain: number;
+  /**
+   * First ply at which the mover is a pawn (`WIN_THRESHOLD`) or more up on `base`; null when the line never gets
+   * there. This is the depth at which a win *shows*, which is what the win-conversion bands read.
+   */
+  gainPly: number | null;
 };
 
 
@@ -118,7 +131,9 @@ export function materialWinLoss(deficitCp: number): number {
 function measure(root: number, at: MaterialBandPoint[], base: number, debt: number): MaterialProfile {
   const end = at[at.length - 1].parity;
   const firstBelow = at.find((point) => point.parity < base)?.ply ?? null;
+  const firstAbove = at.find((point) => point.parity >= base + WIN_THRESHOLD)?.ply ?? null;
   const deficit = Math.max(0, base - end);
+  const gain = Math.max(0, end - base);
   return {
     root,
     at,
@@ -129,6 +144,9 @@ function measure(root: number, at: MaterialBandPoint[], base: number, debt: numb
     deficit,
     band: deficit > 0 && firstBelow !== null ? bandFor(firstBelow) : null,
     winLoss: materialWinLoss(deficit),
+    gain,
+    // A gain that is given back is not a win, so the ply only stands when the line still ends up on it.
+    gainPly: gain >= WIN_THRESHOLD ? firstAbove : null,
   };
 }
 

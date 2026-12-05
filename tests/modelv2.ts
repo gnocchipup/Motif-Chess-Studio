@@ -9,7 +9,7 @@ import { Chess } from 'chess.js';
 import { playGame } from '../src/lib/arena';
 import { decideBotMove, uci } from '../src/lib/bot';
 import { normalizeBot } from '../src/lib/storage';
-import { DEFAULT_TUNING, type BotProfile } from '../src/lib/types';
+import { DEFAULT_TUNING, NEW_V2_WIN_SEEN, type BotProfile } from '../src/lib/types';
 import type { ScoredLine } from '../src/lib/engine';
 import { normalizeV2Model, type V2Model } from '../src/lib/modelV2/persisted';
 import {
@@ -27,8 +27,8 @@ import {
 import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
 import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates } from '../src/lib/modelV2/inspect';
-import { createPlayAnalyser, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS } from '../src/lib/modelV2/play';
-import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, type MaterialProfile } from '../src/lib/modelV2/material';
+import { createPlayAnalyser, conversionOn, drawConversion, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS, winLabel, winTargetOf } from '../src/lib/modelV2/play';
+import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, WIN_THRESHOLD, type MaterialProfile } from '../src/lib/modelV2/material';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
@@ -113,7 +113,7 @@ assert.equal(lossOf(0, 50), 0, 'a better-than-best score never counts as a loss'
   // Both gates share the same inclusive boundary: the floor is the most a move may give up.
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss }, {}, {}, mulberry32(1)).kept.length, 2, 'exactly at the floor is inside it');
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss - 0.01 }, {}, {}, mulberry32(1)).kept.length, 1, 'a hair worse and the floor gates it');
-  const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, band: 4 as const };
+  const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, gain: 0, gainPly: null, band: 4 as const };
   assert.equal(materialError(materialProfileAt, { floor: edgeLoss, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss), null, 'exactly at the floor is not a material error');
   assert.equal(materialError(materialProfileAt, { floor: edgeLoss - 0.01, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss)?.band, 4, 'a hair worse is');
 }
@@ -277,6 +277,21 @@ const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
 assert.equal(materialProfile(START_FEN, [], 'w'), null, 'an empty PV is never guessed at');
 assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI is never guessed at');
 {
+  // ---- a win is the mirror of a loss: a gain held to the end, and the ply it first shows -----------------
+  assert.equal(WIN_THRESHOLD, 100, 'a pawn is what counts as winning material');
+  const win = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a8'], 'w')!;
+  assert.equal(win.gain, 500, 'the rook comes off for good: +5.00');
+  assert.equal(win.gainPly, 1, 'and it shows at ply 1');
+  assert.equal(win.deficit, 0, 'a winning line carries no deficit');
+  const givenBack = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a2', 'a8a2', 'b3a2'], 'w')!;
+  assert.equal(givenBack.gain, 0, 'a gain that is given back is not a win');
+  assert.equal(givenBack.gainPly, null);
+  const quiet = materialProfile('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1', ['e2e4'], 'w')!;
+  assert.equal(quiet.gain, 0, 'pushing a pawn wins nothing');
+  assert.equal(quiet.gainPly, null);
+}
+
+{
   // ---- the mate tier: banded by distance, like a material error ----------------------------------
   // Reported 2026-12-06 (`23.Rxc6`, note said `SF #7`): in a lost position Stockfish gives every
   // "mated in 1" line the same score, so a pool can be 29 arbitrary ties, and the model then breaks the tie
@@ -344,7 +359,7 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
   const strict = { leak: 0, blunderLevel: 0, missMode: 'max' as const, floor: 20 };
   const bothCfg = { ...strict, mate: { gate: bands }, material: { floor: 5, gate: bands } };
-  const ply4Material: MaterialProfile = { root: 0, at: [], endPly: 12, end: -400, debt: 0, base: 0, deficit: 400, winLoss: 30, band: 4 };
+  const ply4Material: MaterialProfile = { root: 0, at: [], endPly: 12, end: -400, debt: 0, base: 0, deficit: 400, winLoss: 30, gain: 0, gainPly: null, band: 4 };
   const ply12Material: MaterialProfile = { ...ply4Material, band: 12, deficit: 100, end: -100 };
   const mateInFive = cand('b1b2', -400, 2, 0, 0, { mate: -5 });   // ply-12 block (60 %) over a ply-4 material error (100 %)
   const mateInOne = cand('b1b2', -400, 2, 0, 0, { mate: -1 });    // ply-4 block (100 %) over a ply-12 material error (60 %)
@@ -369,6 +384,50 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
     assert.equal(decision.bandLeak, 0);
     assert.equal(decision.material?.band, 12, 'the material reading is still on the decision');
   }
+}
+
+{
+  // ---- win conversion: a *seen* win is played outright (100 %), a missed one changes nothing ---------------
+  // The mirror of every tier above: those band what a move *loses*; this one bands what the player *notices*.
+  const fen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';   // bxc3 wins a bishop outright
+  const pool = [cand('a1b1', 10, 1, 0, 0, { pv: ['a1b1'] }), cand('b2c3', 0, 2, 0, 0, { pv: ['b2c3'] })];
+  const profiles = pool.map((entry) => materialProfile(fen, entry.pv, 'w'));
+  const target = winTargetOf(pool, profiles, [0, 1])!;
+  assert.equal(target.index, 1, 'bxc3 is the winning line');
+  assert.equal(target.gain, 300);
+  assert.equal(target.ply, 1, 'the win shows at ply 1');
+  assert.equal(target.band, 4, 'so it is the band every player sees');
+  assert.equal(winLabel(target), '+3.00');
+  // A mate counts as a win too, and is banded by 2n−1 like the mate tier.
+  const mateWin = winTargetOf([cand('a1b1', 10, 1), cand('b2c3', 0, 2, 0, 0, { mate: 3 })], [null, null], [0, 1])!;
+  assert.equal(mateWin.ply, 5, 'mated in 3 for us is 5 plies');
+  assert.equal(mateWin.band, 8);
+  assert.equal(winLabel(mateWin), '#3');
+  // The best-rated winner wins the tie, and a winner the gate removed is never forced.
+  assert.equal(winTargetOf(pool, profiles, [1])!.index, 1);
+  assert.equal(winTargetOf(pool, profiles, [0]), null, 'a gated winner cannot be forced');
+  assert.equal(winTargetOf([cand('a1b1', 10, 1)], [null], [0]), null, 'no win, no conversion');
+
+  // The bands are *seen* percentages: 100 / 95 / 90 at ply 4 / 8 / 12.
+  const seen = { 4: 1, 8: 0.95, 12: 0.9 };
+  const rateAt = (ply: number) => {
+    const rng = mulberry32(0xc0de);
+    const sample = { ...target, ply, band: bandFor(ply) };
+    let seenCount = 0;
+    for (let trial = 0; trial < 4000; trial++) if (drawConversion(sample, seen, rng).seen) seenCount += 1;
+    return seenCount / 4000;
+  };
+  assert.equal(rateAt(1), 1, 'a ply-4 win is always seen at 100 %');
+  assert.ok(Math.abs(rateAt(5) - 0.95) < 0.02, `a ply-8 win is seen ~95 % (${(rateAt(5) * 100).toFixed(1)})`);
+  assert.ok(Math.abs(rateAt(9) - 0.9) < 0.02, `a ply-12 win is seen ~90 % (${(rateAt(9) * 100).toFixed(1)})`);
+  // 0 % never forces — and the uniform is still consumed, so two configurations share one seed stream.
+  const off = { 4: 0, 8: 0, 12: 0 };
+  let draws = 0;
+  const never = drawConversion(target, off, () => { draws += 1; return 0; });
+  assert.equal(never.seen, false, '0 % seen never forces');
+  assert.equal(draws, 1, 'the draw is consumed even with the feature off');
+  assert.equal(conversionOn({ seen: off }), false);
+  assert.equal(conversionOn({ seen }), true);
 }
 
 {
@@ -423,9 +482,9 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   // The band *is* the leak: 100 % blocked is never played, 60 % blocked shows up ~40 % of the time.
   const pair = [cand('a1a2', 100, 1), cand('b1b2', -300, 2)];
   const profileAt = (band: 4 | 8 | 12): MaterialProfile => ({
-    root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, band,
+    root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, gain: 0, gainPly: null, band,
   });
-  const level: MaterialProfile = { root: 0, at: [], endPly: 12, end: 0, debt: 0, base: 0, deficit: 0, winLoss: 0, band: null };
+  const level: MaterialProfile = { root: 0, at: [], endPly: 12, end: 0, debt: 0, base: 0, deficit: 0, winLoss: 0, gain: 0, gainPly: null, band: null };
   const cfgFor = (blocked: Record<4 | 8 | 12, number>, floor = 5, leak = 0) =>
     ({ ...gateCfg, leak, material: { floor, gate: blocked } });
   const leakRate = (band: 4 | 8 | 12, blocked: number) => {
@@ -808,6 +867,33 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.match(mated.model!.note, /mate −1/, 'and the note names the mate tier');
   assert.ok(!/gate 20 \(−1/.test(mated.model!.note), 'not as a floor removal');
 
+  // ---- a seen win is played outright, whatever the weights and the temperature say -----------------
+  // The mirror of the tiers above: `bxc3` wins a bishop at ply 1, so at 100 % seen the move is *forced* — the
+  // model's own distribution and the randomness slider never get a say.
+  const winFen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
+  const winBoard = new Chess(winFen);
+  const winLines: ScoredLine[] = [
+    { uci: 'b2c3', rank: 0, whiteCp: 0, whiteMate: null, pv: ['b2c3'] },
+    { uci: 'a1b1', rank: 1, whiteCp: -40, whiteMate: null, pv: ['a1b1'] },
+  ];
+  const winEngine = { searchScored: async () => ({ best: 'b2c3', lines: winLines, complete: true }), buildName: 'lite' };
+  const seesWins: BotProfile = {
+    ...bot,
+    tuning: { ...bot.tuning, randomness: 100, modelWinSeen4: 100, modelWinSeen8: 95, modelWinSeen12: 90 },
+  };
+  const convertedMove = await decideBotMove(winBoard, seesWins, undefined, winEngine as never, 200, null, {});
+  assert.equal(convertedMove.model?.conversion?.seen, true, 'a ply-1 win is always seen');
+  assert.equal(uci(convertedMove.move), 'b2c3', 'and the winning move is played, not sampled');
+  assert.match(convertedMove.model!.note, /converted \+3\.00 @p1/);
+  // Bands at 0 = the feature is off: the same position is the ordinary policy again.
+  const bandsOff: BotProfile = {
+    ...bot,
+    tuning: { ...bot.tuning, randomness: 100, modelWinSeen4: 0, modelWinSeen8: 0, modelWinSeen12: 0 },
+  };
+  const unconverted = await decideBotMove(new Chess(winFen), bandsOff, undefined, winEngine as never, 200, null, {});
+  assert.equal(unconverted.model?.conversion, undefined, 'bands off: nothing is forced');
+  assert.ok(!/converted/.test(unconverted.model!.note), 'and the note says nothing about a win');
+
   // ---- persistence -----------------------------------------------------------------------------
   const saved = normalizeBot(bot);
   assert.equal(saved.tuning.policy, 'v2');
@@ -822,6 +908,17 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const unset = normalizeBot({ ...bot, tuning: { ...bot.tuning, policy: undefined } });
   assert.equal(unset.tuning.policy, undefined);
   assert.equal(unset.tuning.modelFloor, undefined, 'legacy bots carry no v2 sliders');
+  // The win-sight bands are a policy change, so a profile saved before them must load OFF — new bots start at
+  // 100 / 95 / 90 (see `blankV2Bot`), which is what `NEW_V2_WIN_SEEN` is for.
+  assert.deepEqual({ ...NEW_V2_WIN_SEEN }, { 4: 100, 8: 95, 12: 90 }, 'a new bot starts with the win bands on');
+  const legacyBands = normalizeBot({
+    ...bot,
+    tuning: { ...bot.tuning, modelWinSeen4: undefined, modelWinSeen8: undefined, modelWinSeen12: undefined },
+  });
+  assert.equal(legacyBands.tuning.modelWinSeen4, 0, 'a profile saved without them plays with them off');
+  assert.equal(legacyBands.tuning.modelWinSeen12, 0);
+  assert.equal(normalizeBot({ ...bot, tuning: { ...bot.tuning, modelWinSeen4: 250 } }).tuning.modelWinSeen4, 100, 'and the slider clamps');
+  assert.equal(normalizeBot(bandsOff).tuning.modelWinSeen4, 0, 'an explicit 0 survives a round-trip');
 
   // ---- a v2 move's budget survives the event cap --------------------------------------------------
   // The reported 2026-12-06 case, in miniature: an event with a "Thorough (1000 ms)" cap. A legacy bot is
@@ -1078,6 +1175,30 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const noFloor = gateConfigFor(inspected!, { materialFloorPercent: 0, materialGate4: 50, materialGate8: 40, materialGate12: 30 });
   assert.equal(noFloor.config.material, undefined, 'floor 0 leaves material alone');
   assert.deepEqual(noFloor.config.mate?.gate, { 4: 0.5, 8: 0.4, 12: 0.3 }, 'but the bands still govern mates');
+
+  // Win conversion, reported: a seen win is 100 % of the play weight, and the bands still move it.
+  const winFen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
+  const winCands: V2Cand[] = [
+    cand('a1b1', 10, 1, 0, 0, { san: 'Rb1', pv: ['a1b1'] }),
+    cand('b2c3', 0, 2, 0, 0, { san: 'bxc3', pv: ['b2c3'] }),
+  ];
+  const winReport = inspectCandidates({
+    fen: winFen, color: 'w', model: inspected!, cands: winCands, randomness: 55,
+    winSeen4: 100, winSeen8: 95, winSeen12: 90,
+  });
+  assert.equal(winReport.candidates[1].converted, true, 'bxc3 is the win');
+  assert.equal(winReport.candidates[1].winPly, 1);
+  assert.equal(winReport.candidates[1].winBand, 4);
+  assert.equal(winReport.candidates[1].seenChance, 1);
+  assert.ok(winReport.candidates[1].playWeight > 0.99, 'a ply-4 win at 100 % is played every draw');
+  assert.equal(winReport.summary.conversions, 1);
+  assert.match(winReport.candidates[1].explain, /wins \+3\.00 by ply 1 \(band ≤4, seen 100\.0% of these\)/);
+  assert.ok(winReport.notes.some((note) => /A win is on the table/.test(note)), 'and the report says what it forced');
+  // Bands off: byte-for-byte the ordinary report, with no win note at all.
+  const noForce = inspectCandidates({ fen: winFen, color: 'w', model: inspected!, cands: winCands, randomness: 55 });
+  assert.equal(noForce.candidates[1].converted, false);
+  assert.equal(noForce.summary.conversions, 0);
+  assert.ok(!noForce.notes.some((note) => /A win is on the table|win-sight bands are/i.test(note)));
 
 
   const loose = inspectWith({ floor: 60 });
