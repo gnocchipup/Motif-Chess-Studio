@@ -277,6 +277,31 @@ const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
 assert.equal(materialProfile(START_FEN, [], 'w'), null, 'an empty PV is never guessed at');
 assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI is never guessed at');
 {
+  // ---- the mate tier: a mated line is never played while anything survives ------------------------
+  // Reported 2026-12-06 (`23.Rxc6`, note said `SF #7`): in a lost position Stockfish gives every
+  // "mated in 1" line the same score, so a pool can be 29 arbitrary ties, and the model then breaks the tie
+  // by motif weight — `Rxc6` even fires `material_advantage`. The legacy path has always excluded such moves.
+  const strict = { leak: 0, blunderLevel: 0, missMode: 'max' as const, floor: 20 };
+  const pair = [cand('a1a2', 100, 1), cand('b1b2', 90, 2, 0, 0, { mate: -1 }), cand('c1c2', 80, 3)];
+  const mateGated = applyGate(pair, strict, {}, {}, mulberry32(21));
+  assert.deepEqual(mateGated.kept, [0, 2], 'a mated line is gated even though it is inside the win% floor');
+  assert.equal(mateGated.removed[0].reason, 'mate');
+  assert.equal(mateGated.removed[0].mate, 1, 'and the decision carries the mate distance');
+  // A positive mate is us mating them — never the tier's business.
+  const winning = [cand('a1a2', 100, 1, 0, 0, { mate: 3 }), cand('b1b2', 90, 2, 0, 0, { mate: -1 })];
+  assert.deepEqual(applyGate(winning, strict, {}, {}, mulberry32(22)).kept, [0], 'a winning mate is kept');
+  // When *every* line gets mated there is nothing to prefer, so the tier stands down (the bot still has a move).
+  const allMated = [cand('a1a2', 100, 1, 0, 0, { mate: -1 }), cand('b1b2', 90, 2, 0, 0, { mate: -3 })];
+  const forced = applyGate(allMated, strict, {}, {}, mulberry32(23));
+  assert.equal(forced.kept.length, 2, 'all lines mated: nothing is gated by the mate tier');
+  assert.equal(forced.removed.length, 0);
+  // A discovered line is no exception — the tier is about the line, not about how the move got into the pool.
+  const withDiscovered = [cand('a1a2', 100, 1), cand('b1b2', 90, 0, 0, 0, { mate: -2, discovered: true })];
+  assert.deepEqual(applyGate(withDiscovered, strict, {}, {}, mulberry32(24)).kept, [0]);
+}
+
+
+{
   // ---- the opponent's last capture is a debt, not a baseline -------------------------------------
   // Equal material, then ...Bxc3 takes a knight: the root is now a piece down, so a line that never wins the
   // piece back reads as *level* against that root. That is the hole this closes.
@@ -697,6 +722,22 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
     ? lossesFor(noDebt.model!.cands)[1] : 0;
   assert.ok(quietLoss > 5 && quietLoss < 20, `the quiet move clears the material floor and stays inside the win floor (${quietLoss.toFixed(1)} %)`);
 
+  // ---- a mated line is never played, and the note says which tier removed it -----------------------
+  // The 23.Rxc6 shape: the best line is already ~5 % win, so a "mated in 1" line is *inside* the 20 % floor by
+  // win% — the floor alone would keep it. Only the mate tier can stop it, and the note must say so rather than
+  // folding it into `gate (−n)`.
+  const mateLines: ScoredLine[] = [
+    { uci: 'e2e4', rank: 0, whiteCp: -480, whiteMate: null, pv: ['e2e4'] },
+    { uci: 'a2a3', rank: 1, whiteCp: -480, whiteMate: -1, pv: ['a2a3'] },
+  ];
+  const mateEngine = { searchScored: async () => ({ best: 'e2e4', lines: mateLines, complete: true }), buildName: 'lite' };
+  const mated = await decideBotMove(new Chess(), bot, undefined, mateEngine as never, 200, null, { deterministic: true });
+  assert.ok(mated.model, 'the v2 path decides');
+  assert.deepEqual(mated.model!.kept, [0], 'the mated move is never kept');
+  assert.equal(mated.model!.gate.mate, 1, 'the decision counts it');
+  assert.match(mated.model!.note, /mate −1/, 'and the note names the mate tier');
+  assert.ok(!/gate 20 \(−1/.test(mated.model!.note), 'not as a floor removal');
+
   // ---- persistence -----------------------------------------------------------------------------
   const saved = normalizeBot(bot);
   assert.equal(saved.tuning.policy, 'v2');
@@ -931,6 +972,24 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.match(debtSeen.candidates[1].material!.label, /debt \+3\.00 → base 0\.00/);
   assert.match(debtSeen.candidates[1].explain, /pre-capture parity/);
   assert.ok(debtSeen.notes.some((note) => /last move was a capture/.test(note)), 'and the report says what it was told');
+
+  // The mate tier, reported: a mated line is a row with no play weight, its own verdict, and a note that says
+  // why the rank printed beside it means nothing — which is the answer to "the game said SF #7, the report
+  // does not even list it".
+  const mateCands: V2Cand[] = [
+    cand('a1b1', -480, 1, 0, 0, { san: 'Rb1' }),
+    cand('c3b5', -480, 2, 0, 0, { san: 'Nb5', mate: -1 }),
+  ];
+  const mateReport = inspectCandidates({ fen: MID_FEN, color: 'w', model: inspected!, cands: mateCands, randomness: 55 });
+  assert.equal(mateReport.candidates[1].mateGated, true);
+  assert.equal(mateReport.candidates[1].mateIn, 1);
+  assert.equal(mateReport.candidates[1].kept, false);
+  assert.equal(mateReport.candidates[1].playWeight, 0, 'a mated line carries no play weight');
+  assert.equal(mateReport.candidates[1].surviveChance, 0, 'and no leak or blindness can reach it');
+  assert.match(mateReport.candidates[1].explain, /gets mated in 1/);
+  assert.equal(mateReport.summary.mateGated, 1);
+  assert.equal(mateReport.summary.blunderGated, 0, 'the removal is not counted as a floor removal');
+  assert.ok(mateReport.notes.some((note) => /scores the same/.test(note)), 'the note explains the tie');
 
 
   const loose = inspectWith({ floor: 60 });

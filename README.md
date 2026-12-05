@@ -97,7 +97,12 @@ discovery setting the data was built with — 10 MultiPV lines **plus up to four
 priced in one `searchmoves` batch**), turns the candidates into probabilities, applies the gate, and samples with a
 temperature. The move note reports the pool size when it is wider than the MultiPV list and the depth the engine
 actually reached: `model v2 · 79% · SF #1 · 14 cand · d9 · gate 5`. There is **no tactical search**: the player's
-distribution *is* the policy, and their mistakes are part of it. Three sliders adjust it — move randomness
+distribution *is* the policy, and their mistakes are part of it. One rule sits above the floor: **a line that gets
+mated is never played while a line that is not mated exists** (`MATE GATED`, and `mate −n` in the move note). That is
+not cosmetic — Stockfish gives every "mated in 1" line the *same* score, so in a lost position a pool can be 29
+arbitrary ties: on `2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23` **29 of the 34 legal moves are
+`#-1`**, and the engine ranks `Rxc6` 11th of 34 in one cold run and 33rd in another — a rank among them is tie-break
+order, not judgement, so the inspector cannot and does not reproduce it. Three sliders adjust the policy — move randomness
 (temperature), the blunder floor, the leak, motif blindness and a repetition penalty (a memoryless model would
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.

@@ -1,6 +1,48 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — an opponent capture is a debt, not the material baseline)
+## Current focus (2026-12-06, latest — the v2 pool had no mate tier, so "SF #7" was tie-break noise)
+
+**The report.** `mbot_gnocchipup` played **23.Rxc6** on `2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23`
+with the note saying `SF #7`, and the builder's inspector did not list the move at all. Third report of this shape
+(Kd7, Rxb4, now this), so it was measured instead of guessed at: `test-artifacts/rxc6-check.mjs` (MPV-24 depth sweep
+6..14 plus the app's own `go depth 12 movetime M` shapes) and `test-artifacts/rxc6-ties.mjs` (every legal move ranked).
+
+**The measurement.** `Rxc6` is outside the top 24 at **every** depth 6..14, and the note's rank is not a depth story:
+the position is lost, `Qg2#` is available to Black, and **29 of the 34 legal moves score exactly `#-1`** (mate in 1).
+Ranking all 34: `Rxc6` is **33rd at depth 10** and **11th at depth 12** in a cold engine, with 29 moves sharing its
+score — so its "rank" is whichever order the search happened to leave the tie in, and a game's warm worker (one
+`BrowserEngine` for a whole game) can put it 7th. The pool the model sampled was ~29 moves it scored identically,
+broken by **motif weight** — and `Rxc6` fires `material_advantage` (it wins the c6 pawn), so the model liked it.
+
+**The fix.** `gate.ts` gained the **mate tier**, the same invariant the legacy path has always had ("a move that allows
+mate is excluded while any alternative exists"), applied before every other tier: a candidate whose line is mated
+(`mate < 0`, mover POV) is removed with `reason: 'mate'` and carries `mate: n` (plies). It never leaks and never
+blind-passes (`surviveChance` 0), and it stands down when *every* candidate is mated (there is nothing better to play,
+and the bot must still have a move). Ordering is now: **mate → material → win% floor/leak/blindness**.
+
+**Reporting follows.** `decideV2Move` counts mate removals apart from the floor (`mate −n` in the move note, and
+`V2Decision.gate.mate`), so `gate 5 (−n)` no longer mixes them. The inspector gained `mateGated`/`mateIn` per row, a
+`MATE GATED` verdict, a `Mated lines (blocked)` stat cell, `summary.mateGated`, an explain that says "gets mated in 1
+and another move does not → never played (mated lines all score the same, so this row's rank is tie-break order, not
+judgement)", and a note that states the mechanism with the measurement. `blunderGated` excludes `mate` removals so the
+two gates are never confused.
+
+**Evidence.** `tests/modelv2.ts`: the gate block (`kept [0, 2]` with a mated middle, `removed[0].reason === 'mate'`,
+`mate: 1`, a *winning* mate never gated, all-mated stands down, a discovered mated line is gated too), a
+`decideBotMove` run whose best line is ~5 % win and whose second line is `whiteMate: -1` (kept `[0]`, note `mate −1`,
+and **not** `gate 20 (−1)`), and an inspector run (row `mateGated`/`mateIn`, `playWeight 0`, `surviveChance 0`,
+`gets mated in 1`, `summary.mateGated 1`, `blunderGated 0`, the tie note). `tsc` clean, `vite build` 3 835.80 kB,
+`smoke` / `quality` / `features2` / `modelv2` pass, and `test-artifacts/mate-tier-check.mjs` (Playwright, screenshot
+`test-artifacts/mate-tier.png`) reads it out of the bundle on the reported FEN: 14 candidates, **9 of them
+`-#1` → `MATE GATED`, `0.0 %`**, `9 MATED LINES (BLOCKED)`, the note present — and this run put **`Bd4` at `SF #7`**
+where the game put `Rxc6`, which is the whole argument in one screenshot.
+
+**What to say next time a rank is disputed.** Ask for the FEN *and* whether the position is lost: if most moves score
+the same mate, the rank in the note is tie-break order and the inspector cannot reproduce it. If the ranks differ
+without a tie, the suspects are the realised depth (a game's budget vs the inspector's fixed ~2.5 s pass), the build
+(Lite vs Full) and the pool width — not the report.
+
+## Earlier focus (2026-12-06 — an opponent capture is a debt, not the material baseline)
 
 **The ask.** "If the last move is a capture, record the capture as debt. Check the material parity of the best line at
 ply 12: if it is greater than the debt, `base root material parity += debt`. So this covers the root position being a

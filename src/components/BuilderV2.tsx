@@ -87,9 +87,12 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
   // would otherwise say "gated" next to a non-zero play weight. A removal the material band made says so too —
   // with a 30 % fitted floor, "blunder gated" would be the wrong story for a move that is inside the floor.
   const byMaterial = candidate.material?.error === true && !candidate.kept;
+  // A mated line is a tier of its own: the engine scores all of them identically, so the row's rank is noise.
+  const byMate = candidate.mateGated && !candidate.kept;
   const prefix = candidate.verdict === 'gated'
-    ? (byMaterial ? (candidate.keepChance > 0 ? 'MATERIAL GATED · LEAKS THROUGH' : 'MATERIAL GATED')
-      : candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
+    ? (byMate ? 'MATE GATED'
+      : byMaterial ? (candidate.keepChance > 0 ? 'MATERIAL GATED · LEAKS THROUGH' : 'MATERIAL GATED')
+        : candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
     : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
   // The line's material story, shown whenever it ends down material: `mat −1.00 p6 · 80% blocked` is the whole
   // band decision in one chip (ply = where the deficit first appears, % = the band's chance of blocking it).
@@ -999,6 +1002,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                       <div><strong>{inspection.summary.blunderGated}</strong><span>Blunder gated</span></div>
                       {inspection.summary.materialFloor > 0 && (
                         <div><strong>{inspection.summary.materialErrors}</strong><span>Material errors{inspection.summary.materialGated ? ` (${inspection.summary.materialGated} blocked)` : ''}</span></div>
+                      )}
+                      {inspection.summary.mateGated > 0 && (
+                        <div><strong>{inspection.summary.mateGated}</strong><span>Mated lines (blocked)</span></div>
                       )}
                       <div><strong>T {inspection.summary.temperature.toFixed(2)}</strong><span>Temperature</span></div>
                     </div>

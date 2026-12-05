@@ -29,7 +29,10 @@
   inspector prints that base (`BEST 16.6% win (the base)`) so a floor can be read at a glance. It does not wait for the
   blunder floor, the best line can never be a material error (its loss is 0), and the band is the only route back into
   play. The inspector shows `mat −2.00 p4 · 100% blocked` (or `· under floor`), a `MATERIAL GATED` verdict, the profile,
-  and `Material errors (n blocked)` / `Blunder gated` as separate cells. **A capture by the opponent is a debt, not the
+  and `Material errors (n blocked)` / `Blunder gated` as separate cells. **A mated line is a third tier above both**
+  (`MATE GATED`, `mate −n` in the move note): Stockfish scores every "mated in 1" line the same, so a lost position's pool
+  is a pile of arbitrary ties (29 of 34 legal moves on the reported 23.Rxc6 FEN) and a rank inside one is tie-break order,
+  not judgement. A capture by the opponent is a debt, not the
   baseline**: the root parity is measured after their move, so `applyMaterialDebt` re-measures every line from the
   pre-capture parity when the engine's best line wins the material back (otherwise the material is gone and nothing moves);
   `bot.ts` reads it from the history's last move, and the inspector takes it from the *Opponent's last move* piece row under

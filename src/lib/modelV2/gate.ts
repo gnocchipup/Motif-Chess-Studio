@@ -35,12 +35,14 @@ export type GateConfig = {
 export type GateDecision = {
   index: number;
   loss: number;
-  reason: 'floor' | 'noticed' | 'leak' | 'blind' | 'material';
+  reason: 'floor' | 'noticed' | 'leak' | 'blind' | 'material' | 'mate';
   hidden: number[];
   missRate: number;
   survived: boolean;
   /** Set when the material gate was consulted for this candidate. */
   material?: { band: number; deficit: number; winLoss: number; gate: number; leak: number };
+  /** Mover-POV plies to being mated on this line, set when the mate tier removed it (`mate −1` = mated in 1). */
+  mate?: number;
 };
 
 export type GateResult = {
@@ -75,6 +77,10 @@ export function resolveGateConfig(
  * gate configurations compared on the same seed stay comparable. `material` carries one profile per candidate
  * (from `materialProfile`) and is only read when `cfg.material` is set; the material band replaces the generic
  * leak for that candidate, so a shallow material loss is blocked more often than a deep one.
+ *
+ * Three tiers, in order: **mate** (a line that gets mated, while anything is not mated — never played, never
+ * leaked), **material** (a line that ends down material, banded by where the deficit first shows), and the
+ * win% **floor** with its leak/blindness routes.
  */
 export function applyGate(
   cands: V2Cand[],
@@ -89,11 +95,37 @@ export function applyGate(
   const nClose = losses.filter((loss) => loss <= 10).length;
   const bestCp = cands[0]?.cp ?? 0;
   const nMotifs = miss.missRates?.length ?? 0;
+  /**
+   * The mate tier. The legacy path has always excluded "a move that allows mate while any alternative exists";
+   * the v2 pool did not, and in a lost position that turns the pool into noise: Stockfish gives every
+   * "mated in 1" line the *same* score, so its order among them is tie-break luck, not judgement. Measured
+   * 2026-12-06 on `2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23`: **29 of the 34 legal moves
+   * are `#-1`**, `Rxc6` ranks 33/34 at depth 10 and 11/34 at depth 12 in a cold engine, and a warm one (a game
+   * reuses a worker) put it 7th — which is how the bot played it as "SF #7" while the inspector could not
+   * reproduce the rank. `mate` is mover-POV, so a negative value is the ply at which *we* are mated.
+   */
+  const matePly = cands.map((candidate) => {
+    const mate = candidate.mate;
+    return typeof mate === 'number' && mate < 0 ? -mate : 0;
+  });
+  // Nothing to prefer a mate-free line over if every line gets mated: then the tier stands down.
+  const mateFree = matePly.some((ply) => ply === 0);
   const kept: number[] = [];
   const removed: GateDecision[] = [];
   const missed: GateDecision[] = [];
   const bad: GateDecision[] = [];
   for (let index = 0; index < cands.length; index++) {
+    // A mated line is never played while a line that is not mated exists — and it is not a mistake the player's
+    // sloppiness may reproduce either, because every mated line scores the same and the engine's rank for it is
+    // arbitrary. This is the same rule the legacy path applies to `allowsMate`.
+    if (mateFree && matePly[index] > 0) {
+      const decision: GateDecision = {
+        index, loss: losses[index], reason: 'mate', hidden: [], missRate: 0, survived: false, mate: matePly[index],
+      };
+      bad.push(decision);
+      removed.push(decision);
+      continue;
+    }
     // The material gate is its own dimension: it does not wait for the win% floor, because a line that ends
     // two pawns down is a material error even when the engine thinks the position was already lost anyway.
     // No candidate needs exempting from it: every loss here is measured against `cands[0]`, so the engine's own

@@ -117,6 +117,10 @@ export type V2CandidateReport = {
   verdict: V2CandidateVerdict;
   /** Chance a below-floor move is kept by one draw (leak or blindness); 0 inside the floor. */
   surviveChance: number;
+  /** True when the mate tier removed this line: it gets mated while another move does not. */
+  mateGated: boolean;
+  /** Plies to being mated on this line (mover POV), when `mateGated` — `1` is mated in 1. */
+  mateIn?: number;
   /** Labels of the motifs that are off after the move but on at the end of the PV. */
   hidden: string[];
   pills: V2MotifPill[];
@@ -143,8 +147,10 @@ export type V2Inspection = {
     withinFloor: number;
     /** Every candidate the gate removed, whatever the reason. */
     gated: number;
-    /** Removals from the win% floor itself (material removals are counted separately). */
+    /** Removals from the win% floor itself (material and mated lines are counted separately). */
     blunderGated: number;
+    /** Lines the mate tier removed: they get mated while another move does not. */
+    mateGated: number;
     leaked: number;
     blind: number;
     floor: number;
@@ -333,9 +339,10 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const candidates: V2CandidateReport[] = input.cands.map((cand, index) => {
     const decision = bad.get(index);
     // A material error's only route back into play is its band's leak, so that is its survive chance — the
-    // blunder floor's leak and blindness are not consulted for it.
+    // blunder floor's leak and blindness are not consulted for it. A mated line has no route at all.
     const surviveChance = decision
-      ? decision.material ? decision.material.leak : 1 - (1 - plan.config.leak) * (1 - Math.min(1, decision.missRate))
+      ? decision.reason === 'mate' ? 0
+        : decision.material ? decision.material.leak : 1 - (1 - plan.config.leak) * (1 - Math.min(1, decision.missRate))
       : 0;
     const pills = pillsFor(model, layout, cand, zPhase);
     const hidden = pills.filter((pill) => pill.hidden).map((pill) => pill.label);
@@ -369,13 +376,18 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     const materialNote = reading && profile
       ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below ${profile.debt > 0 ? 'the pre-capture parity' : 'the root'} at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these.`
       : '';
-    const gateText = kept
-      ? `inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}`
-      : insideFloor
-        ? (keepChance > 0
-          ? `inside the ${plan.config.floor}% win floor, but its material band gates it in ${pct(1 - keepChance)} of draws → ${playedText}`
-          : `inside the ${plan.config.floor}% win floor, but its material band blocks it every time → never played`)
-        : `gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}`;
+    // A mated line is a tier of its own, and the reason has to be said in full: in a lost position ~29 moves can
+    // share one mate score, so the rank beside this row is whatever order the engine happened to return.
+    const mateIn = decision?.reason === 'mate' ? decision.mate ?? 1 : 0;
+    const gateText = mateIn > 0
+      ? `gets mated in ${mateIn} and another move does not → never played (mated lines all score the same, so this row's rank is tie-break order, not judgement)`
+      : kept
+        ? `inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}`
+        : insideFloor
+          ? (keepChance > 0
+            ? `inside the ${plan.config.floor}% win floor, but its material band gates it in ${pct(1 - keepChance)} of draws → ${playedText}`
+            : `inside the ${plan.config.floor}% win floor, but its material band blocks it every time → never played`)
+          : `gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}`;
     const explain = `Model ${pct(weight)}${repeat} · ${gateText}${hiddenNote}${materialNote}`;
     return {
       index,
@@ -394,6 +406,8 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       kept,
       verdict,
       surviveChance,
+      mateGated: mateIn > 0,
+      ...(mateIn > 0 ? { mateIn } : {}),
       hidden,
       pills,
       ...(material ? { material } : {}),
@@ -416,7 +430,8 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const gated = candidates.length - plan.gate.kept.length;
   const materialErrors = candidates.filter((candidate) => candidate.material?.error).length;
   const materialGated = candidates.filter((candidate) => candidate.material?.error && !candidate.kept).length;
-  const blunderGated = plan.gate.removed.filter((decision) => decision.reason !== 'material').length;
+  const mateGated = candidates.filter((candidate) => candidate.mateGated).length;
+  const blunderGated = plan.gate.removed.filter((decision) => decision.reason !== 'material' && decision.reason !== 'mate').length;
   // A capture debt the gate actually used: the root parity is below the pre-capture one only when the best line
   // won the material back, so this is exactly the case a reader would otherwise misread as "level at the root".
   const bestProfile = profiles[0] ?? null;
@@ -426,7 +441,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const extras = input.cands.length - engineLines;
   const notes = [
     `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''} on Stockfish 19 ${input.engineBuild ?? 'unknown build'}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
-    `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${materialGated > 0 ? ` (${materialGated} by the material band)` : ''}${leaked > 0 ? `, ${leaked} still reachable through leak or blindness` : ''}.`,
+    `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${materialGated > 0 ? ` (${materialGated} by the material band)` : ''}${mateGated > 0 ? ` (${mateGated} mated)` : ''}${leaked > 0 ? `, ${leaked} still reachable through leak or blindness` : ''}.`,
     `Every loss here is measured against the best line, whose win% is ${baseWin.toFixed(1)} — so a ${plan.config.floor}% floor gates anything under ${(baseWin - plan.config.floor).toFixed(1)}% win${plan.config.material ? `, and the ${plan.config.material.floor}% material floor only reaches moves worse than ${(baseWin - plan.config.material.floor).toFixed(1)}% that also end down material` : ''}. The gate removes what gives up more than the floor, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — the slider is 0, or this model has no miss rates in use)'}.`,
     `This is a reference pass at depth ${engineDepth} from a fixed ~2.5 s search. A game move can search less — a Tournament "Fast/Balanced/Thorough" cap or a short clock gives the ranked pass fewer milliseconds — and the engine's ranking changes with it, so a move the bot actually played may sit outside this list altogether (measured: 16...Kd7 was rank 16 at depth 12 and rank 9 at depth 8). The move note states the depth it actually reached (d…) and the review tooltip states the seconds and the build it bought.`,
     'The **Lite** and **Full** Stockfish builds are not the same engine: on a sharp position they can disagree about the best move by pawns (measured 2026-12-06 on a 3-rook position — Full ranked Rxf2 first, Lite ranked Rxc1 first by 3.3), so compare a move note only with a report from the build the review tooltip names.',
@@ -439,6 +454,9 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       : 'Material banding is off (Material error floor 0): every candidate is judged on win% alone.',
     ...(debtUsed
       ? [`The opponent's last move was a capture worth ${(debtUsed.debt / 100).toFixed(2)}, which a root parity of ${(debtUsed.root / 100).toFixed(2)} already excludes. The engine's best line wins it back by the end of its variation, so every deficit above is measured from the pre-capture parity ${(debtUsed.base / 100).toFixed(2)} instead: a move that does not win the material back is a material error. When even the best line cannot, the material is treated as gone and the reference stays at the root.`]
+      : []),
+    ...(mateGated > 0
+      ? [`${mateGated} of these lines get mated and every one of them scores the same, so the engine's order among them is tie-break noise: two runs can return a different move at the same rank, and a game's move note may quote an SF #n this report cannot reproduce (measured 2026-12-06: on 2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23, 29 of 34 legal moves are mated in 1, and Rxc6 ranked 11/34 cold at depth 12 but 33/34 at depth 10). A mated line is never played while a line that is not mated exists — the same rule the legacy path has always applied — so those rows carry 0 % and no leak or blindness can reach them.`]
       : []),
     `Survivors are renormalised into the play pool, then drawn at temperature T ${temperature.toFixed(2)} (randomness ${Math.round(input.randomness ?? 55)}). Lower T sharpens toward the model's favourite; higher T flattens it.`,
     'Score families are w · x over this position\'s own features: the number next to each family is how much that family moved the candidate up (+) or down (−).',
@@ -455,6 +473,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       withinFloor,
       gated,
       blunderGated,
+      mateGated,
       leaked,
       blind,
       floor: plan.config.floor,
