@@ -32,8 +32,10 @@ Scratch diagnostics live in the gitignored `test-artifacts/`: `endgame-probe.ts`
 counts and root score spreads), `builder-check.mjs` (quality sliders + ply labels), `v2-probe.ts` (trains a
 BinProp v2 model against real Stockfish under Node and prints agreement / CV / gate / severity numbers),
 `builder-v2.mjs` (Playwright: build, report, save, library), `seed-v2-backup.ts` (writes a workspace backup
-with a frozen v2 bot + a legacy bot) and `polish-check.mjs` (Playwright: library routing, the v2 book
-section, the position inspector on the 28.Qxh5 FEN, and the game review's Copy FEN / `f`).
+with a frozen v2 bot + a legacy bot), `polish-check.mjs` (Playwright: library routing, the v2 book
+section, the position inspector on the 28.Qxh5 FEN, and the game review's Copy FEN / `f`) and
+`qxb7-check.mjs` + `qxb7-game.pgn` (replays a reported game, locates an inspected FEN and prints the
+Stockfish MultiPV table for it).
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.

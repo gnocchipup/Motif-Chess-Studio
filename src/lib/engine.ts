@@ -252,8 +252,9 @@ export class BrowserEngine {
   }
 
   async search(fen: string, depth: number, multipv: number, maxTimeMs: number): Promise<string[]> {
+    this.reclaimStale();
     await this.start();
-    if (!this.worker || this.request) throw new Error('Stockfish is busy.');
+    if (!this.worker) throw new Error('Stockfish is not available.');
     return new Promise<string[]>((resolve, reject) => {
       const duration = Math.max(150, Math.round(maxTimeMs));
       const timeout = window.setTimeout(() => {
@@ -279,8 +280,9 @@ export class BrowserEngine {
     fen: string, depth: number, multipv: number, maxTimeMs: number,
     options: { wantPv?: boolean; trajDepths?: number[] } = {},
   ): Promise<ScoredSearchResult> {
+    this.reclaimStale();
     await this.start();
-    if (!this.worker || this.request) throw new Error('Stockfish is busy.');
+    if (!this.worker) throw new Error('Stockfish is not available.');
     return new Promise<ScoredSearchResult>((resolve, reject) => {
       const duration = Math.max(150, Math.round(maxTimeMs));
       const timeout = window.setTimeout(() => {
@@ -324,6 +326,32 @@ export class BrowserEngine {
     this.worker = null;
     this.ready = null;
     this.generation += 1;
+  }
+
+  /**
+   * Drop a search nobody is waiting for any more, before the next one starts.
+   *
+   * A caller that stopped waiting (a game that was paused or stopped, a rank pass whose own deadline won)
+   * leaves its request alive until the worker emits `bestmove`; the worker is then shared again — by the
+   * next game in the pool, or by the same bot's next move. That request used to make `searchScored` throw
+   * "Stockfish is busy.", which a v2 bot swallows as "no model this move" and a v1 bot swallows as "no
+   * ranking": the move is then chosen score-blind, which is how a piece can be left hanging.
+   *
+   * The stale request is resolved with an **empty** result (never rejected: the abandoned caller may hold a
+   * bare `.then`), and the worker is terminated so its late `bestmove` can never resolve the *new* search —
+   * engine stdout carries no request id, so restarting is the only safe way to guarantee that.
+   */
+  private reclaimStale(): void {
+    const stale = this.request;
+    if (!stale) return;
+    window.clearTimeout(stale.timeout);
+    this.request = null;
+    if (stale.resolveScored) stale.resolveScored({ best: null, lines: [], complete: false });
+    else stale.resolve([]);
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = null;
+    this.setStatus('idle');
   }
 
   /** Abort only an in-flight search; an idle, loaded engine is kept warm. */

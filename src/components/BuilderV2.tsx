@@ -463,6 +463,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         id: asNew ? crypto.randomUUID() : draft.id,
         createdAt: asNew ? new Date().toISOString() : draft.createdAt,
         updatedAt: new Date().toISOString(),
+        // A workshop that holds a model must save it *as the policy*: a profile can carry a valid model with the
+        // flag missing, and then its card and inspector would say "model v2" while it played the old pipeline.
+        tuning: { ...draft.tuning, ...(draft.modelV2 ? { policy: 'v2' as const } : {}) },
         ...(asNew ? { rating: 1500, games_played: 0 } : {}),
       };
       // The opening book covers the moves the model never saw, so the two cannot overlap or leave a gap.
@@ -779,7 +782,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                       <div><strong>T {inspection.summary.temperature.toFixed(2)}</strong><span>Temperature</span></div>
                     </div>
                     <p className="inspect-favourite">
-                      Play pool: {inspection.candidates.filter((candidate) => candidate.kept).map((candidate) => `${candidate.san} ${pct(candidate.playWeight)}`).join(' · ') || 'empty'}
+                      Play pool (d{inspection.summary.engineDepth} × {inspection.summary.engineLines} lines): {inspection.candidates.filter((candidate) => candidate.kept).map((candidate) => `${candidate.san} ${pct(candidate.playWeight)}`).join(' · ') || 'empty'}
                     </p>
                     <div className="inspect-rows">
                       {inspection.candidates.map((candidate) => (
@@ -811,6 +814,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
               </p>
             </div>
           ) : <p className="side-empty">No model yet. Load games and build one.</p>}
+          {model && draft.tuning.policy !== 'v2' && (
+            <p className="side-empty">This profile carries a model but its policy flag is missing, so it would play the original pipeline. Saving it from here sets the flag.</p>
+          )}
           <div className="side-separator" />
           <div className="builder-aside-note">
             <Sparkles size={19} />

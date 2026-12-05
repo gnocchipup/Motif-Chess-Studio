@@ -260,7 +260,7 @@ export function useTournamentRunner(deps: Deps) {
               await runBotPairing(pairing, engine);
               recentPairs.unshift([pairing.white, pairing.black].sort().join('|'));
               recentPairs.splice(24);
-            } finally { pool.release(engine); }
+            } finally { engine.stop?.(); pool.release(engine); }
           }
         };
         await Promise.all(Array.from({ length: concurrency }, lane));

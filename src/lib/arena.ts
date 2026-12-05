@@ -142,7 +142,10 @@ export async function runJobs<T>(
       const index = next++;
       if (index >= jobs.length) return;
       const engine = await pool.acquire();
-      try { await work(jobs[index], engine); } finally { pool.release(engine); }
+      // A game that was stopped can leave its last search in flight; end it before the worker is handed on, so
+      // the next lane is not the one that pays for it (and a v2 bot never loses its model to a stale search).
+      // Optional call: the test doubles pass a bare object as an engine.
+      try { await work(jobs[index], engine); } finally { engine.stop?.(); pool.release(engine); }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, jobs.length)) }, lane));
@@ -264,7 +267,12 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
         });
         chosen = decision.move;
         source = decision.source;
-        tacticalNote = decision.tactical?.summaryNote ?? decision.model?.note;
+        // A v2 bot that had to fall back says so in the move's note: the builder's inspector reports what the
+        // model *would* play, so a silent fallback would look like the inspector being wrong.
+        tacticalNote = [
+          decision.tactical?.summaryNote ?? decision.model?.note,
+          decision.fallback ? `model v2 fell back: ${decision.fallback}` : '',
+        ].filter(Boolean).join(' · ') || undefined;
         used = decision.source === 'book' ? Math.round(350 + Math.random() * 900) : target;
       } else {
         const target = thinkTimeMs(features, clocks[side], movesLeft, SF_TUNING, moves.length);

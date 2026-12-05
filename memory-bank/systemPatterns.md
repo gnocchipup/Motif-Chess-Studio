@@ -164,6 +164,14 @@ memory-bank/              # this documentation
   survivors) → `sampleIndex` at `T = 0.5 + 1.5·randomness/100`. Note format:
   `model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`. `gateConfigFor` resolves slider-vs-model defaults, and
   the inspector reuses both helpers so a report cannot describe a pipeline the bot does not run.
+- **A fallback is never silent.** `decideBotMove` retries the v2 pass once at half budget (a shared engine worker can
+  be reclaimed by `BrowserEngine` mid-flight) and, if it still cannot decide, records `BotDecision.fallback`; the
+  runner and live play put that in the move note as `model v2 fell back: …`. A v2 bot that plays the v1 path must be
+  visible as such, because the inspector reports what the **model** would play.
+- **One search owns the worker.** `BrowserEngine` never throws `'Stockfish is busy.'`: a request nobody is waiting
+  for is resolved empty and its worker is terminated before the next search starts (`reclaimStale`), so a game that
+  was paused/stopped cannot poison the next move (or the next game on that pool lane); `runJobs` also calls
+  `engine.stop?.()` before releasing the worker.
 - **Persistence.** `normalizeV2Model` rejects anything it cannot trust (wrong vector length for its motif list,
   non-finite weights, out-of-range gate) and `normalizeBot` then drops `policy`, so a damaged model degrades to the
   original pipeline instead of playing garbage.
@@ -309,6 +317,9 @@ wall-clock cap, because on the clock at 1× a 3+2 game legitimately runs for min
 
 ## Recurring patterns
 
+- **A degraded path must say so.** When a policy cannot run (v2 without a decidable pass, an engine that cannot be
+  reached), the decision records why (`BotDecision.fallback`) and the move note carries it. Silent degradation is
+  how "the inspector says Qxb7, the game played b5" becomes unexplainable.
 - **Library → workshop routing.** `App.openBotInBuilder` sends a bot with `tuning.policy === 'v2'` and a valid
   `modelV2` into `Bot builder v2` (via `builderV2BotId`; the component is keyed by bot id so another bot remounts into
   a fresh draft) and every other bot into the v1 builder. The v2 nav item calls `startNewModelBot`, which is a blank

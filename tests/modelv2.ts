@@ -419,6 +419,7 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const first = await decideBotMove(new Chess(), bot, undefined, fakeEngine as never, 200, null, { deterministic: true });
   assert.ok(first.model, 'the v2 policy explains its move');
   assert.equal(first.tactical, undefined, 'v2 runs no tactical search');
+  assert.equal(first.fallback, undefined, 'a healthy v2 decision records no fallback');
   assert.ok(first.model!.kept.includes(first.model!.chosenIndex), 'the move came from the gate-surviving pool');
   assert.ok(first.model!.gate.removed >= 1, 'the gate removed the piece-losing move');
   assert.ok(!first.model!.kept.includes(2), 'a2a3 (-40 win%) is unreachable at floor 20');
@@ -428,11 +429,19 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const second = await decideBotMove(new Chess(), bot, undefined, fakeEngine as never, 200, null, { deterministic: true });
   assert.equal(uci(second.move), uci(first.move), 'a deterministic v2 decision is reproducible');
 
-  // A failing engine must degrade to the legacy path, never to an illegal or missing move.
+  // A failing engine must degrade to the legacy path, never to an illegal or missing move — and it must say
+  // why, because a silent fallback makes the builder's inspector (which reports the model) look wrong.
   const brokenEngine = { searchScored: async () => { throw new Error('engine exploded'); } };
   const fallback = await decideBotMove(new Chess(), bot, undefined, brokenEngine as never, 400, null, {});
   assert.ok(fallback.move, 'a broken engine still produces a move through the legacy path');
   assert.equal(fallback.model, undefined);
+  assert.match(fallback.fallback ?? '', /engine exploded/);
+
+  // A model that picks a move the board does not have is also a recorded fallback, not a silent one.
+  const illegalEngine = { searchScored: async () => ({ best: 'e2e4', lines: [{ uci: 'a7a8', rank: 0, whiteCp: 0, whiteMate: null, pv: ['a7a8'] }], complete: true }) };
+  const illegal = await decideBotMove(new Chess(), bot, undefined, illegalEngine as never, 400, null, {});
+  assert.equal(illegal.model, undefined);
+  assert.match(illegal.fallback ?? '', /not legal here/);
 
   // ---- persistence -----------------------------------------------------------------------------
   const saved = normalizeBot(bot);
@@ -480,6 +489,9 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   });
   assert.equal(inspection.summary.n, 3);
   assert.equal(inspection.summary.floor, 20, 'the floor comes from the model');
+  assert.equal(inspection.summary.engineLines, 3, 'the report says how many engine lines it saw');
+  assert.equal(inspection.summary.engineDepth, 12, 'and how deep they were');
+  assert.match(inspection.notes[0], /Book moves never reach the model/, 'the report states its own scope');
   assert.equal(inspection.candidates[2].verdict, 'gated', 'a move past the floor is blunder gated');
   assert.equal(inspection.candidates[2].playWeight, 0, 'and carries no play weight');
   assert.ok(inspection.candidates[2].loss > 20);

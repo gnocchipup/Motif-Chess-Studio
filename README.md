@@ -110,7 +110,9 @@ bot falls back to the original motif path rather than pretending to have a model
 - a **score-family breakdown** (`engine evaluation`, `move type`, `motifs after the move`, `motifs at the end of the PV`, `phase shift`, `mate progress`) showing how much each family pushed that candidate up or down, and
 - a summary of how the final weights were produced: how many candidates were inside the floor, how many the gate removed, the leak and blindness settings, any repetition discount, and the temperature.
 
-The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled.
+The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled. The report also states its own limits: it lists the engine pass it ran (`d12 × 10 lines`), it **never sees book moves** (a book move is played without the model), and it has **no game history**, so the repetition prior is off — a move the game discounted for repeating is not discounted here.
+
+**When the game disagrees with the inspector**, hover the move in the game review. The tooltip names the path that produced it: `book` means an opening-book move (the model is not consulted), `model v2 · …` means the model really chose it, and a note containing **`model v2 fell back: …`** means the model could not run for that move (for example Stockfish was busy after a paused game) and the bot played the original motif pipeline instead — that path has no engine grading, so it can be far worse than anything the inspector shows. The reason is stored with the game, printed to the console, and survives a reload.
 
 **Library routing.** A bot saved by Bot builder v2 belongs in Bot builder v2: clicking it in **Bot library** opens that workshop with its frozen model, motif order and gate loaded (`model v2` is printed on the card). Bots without a v2 model still open in the original builder. The **Bot builder v2** nav item always starts a fresh, model-less workshop.
 

@@ -66,6 +66,13 @@ const SAMPLE_MODE_SUBJECT: Record<SampleMode, string> = {
 type Notice = { message: string; error?: boolean };
 type PickerWindow = Window & { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> };
 
+/**
+ * A bot only *plays* the v2 policy when the flag and a validated model are both present (`normalizeBot` keeps
+ * the model even when the flag is missing). Routing, the library chip and the builder must all agree with
+ * that rule, or a bot can look like a v2 bot in the UI while playing the original pipeline.
+ */
+const isV2Bot = (bot: BotProfile) => bot.tuning.policy === 'v2' && !!bot.modelV2;
+
 const NAV: { id: View; label: string; icon: typeof Swords }[] = [
   { id: 'play', label: 'Play a game', icon: Swords },
   { id: 'study', label: 'PGN / FEN study', icon: FlaskConical },
@@ -720,7 +727,10 @@ export default function App() {
         });
         if (!decision.engineOk && !cancelled) showNotice('Engine unavailable. Playing via selective tactical search and motifs.', true);
         chosen = decision.move;
-        tacticalNote = decision.tactical?.summaryNote ?? decision.model?.note;
+        tacticalNote = [
+          decision.tactical?.summaryNote ?? decision.model?.note,
+          decision.fallback ? `model v2 fell back: ${decision.fallback}` : '',
+        ].filter(Boolean).join(' · ') || undefined;
       } catch { return; }
       if (cancelled || token !== gameTokenRef.current || stateRef.current !== 'playing' || board.fen() !== fen) return;
       setThinking('Choosing a plan');
@@ -974,7 +984,7 @@ export default function App() {
    * on the component makes a different bot remount into a fresh draft.
    */
   function openBotInBuilder(bot: BotProfile) {
-    if (bot.tuning.policy === 'v2' && bot.modelV2) { setBuilderV2BotId(bot.id); setView('builder2'); return; }
+    if (isV2Bot(bot)) { setBuilderV2BotId(bot.id); setView('builder2'); return; }
     selectDraft(bot);
     setView('builder');
   }
@@ -1730,14 +1740,14 @@ export default function App() {
                 </div>
                 <div className="bot-card-grid">
                   {libraryBots.map((bot, index) => (
-                    <button type="button" className="bot-card" key={bot.id} onClick={() => openBotInBuilder(bot)} title={`Edit ${bot.name || 'this bot'} in ${bot.modelV2 ? 'Bot builder v2' : 'the bot builder'}`}>
+                    <button type="button" className="bot-card" key={bot.id} onClick={() => openBotInBuilder(bot)} title={`Edit ${bot.name || 'this bot'} in ${isV2Bot(bot) ? 'Bot builder v2' : 'the bot builder'}`}>
                       <div className="bot-card-head">
                         <span className={`bot-monogram tone-${index % 3}`}>{bot.name.charAt(0) || '?'}</span>
                         <div className="bot-card-id"><strong>{bot.name || 'Untitled bot'}</strong><small>{botUsername(bot)}</small></div>
                         <ChevronRight size={18} />
                       </div>
                       <p className="bot-card-desc">{bot.description || 'No description yet.'}</p>
-                      <div className="bot-card-stats"><span>Elo {Math.round(bot.rating)}</span><span>{bot.games_played} {bot.games_played === 1 ? 'game' : 'games'}</span>{bot.modelV2 && <span className="measured">model v2</span>}{bot.quality && <span className="measured">measured</span>}</div>
+                      <div className="bot-card-stats"><span>Elo {Math.round(bot.rating)}</span><span>{bot.games_played} {bot.games_played === 1 ? 'game' : 'games'}</span>{isV2Bot(bot) && <span className="measured">model v2</span>}{bot.quality && <span className="measured">measured</span>}</div>
                     </button>
                   ))}
                   {!libraryBots.length && (

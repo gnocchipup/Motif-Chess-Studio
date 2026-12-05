@@ -95,6 +95,9 @@ export type V2Inspection = {
     temperature: number;
     repeatDiscount: number;
     repeatCount: number;
+    /** Deepest line the engine reported, and how many MultiPV lines it produced. */
+    engineDepth: number;
+    engineLines: number;
   };
   /** Plain-language account of how the final weights were produced. */
   notes: string[];
@@ -260,7 +263,11 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const leaked = candidates.filter((candidate) => candidate.verdict === 'leak').length;
   const blind = candidates.filter((candidate) => candidate.verdict === 'blind').length;
   const gated = candidates.length - plan.gate.kept.length;
+  const engineLines = input.cands.filter((cand) => cand.rank > 0).length;
+  const engineDepth = Math.max(0, ...input.cands.map((cand) => cand.depth));
+  const extras = input.cands.length - engineLines;
   const notes = [
+    `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
     `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out.`,
     `The gate removes anything that gives up more than ${plan.config.floor}% win, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — no blindness data)'}.`,
     ...(plan.repetitions.length
@@ -288,6 +295,8 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       temperature,
       repeatDiscount: plan.repeatFactor,
       repeatCount: plan.repetitions.length,
+      engineDepth,
+      engineLines,
     },
     notes,
   };

@@ -59,6 +59,8 @@
 | Playwright `test-artifacts/builder-v2.mjs` | pass — builder v2 → PGN + 12 positions / skip 1 → real depth-12 build → report (3 severity rows) → save → bot appears in the library |
 | Playwright `test-artifacts/v2-live-play.mjs` | pass — save a v2 bot, play it as Black: book move 1, then the model answers `1…e5 2.Nf3`-style with `clock 10:10 / spent 0.7 s / motif / model v2 · 91% · SF #1 · gate 5` (this is the only check that exercises `BrowserEngine.searchScored` with PV + trajectory) |
 | Playwright `test-artifacts/polish-check.mjs` | pass — backup-seeded v2 + legacy bots: v2 card → Bot builder v2 (`model v2` chip) and legacy card → v1 builder; the v2 book section has attach/upload/generate; the inspector on the 28.Qxh5 FEN returns 10 candidates / 9 gated / 50 pills / 4 notes with `Qxh5` the favourite; Copy FEN + flip work in both the inspector and a 200 ms tournament's review (`f`) |
+| `test-artifacts/qxb7-check.mjs` (scratch) | measured — the reported FEN is ply 50 of the reported PGN (right after `25.Bxb7`); Stockfish 19 MultiPV 10 at d13–14: `Qxb7 +1.95`, every alternative `−3.2 … −4.4`, so no engine-scored path can play `25…b5` (the game's move came from the v1 fallback that the `reclaimStale` + `fallback` fixes now prevent and report) |
+| Playwright `tests/arena.mjs` (after the engine changes) | pass — real 2-bot tournaments with real Stockfish workers, ratings persist across a reload, saving keeps Elo, backup round-trip, no page errors |
 | `tests/layout.mjs` | still fails on this machine at the **pre-existing** Storage-overflow assertion (`1013 > 900 px`, it was `987 > 900` before this work). Measured separately: the sidebar's nav ends at 486 px in a 768 px viewport and the page fits exactly (`768/768`, `900/900`), so the extra nav row does not cut anything off |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
@@ -335,6 +337,22 @@ trajectory options (the builder uses `PostGameAnalyzer` instead), so both engine
     library → v2 builder, book section present, inspector on the 28.Qxh5 FEN reports 10 candidates / 9 gated / 50
     pills / 4 notes with `Qxh5` the favourite, Copy FEN + flip, then a 200 ms tournament whose review flips with `f`
     and copies its FEN). All unit suites and `vite build` pass.
+
+26. **The 25…b5 report: a silent fallback, fixed (2026-12-06, later).** A v2 bot played `25…b5` in a position where
+    the inspector — and Stockfish 19 (`+1.95` for `Qxb7`, `−3.2 … −4.4` for everything else) — says `Qxb7` is the
+    only playable move. The inspected FEN was confirmed to be ply 50 (right after `25.Bxb7`), so the question was
+    why the model's 100 % pick was not played. Root cause: `BrowserEngine` threw `'Stockfish is busy.'` whenever a
+    request was still in flight, which happens when a game is paused/stopped (the request lives until `bestmove`)
+    and the pool hands that worker to the next lane; `bot.ts` swallowed the v2 failure, the v1 path ran on the same
+    poisoned engine, its scored pass failed too, and the move was chosen **score-blind**. Fixes: `reclaimStale()` in
+    `engine.ts` (resolve the abandoned request empty, then restart the worker — never throw, never reject, so there
+    is no unhandled promise and no stale `bestmove` can resolve the new search), `engine.stop?.()` before
+    `pool.release(engine)`, a recorded `BotDecision.fallback` (plus one retry at half budget) that the move note
+    prints as `model v2 fell back: …`, `isV2Bot()` (flag **and** model) for routing/chip/tooltip, `policy: 'v2'`
+    forced when the workshop saves a model, and an inspector that reports its pass shape (`d12 × 10 lines`) plus both
+    scope limits (book moves never reach the model; no game history ⇒ no repetition prior). Verified with
+    `test-artifacts/qxb7-check.mjs` (PGN replay + Stockfish MultiPV), the new `fallback` assertions in
+    `tests/modelv2.ts`, `tests/arena.mjs` and `test-artifacts/polish-check.mjs`.
 
 **Known, pre-existing:** `tests/layout.mjs`'s Storage-overflow assertion still fails on this machine
 (`1013 > 900 px`; it measured `987 > 900` before this work). The new nav row is not the cause — the sidebar's

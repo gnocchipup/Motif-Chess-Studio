@@ -1,6 +1,55 @@
 # Active Context
 
-## Current focus (2026-12-06, troubleshooting pass: inspector, v2 books, routing, review shortcuts)
+## Current focus (2026-12-06, later — the 25…b5 report: a silent v2 fallback)
+
+**The report.** Position `4r1k1/1B1q2p1/pp3rPp/4bp2/2Pp4/3P4/PPN5/R1BQ1RK1 b - - 0 25` (game
+`mbot_hikaru_v2` vs `mbot_gnocchipup`, 1-0): the builder's inspector said **Qxb7 at 100%**, but the game played
+**25…b5**. `test-artifacts/qxb7-check.mjs` replayed the PGN: that FEN is **ply 50, i.e. right after 25.Bxb7**, so
+25…b5 is the move to explain. Stockfish 19 (MultiPV 10, d13–14) says **Qxb7 +1.95** for Black and **−3.2 … −4.4
+for every other move** — recapturing the piece is the only acceptable move. **No path that can see the engine can
+play b5**, so the move came from a path that could not: (a) a book move, (b) a *silent* v2 → v1 fallback with a
+dead/poisoned engine (v1 without scores plays a piece-down pawn push happily), or (c) a profile that is not the
+inspected one.
+
+**Root cause found in the code.** `BrowserEngine.searchScored`/`search` threw **`'Stockfish is busy.'`** whenever a
+request was still in flight. A game that is paused/stopped (or a rank pass whose deadline won) leaves its request
+alive — `stop()` only posts `stop`; the request clears on the worker's `bestmove` — and `pool.release()` handed
+that worker straight to the next lane. The v2 pass then threw, `bot.ts` swallowed it (`catch { /* fall through */ }`),
+the v1 path ran on the same poisoned engine, its scored pass failed too, and the move was chosen **score-blind**.
+That is the only way `b5` becomes playable, and it is invisible: the review note is whatever v1 wrote.
+
+**The fixes (all additive, all measured).**
+- `engine.ts`: **`reclaimStale()`** runs before every search instead of the `'busy'` throw. It resolves the
+  abandoned request with an **empty** result (never rejects — a caller that walked away holds a bare `.then`, so a
+  rejection would be an unhandled one) and then **terminates the worker**, because engine stdout carries no request
+  id and a late `bestmove` would otherwise resolve the *new* search. A fresh worker is spawned by the next `start()`.
+- `arena.ts` / `useRunners.ts`: `engine.stop?.()` before `pool.release(engine)` (optional call: test doubles pass a
+  bare `{}` as an engine).
+- `bot.ts`: **`BotDecision.fallback`** — the reason the v2 policy did not decide — plus **one retry at half the
+  budget** (the reclaimed worker nearly always succeeds, and half the budget means a hiccup cannot double the think
+  time), and a `console.info` with the reason (`info`, not `warn`: the suites deliberately exercise this path and a
+  stderr line makes them look failed). `arena.ts` and `App.tsx` append `model v2 fell back: …` to the move note, so
+  the game review explains itself after a reload.
+- `App.tsx`: **`isV2Bot(bot)`** = `tuning.policy === 'v2'` **and** a validated `modelV2`, used by library routing,
+  the card chip and the tooltip. `normalizeBot` keeps a model even when the flag is missing, so a profile could
+  otherwise *look* v2 while playing v1.
+- `BuilderV2.save()` forces `policy: 'v2'` when a model is present, and the aside warns when a loaded profile has a
+  model but no flag.
+- Inspector: reports the pass shape (`d12 × 10 lines` in the play-pool line) and its notes now state both scope
+  limits — **book moves never reach the model**, and the report has **no game history**, so the repetition prior is
+  off.
+
+**What to tell a future report of this shape.** Hover the move in the game review: `book` ⇒ the book played it;
+`model v2 · …` ⇒ the model really chose it (then compare the inspector, which is what the model wanted); a tactical
+note or `model v2 fell back: …` ⇒ the model did **not** decide that move, and the note now says why.
+
+Tests: `tests/modelv2.ts` asserts a healthy v2 decision records no `fallback`, and that a thrown engine
+(`engine exploded`) and an illegal model choice (`a7a8`) each record one; it also checks the inspector's
+`engineDepth` / `engineLines` and its scope note. Verified: `tsc --noEmit`, `vite build` (3 814.65 kB),
+`modelv2`, `smoke`, `quality`, `features2`, `tests/arena.mjs` (real tournament + Elo + backup) and
+`test-artifacts/polish-check.mjs` all pass.
+
+## Earlier focus (2026-12-06, troubleshooting pass: inspector, v2 books, routing, review shortcuts)
 
 The user's brief: *"make it easier to troubleshoot unwanted bot behaviour"*. Four changes, all additive:
 

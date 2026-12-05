@@ -32,6 +32,12 @@ export type BotDecision = {
    * that wants to explain a move must read `model.note` when `tactical` is absent.
    */
   model?: V2Decision;
+  /**
+   * Why a v2 bot did **not** use its model on this move and played the motif path instead. Recorded so the
+   * game review can say it: without this, a silent fallback makes the builder's inspector look wrong (it
+   * reports what the model *would* play, while the game played something a score-blind path chose).
+   */
+  fallback?: string;
 };
 
 export type DecideOptions = {
@@ -122,33 +128,52 @@ export async function decideBotMove(
   const total = Math.max(0, Math.min(Number.isFinite(searchMs) ? searchMs : 0, remaining - 35));
 
   // BinProp v2: the model *is* the policy. There is no tactical search on this path, so the whole move
-  // budget goes into the ranked engine pass. Any failure (no engine, a cancelled worker, a malformed
-  // model) falls through to the legacy path below instead of producing no move.
+  // budget goes into the ranked engine pass. Any failure (no engine, a cancelled worker, a malformed model)
+  // falls through to the legacy path below instead of producing no move — and the reason is recorded, because
+  // a silent fallback is invisible exactly when someone is trying to explain a bad move.
+  let v2Fallback: string | undefined;
   if (bot.tuning.policy === 'v2' && bot.modelV2 && engine) {
-    try {
-      const model = await decideV2Move({
-        fen: board.fen(),
-        color: board.turn(),
-        model: bot.modelV2,
-        engine,
-        budgetMs: Math.max(150, total),
-        remainingClockMs: options.remainingClockMs,
-        positions: positionKeys(board),
-        randomness: bot.tuning.randomness,
-        leakPercent: bot.tuning.modelLeak,
-        blunderLevelPercent: bot.tuning.modelBlunderLevel,
-        repeatPenaltyPercent: bot.tuning.modelRepeatPenalty,
-        floor: bot.tuning.modelFloor,
-        deterministic: options.deterministic,
-        shouldAbort: options.shouldAbort,
-        onActivity: options.onActivity,
-      });
-      const chosen = legal.find((move) => uci(move) === model.uci);
-      if (chosen) return { move: chosen, source: 'motif', engineOk: true, model };
-    } catch (error) {
-      if (error instanceof Error && error.message === 'Search cancelled.') throw error;
-      // Engine unavailable or the pass failed: play the legacy way rather than not at all.
+    /**
+     * One v2 attempt. A shared engine worker can be left holding a search by a game that was stopped, and the
+     * first pass then comes back empty (`BrowserEngine` reclaims the worker), so a failure is retried once —
+     * at half the budget, so a hiccup can never double the think time.
+     */
+    const attemptV2 = async (budgetMs: number): Promise<V2Decision | string> => {
+      try {
+        return await decideV2Move({
+          fen: board.fen(),
+          color: board.turn(),
+          model: bot.modelV2!,
+          engine,
+          budgetMs,
+          remainingClockMs: options.remainingClockMs,
+          positions: positionKeys(board),
+          randomness: bot.tuning.randomness,
+          leakPercent: bot.tuning.modelLeak,
+          blunderLevelPercent: bot.tuning.modelBlunderLevel,
+          repeatPenaltyPercent: bot.tuning.modelRepeatPenalty,
+          floor: bot.tuning.modelFloor,
+          deterministic: options.deterministic,
+          shouldAbort: options.shouldAbort,
+          onActivity: options.onActivity,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Search cancelled.') throw error;
+        return error instanceof Error ? error.message : 'the engine pass failed';
+      }
+    };
+    let outcome = await attemptV2(Math.max(150, total));
+    if (typeof outcome === 'string') outcome = await attemptV2(Math.max(150, total * 0.5));
+    if (typeof outcome === 'string') {
+      v2Fallback = outcome;
+    } else {
+      const chosen = legal.find((move) => uci(move) === outcome.uci);
+      if (chosen) return { move: chosen, source: 'motif', engineOk: true, model: outcome };
+      v2Fallback = `the model chose ${outcome.uci}, which is not legal here`;
     }
+    // `console.info` (not `warn`): a suite that deliberately exercises the fallback must not make the process
+    // look failed, while a real game still logs the reason next to the move that shows it.
+    console.info(`Bot builder v2 fell back to the motif path for ${bot.name || 'a bot'}: ${v2Fallback}`);
   }
   const deep = (bot.tuning.tacticalDepth ?? DEFAULT_TUNING.tacticalDepth) >= 6;
   // The pass is scored now, so it is worth more than a rank list and gets a bigger slice of the clock.
@@ -221,5 +246,8 @@ export async function decideBotMove(
   );
   if (options.shouldAbort?.()) throw new Error('Search cancelled.');
 
-  return { move: tactical.chosen, source: 'motif', engineOk, tactical };
+  return {
+    move: tactical.chosen, source: 'motif', engineOk, tactical,
+    ...(v2Fallback ? { fallback: v2Fallback } : {}),
+  };
 }
