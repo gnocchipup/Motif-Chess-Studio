@@ -18,7 +18,7 @@ import { buildRows } from './features';
 import { layoutOfModel } from './fit';
 import { applyGate } from './gate';
 import { phaseLabel, phaseValue, type Layout } from './layout';
-import { materialError, materialLabel, materialProfile, type MaterialProfile } from './material';
+import { applyMaterialDebt, materialError, materialLabel, materialProfile, type MaterialProfile } from './material';
 import { gateConfigFor, missSourceFor, planV2Candidates } from './play';
 import { analyseCandidates, trajectoryDepthsFor, type Analyser } from './pipeline';
 import { normalizeSubset, temperatureOf, temperedSubset } from './sampling';
@@ -65,7 +65,14 @@ export type V2CandidateMaterial = {
   end: number;
   /** Plies walked: 4 / 8 / 12 capture points are only as deep as the engine's line. */
   endPly: number;
-  /** How much material the line ends down by, in pawns (0 when it is not worse than the root). */
+  /**
+   * Material the opponent's last move took from the mover, in pawns, when the deficit is measured from the
+   * pre-capture parity (0 otherwise — a FEN cannot record the last move, so a report only knows it if told).
+   */
+  debt: number;
+  /** The parity `deficit` is measured against, in pawns: `root` normally, `root + debt` after a capture. */
+  base: number;
+  /** How much material the line ends down by, in pawns (0 when it is not worse than its base). */
   deficit: number;
   /** Win% that deficit costs on the Lichess curve. */
   winLoss: number;
@@ -182,6 +189,11 @@ export type V2InspectInput = {
   materialGate4?: number;
   materialGate8?: number;
   materialGate12?: number;
+  /**
+   * Centipawns the opponent's last move took from the mover, when it was a capture. A FEN cannot record the last
+   * move, so paste-from-game inspections only know this when it is stated (`captureValue(piece)`).
+   */
+  materialDebt?: number;
   /** Which Stockfish answered, so the report can say what it is comparable with. */
   engineBuild?: 'lite' | 'full';
 };
@@ -278,6 +290,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     materialGate4: input.materialGate4,
     materialGate8: input.materialGate8,
     materialGate12: input.materialGate12,
+    materialDebt: input.materialDebt,
     rng: () => 1,
   });
   const losses = lossesFor(input.cands);
@@ -299,8 +312,12 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
   // The plan already walked the PVs when the material gate is on; with it off the report still shows the
   // material story, because "this line ends a pawn down" is worth seeing whether or not it gates anything.
-  const profiles: (MaterialProfile | null)[] = plan.material
-    ?? input.cands.map((cand) => materialProfile(input.fen, cand.pv, input.color));
+  // The same capture debt the bot was given is applied on both paths, so a report cannot describe a reference
+  // parity the live decision never used.
+  const profiles: (MaterialProfile | null)[] = applyMaterialDebt(
+    plan.material ?? input.cands.map((cand) => materialProfile(input.fen, cand.pv, input.color)),
+    input.materialDebt ?? 0,
+  );
   const gateRnd = mulberry32(REPORT_GATE_SEED);
   const played = new Array<number>(input.cands.length).fill(0);
   const keptDraws = new Array<number>(input.cands.length).fill(0);
@@ -340,6 +357,8 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       root: profile.root / 100,
       end: profile.end / 100,
       endPly: profile.endPly,
+      debt: profile.debt / 100,
+      base: profile.base / 100,
       deficit: profile.deficit / 100,
       winLoss: profile.winLoss,
       band: profile.band,
@@ -348,7 +367,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       label: materialLabel(profile),
     } : undefined;
     const materialNote = reading && profile
-      ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below the root at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these.`
+      ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below ${profile.debt > 0 ? 'the pre-capture parity' : 'the root'} at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these.`
       : '';
     const gateText = kept
       ? `inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}`
@@ -398,6 +417,10 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const materialErrors = candidates.filter((candidate) => candidate.material?.error).length;
   const materialGated = candidates.filter((candidate) => candidate.material?.error && !candidate.kept).length;
   const blunderGated = plan.gate.removed.filter((decision) => decision.reason !== 'material').length;
+  // A capture debt the gate actually used: the root parity is below the pre-capture one only when the best line
+  // won the material back, so this is exactly the case a reader would otherwise misread as "level at the root".
+  const bestProfile = profiles[0] ?? null;
+  const debtUsed = bestProfile && bestProfile.debt > 0 ? bestProfile : null;
   const engineLines = input.cands.filter((cand) => cand.rank > 0).length;
   const engineDepth = Math.max(0, ...input.cands.map((cand) => cand.depth));
   const extras = input.cands.length - engineLines;
@@ -414,6 +437,9 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     plan.config.material
       ? `Material banding is on (floor ${plan.config.material.floor}% win): a move that gives up at least that much win% *and* whose line ends down material is a material error — ${materialErrors} here — and each one is blocked on the chance of the band where the deficit first appears: ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked)` : ''}. The floor is compared with the move's own win% loss, not with what the material is worth. It does not wait for the blunder floor, the band is the only way such a move is played (blindness cannot rescue it), and the engine's first choice is always exempt. A line that dips and gives the material back before its end is not a material error.`
       : 'Material banding is off (Material error floor 0): every candidate is judged on win% alone.',
+    ...(debtUsed
+      ? [`The opponent's last move was a capture worth ${(debtUsed.debt / 100).toFixed(2)}, which a root parity of ${(debtUsed.root / 100).toFixed(2)} already excludes. The engine's best line wins it back by the end of its variation, so every deficit above is measured from the pre-capture parity ${(debtUsed.base / 100).toFixed(2)} instead: a move that does not win the material back is a material error. When even the best line cannot, the material is treated as gone and the reference stays at the root.`]
+      : []),
     `Survivors are renormalised into the play pool, then drawn at temperature T ${temperature.toFixed(2)} (randomness ${Math.round(input.randomness ?? 55)}). Lower T sharpens toward the model's favourite; higher T flattens it.`,
     'Score families are w · x over this position\'s own features: the number next to each family is how much that family moved the candidate up (+) or down (−).',
   ];

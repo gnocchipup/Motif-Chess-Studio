@@ -11,13 +11,14 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Chess } from 'chess.js';
-import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Sparkles, Upload } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Sparkles, Upload, X } from 'lucide-react';
 import { getEngineBuildPreference } from '../lib/engine';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { botUsername } from '../lib/identity';
 import type { SeverityStats } from '../lib/modelV2/calibration';
 import { fitV2Model, layoutOfModel, sampleV2Positions } from '../lib/modelV2/fit';
 import { inspectV2Position, type V2CandidateReport, type V2Inspection } from '../lib/modelV2/inspect';
+import { captureValue, pawnsLabel } from '../lib/modelV2/material';
 import { V2_CFG_ALL, type V2FeatureConfig } from '../lib/modelV2/layout';
 import { analysePosition, trajectoryDepthsFor, type Analyser } from '../lib/modelV2/pipeline';
 import { toModelLine } from '../lib/modelV2/play';
@@ -181,6 +182,67 @@ function BandSlider({ label, value, onChange }: { label: string; value: number; 
   );
 }
 
+/** The pieces the picker offers: a king can never be captured, so it is not a debt. */
+const CAPTURE_PIECES = ['p', 'n', 'b', 'r', 'q'] as const;
+type CapturePiece = (typeof CAPTURE_PIECES)[number];
+const PIECE_NAME: Record<CapturePiece, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
+
+/**
+ * "What did the opponent's last move take?" — the one thing a FEN cannot say, and the material gate needs it: the
+ * root parity is measured *after* their move, so a piece they have just captured is already gone and a line that
+ * never wins it back reads as level. The icons are the **mover's own** pieces for exactly that reason.
+ *
+ * Picking only stages the value (no engine pass on a click), so the caption says when the report below predates the
+ * pick — otherwise a click would look like it did nothing.
+ */
+function CapturedPicker({ color, value, staged, onChange }: {
+  color: 'w' | 'b';
+  value: string;
+  staged: boolean;
+  onChange: (piece: string) => void;
+}) {
+  const debt = captureValue(value);
+  return (
+    <div className="capture-picker">
+      <div className="capture-picker-head">
+        <span className="eyebrow">OPPONENT'S LAST MOVE</span>
+        <span className="capture-debt">{debt > 0 ? `debt ${pawnsLabel(debt)}` : 'not a capture'}</span>
+      </div>
+      <div className="capture-options" role="group" aria-label="The opponent's last move was a capture of">
+        <button
+          type="button"
+          className={`capture-option none ${value === '' ? 'active' : ''}`}
+          aria-pressed={value === ''}
+          aria-label="Just captured: nothing"
+          title="The opponent's last move was not a capture (or it is unknown)"
+          onClick={() => onChange('')}
+        ><X size={12} /></button>
+        {CAPTURE_PIECES.map((piece) => (
+          <button
+            key={piece}
+            type="button"
+            className={`capture-option ${value === piece ? 'active' : ''}`}
+            aria-pressed={value === piece}
+            aria-label={`Just captured: ${PIECE_NAME[piece]}`}
+            title={`The opponent's last move captured our ${PIECE_NAME[piece]} — every line is then measured from the parity before that capture, so a move that never wins it back is a material error`}
+            onClick={() => onChange(value === piece ? '' : piece)}
+          >
+            <img src={`${import.meta.env.BASE_URL}pieces/${color}${piece.toUpperCase()}.svg`} alt="" />
+          </button>
+        ))}
+      </div>
+      <p className={`field-caption capture-note ${staged ? 'stale' : ''}`}>
+        {staged
+          ? 'Picked — press Inspect to price it. The report below was run without it.'
+          : debt > 0
+            ? `The gate measures every line from the parity before that capture, and only when the engine's best line wins the material back.`
+            : 'A FEN cannot record the last move. If the opponent just captured, pick the piece — otherwise every line is measured from the root.'}
+      </p>
+    </div>
+  );
+}
+
+
 /** One learned-weight bar, using the same markup as the builder's motif list. */
 function WeightBar({ label, value, max }: { label: string; value: number; max: number }) {
   const width = Math.max(2, Math.min(100, (Math.abs(value) / Math.max(0.01, max)) * 100));
@@ -239,6 +301,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const [targetOnly, setTargetOnly] = useState(true);
   const [bookBusy, setBookBusy] = useState(false);
   const [inspectFen, setInspectFen] = useState(START_FEN);
+  const [inspectCapture, setInspectCapture] = useState('');
+  /** The capture debt the report on screen was actually built with — so a new pick can be shown as "not priced yet". */
+  const [inspectDebtUsed, setInspectDebtUsed] = useState(0);
   const [inspectFlip, setInspectFlip] = useState(false);
   const [inspectBusy, setInspectBusy] = useState(false);
   const [inspection, setInspection] = useState<V2Inspection | null>(null);
@@ -287,6 +352,8 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     setStage('');
     setInspection(null);
     setInspectFen(START_FEN);
+    setInspectCapture('');
+    setInspectDebtUsed(0);
   }
 
   /** Busy text plus the app-level flag that locks the engine switch while a build runs. */
@@ -490,6 +557,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     if (inspectBoard.isGameOver()) return notify('That position is already over — there is no move to weigh.', true);
     setInspectBusy(true);
     const analyzer = new PostGameAnalyzer();
+    // What the opponent's last move took, if the board's picker says it was a capture. Read once, and remembered, so
+    // the picker can tell the user when the report on screen no longer includes it.
+    const materialDebt = captureValue(inspectCapture);
     try {
       const fen = inspectBoard.fen();
       const result = await inspectV2Position({
@@ -505,6 +575,8 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         materialGate4,
         materialGate8,
         materialGate12,
+        // Without it a line that fails to win the piece back reads as level from a root that already excludes it.
+        materialDebt,
         // The same extra candidates the bot asks its engine for at play time, so the report is the pool the
         // bot really sees (10 MultiPV lines + up to `model.discover` discovered ones).
         discover: model.discover,
@@ -514,6 +586,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
       });
       setInspection(result);
       setInspectFen(fen);
+      setInspectDebtUsed(materialDebt);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not inspect that position.', true);
     } finally {
@@ -904,6 +977,15 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                     </p>
                   ) : null;
                 })()}
+                {/* The one thing a pasted FEN cannot say. Under the board, because it is about what just happened on it. */}
+                {inspectBoard && (
+                  <CapturedPicker
+                    color={inspectBoard.turn()}
+                    value={inspectCapture}
+                    staged={inspection !== null && captureValue(inspectCapture) !== inspectDebtUsed}
+                    onChange={setInspectCapture}
+                  />
+                )}
               </div>
               <div className="inspect-report">
                 {!inspection || !model ? (

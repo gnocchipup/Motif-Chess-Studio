@@ -1,5 +1,6 @@
 import { Chess, type Move } from 'chess.js';
 import type { BrowserEngine } from './engine';
+import { captureValue } from './modelV2/material';
 import { decideV2Move, type V2Decision } from './modelV2/play';
 import { bookMove } from './polyglot';
 import { blunderReach } from './selection';
@@ -144,6 +145,15 @@ export async function decideBotMove(
   const remaining = options.remainingClockMs ?? Infinity;
   const total = Math.max(0, Math.min(Number.isFinite(searchMs) ? searchMs : 0, remaining - 35));
 
+  /**
+   * What the opponent's last move took from us, when it was a capture. The root position is already down that
+   * material, so the material gate cannot see a line that fails to win it back: the debt is handed to the gate,
+   * which measures every line from the pre-capture parity once the engine's best line proves it is recoverable.
+   * `previous` is the last move of the game history; the colour test keeps a caller that hands us our own move
+   * (or a null) from inventing a debt.
+   */
+  const materialDebt = previous && previous.color !== board.turn() ? captureValue(previous.captured) : 0;
+
   // BinProp v2: the model *is* the policy. There is no tactical search on this path, so the whole move
   // budget goes into the ranked engine pass. Any failure (no engine, a cancelled worker, a malformed model)
   // falls through to the legacy path below instead of producing no move — and the reason is recorded, because
@@ -173,6 +183,7 @@ export async function decideBotMove(
           materialGate4: bot.tuning.modelMaterialGate4,
           materialGate8: bot.tuning.modelMaterialGate8,
           materialGate12: bot.tuning.modelMaterialGate12,
+          materialDebt,
           floor: bot.tuning.modelFloor,
           deterministic: options.deterministic,
           shouldAbort: options.shouldAbort,

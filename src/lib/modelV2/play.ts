@@ -14,7 +14,7 @@ import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
 import { applyGate, type GateConfig } from './gate';
-import { materialProfile, type MaterialProfile } from './material';
+import { materialProfile, applyMaterialDebt, type MaterialProfile } from './material';
 import { normalizeSubset, sampleIndex, temperatureOf } from './sampling';
 import type { V2Model } from './persisted';
 import type { V2Cand, V2EngineLine } from './types';
@@ -55,6 +55,12 @@ export type V2DecideInput = {
   materialGate4?: number;
   materialGate8?: number;
   materialGate12?: number;
+  /**
+   * Centipawns the opponent's last move took from the mover, when that move was a capture. The material gate
+   * then measures every line from the parity *before* that capture (see `applyMaterialDebt`), so a move that
+   * fails to win the piece back is a material error rather than an invisible one. 0 / absent = not a capture.
+   */
+  materialDebt?: number;
   floor?: number;
   deterministic?: boolean;
   rng?: () => number;
@@ -223,6 +229,8 @@ export type V2PlanInput = GateSliderInput & {
   remainingClockMs?: number;
   /** 0-100 slider: 0 = ignore repetitions, 100 = never repeat. */
   repeatPenaltyPercent?: number;
+  /** Centipawns the opponent's last move took from the mover (a capture), or 0/absent for none. */
+  materialDebt?: number;
   rng?: () => number;
 };
 
@@ -282,10 +290,12 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
 
   const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
   // Material is read from the engine's own PVs, once per decision: the gate then bands its block chance by the
-  // ply where the deficit first appears, and the inspector shows the same numbers the bot acted on.
-  const material = config.material
+  // ply where the deficit first appears, and the inspector shows the same numbers the bot acted on. The opponent's
+  // last capture is a debt the root parity cannot show, so it is re-paid here when the best line wins it back.
+  const rawMaterial = config.material
     ? input.cands.map((cand) => materialProfile(input.fen, cand.pv, input.color))
     : undefined;
+  const material = rawMaterial ? applyMaterialDebt(rawMaterial, input.materialDebt ?? 0) : undefined;
   const gate = applyGate(input.cands, config, missSourceFor(model, weighted, needBlindness), { clock: clockSeconds }, rng, material);
 
   return {
@@ -326,6 +336,7 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     materialGate4: input.materialGate4,
     materialGate8: input.materialGate8,
     materialGate12: input.materialGate12,
+    materialDebt: input.materialDebt,
     rng,
   });
   const { weighted, gate, repetitions, subset, repeatFactor } = plan;

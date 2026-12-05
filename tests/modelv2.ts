@@ -28,7 +28,7 @@ import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
 import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates } from '../src/lib/modelV2/inspect';
 import { createPlayAnalyser, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS } from '../src/lib/modelV2/play';
-import { bandFor, materialError, materialProfile, materialWinLoss, parityOfFen, type MaterialProfile } from '../src/lib/modelV2/material';
+import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, type MaterialProfile } from '../src/lib/modelV2/material';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
@@ -113,7 +113,7 @@ assert.equal(lossOf(0, 50), 0, 'a better-than-best score never counts as a loss'
   // Both gates share the same inclusive boundary: the floor is the most a move may give up.
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss }, {}, {}, mulberry32(1)).kept.length, 2, 'exactly at the floor is inside it');
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss - 0.01 }, {}, {}, mulberry32(1)).kept.length, 1, 'a hair worse and the floor gates it');
-  const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, deficit: 100, winLoss: 9.5, band: 4 as const };
+  const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, band: 4 as const };
   assert.equal(materialError(materialProfileAt, { floor: edgeLoss, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss), null, 'exactly at the floor is not a material error');
   assert.equal(materialError(materialProfileAt, { floor: edgeLoss - 0.01, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss)?.band, 4, 'a hair worse is');
 }
@@ -277,12 +277,60 @@ const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
 assert.equal(materialProfile(START_FEN, [], 'w'), null, 'an empty PV is never guessed at');
 assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI is never guessed at');
 {
+  // ---- the opponent's last capture is a debt, not a baseline -------------------------------------
+  // Equal material, then ...Bxc3 takes a knight: the root is now a piece down, so a line that never wins the
+  // piece back reads as *level* against that root. That is the hole this closes.
+  assert.equal(captureValue('b'), 300, 'a captured bishop is 3.00 of debt');
+  assert.equal(captureValue('Q'), 900, 'case never matters');
+  assert.equal(captureValue(undefined), 0, 'a non-capture owes nothing');
+  assert.equal(captureValue(null), 0);
+
+  const fen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
+  const recapture = materialProfile(fen, ['b2c3'], 'w')!;
+  const shuffle = materialProfile(fen, ['a1b1'], 'w')!;
+  assert.equal(recapture.root, -300, 'the root is a piece down: the opponent just took the knight on c3');
+  assert.equal(recapture.end, 0, 'and bxc3 wins it back at once');
+  assert.equal(recapture.deficit, 0, 'so the best line is not a material error');
+  assert.equal(recapture.debt, 0, 'no debt is applied until the decision says there was a capture');
+  assert.equal(shuffle.deficit, 0, 'and the shuffle that never recaptures reads as level too — the reported hole');
+  assert.equal(shuffle.band, null);
+  assert.equal(materialError(shuffle, { floor: 5, gate: bands }, 20), null, 'which is why the gate could not see it');
+
+  // With the debt, every line is measured from the pre-capture parity: the recapture is still level, the shuffle
+  // is a piece down and falls short at ply 1, so the earliest band owns it.
+  const [paidRecapture, paidShuffle] = applyMaterialDebt([recapture, shuffle], 300);
+  assert.equal(paidRecapture!.root, -300, 'root keeps reporting the true parity');
+  assert.equal(paidRecapture!.debt, 300);
+  assert.equal(paidRecapture!.base, 0, 'the reference moves to the parity before the capture');
+  assert.equal(paidRecapture!.deficit, 0, 'winning the material back is still not an error');
+  assert.equal(paidRecapture!.band, null);
+  assert.equal(paidShuffle!.deficit, 300, 'the line that does not win it back now ends a piece down');
+  assert.equal(paidShuffle!.band, 4, 'first below the pre-capture parity at ply 1 → band 4');
+  assert.equal(materialError(paidShuffle, { floor: 5, gate: bands }, 20)?.band, 4, 'so the band can block it');
+  assert.equal(materialError(paidShuffle, { floor: 5, gate: bands }, 4.9), null, 'still only past the material floor');
+  assert.match(materialLabel(paidShuffle!), /root −3\.00 · debt \+3\.00 → base 0\.00/, 'and the inspector line says why');
+
+  // The debt is only re-paid when the engine's own best line proves it is recoverable. Here nothing can win the
+  // bishop back, so the material is gone and moving the reference would blame every legal move for it.
+  const gone = [materialProfile('4k2r/p7/8/8/8/2b5/4K3/R7 w - - 0 1', ['a1b1'], 'w')!,
+    materialProfile('4k2r/p7/8/8/8/2b5/4K3/R7 w - - 0 1', ['a1a2'], 'w')!];
+  assert.equal(applyMaterialDebt(gone, 300), gone, 'unrecoverable material is not re-measured');
+  assert.equal(gone[0].debt, 0);
+  // Nothing is touched without a capture either — the very same array comes back.
+  const untouched = [recapture, shuffle];
+  assert.equal(applyMaterialDebt(untouched, 0), untouched, 'debt 0 leaves the profiles exactly as they were');
+  assert.equal(applyMaterialDebt([], 300).length, 0, 'no candidates, no debt');
+  assert.equal(applyMaterialDebt([null], 300)[0], null, 'an unreadable best line is never guessed at');
+}
+
+
+{
   // The band *is* the leak: 100 % blocked is never played, 60 % blocked shows up ~40 % of the time.
   const pair = [cand('a1a2', 100, 1), cand('b1b2', -300, 2)];
   const profileAt = (band: 4 | 8 | 12): MaterialProfile => ({
-    root: 0, at: [], endPly: 12, end: -100, deficit: 100, winLoss: 9.5, band,
+    root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, band,
   });
-  const level: MaterialProfile = { root: 0, at: [], endPly: 12, end: 0, deficit: 0, winLoss: 0, band: null };
+  const level: MaterialProfile = { root: 0, at: [], endPly: 12, end: 0, debt: 0, base: 0, deficit: 0, winLoss: 0, band: null };
   const cfgFor = (blocked: Record<4 | 8 | 12, number>, floor = 5, leak = 0) =>
     ({ ...gateCfg, leak, material: { floor, gate: blocked } });
   const leakRate = (band: 4 | 8 | 12, blocked: number) => {
@@ -617,6 +665,38 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(illegal.model, undefined);
   assert.match(illegal.fallback ?? '', /not legal here/);
 
+  // ---- the opponent's last capture is a debt, not a baseline ---------------------------------------
+  // Equal material; ...Bxc3 takes a knight, so the root is a piece down before the bot moves. The recapture is
+  // the engine's best line; a quiet move that never wins the knight back is 13 % worse on win%, i.e. *inside*
+  // the 20 % blunder floor, so only the material band can keep it off the board.
+  const preCapture = '4k2r/p7/8/4b3/8/2N5/1P2K3/R7 b - - 0 1';
+  const debtBoard = new Chess(preCapture);
+  const tookKnight = debtBoard.move({ from: 'e5', to: 'c3' });
+  assert.equal(tookKnight.captured, 'n', 'the fixture is the capture the debt is about');
+  const previousMove = debtBoard.history({ verbose: true }).at(-1)!;
+  const debtLines: ScoredLine[] = [
+    { uci: 'b2c3', rank: 0, whiteCp: 0, whiteMate: null, pv: ['b2c3'] },
+    { uci: 'a1b1', rank: 1, whiteCp: -150, whiteMate: null, pv: ['a1b1'] },
+  ];
+  const debtEngine = { searchScored: async () => ({ best: 'b2c3', lines: debtLines, complete: true }), buildName: 'lite' };
+  const debtBot: BotProfile = {
+    ...bot,
+    tuning: { ...bot.tuning, modelMaterialFloor: 5, modelMaterialGate4: 100, modelMaterialGate8: 80, modelMaterialGate12: 60 },
+  };
+  const withDebt = await decideBotMove(debtBoard, debtBot, undefined, debtEngine as never, 200, previousMove, { deterministic: true });
+  assert.ok(withDebt.model, 'the v2 path decides this position');
+  assert.equal(withDebt.model!.kept.length, 1, 'the move that never wins the knight back is gated');
+  assert.ok(!withDebt.model!.kept.includes(1), 'and it is the quiet move, not the recapture');
+  assert.match(withDebt.model!.note, /material −1/, 'the note names the material band as the reason');
+
+  // The same position, the same bot, the same engine — only the last move is unknown. Without the debt the root
+  // is the reference, so the shuffle ends "level" and stays playable: this is the behaviour being fixed.
+  const noDebt = await decideBotMove(debtBoard, debtBot, undefined, debtEngine as never, 200, null, { deterministic: true });
+  assert.equal(noDebt.model!.kept.length, 2, 'without the last move both candidates are inside the floor');
+  const quietLoss = noDebt.model!.cands.length > 1
+    ? lossesFor(noDebt.model!.cands)[1] : 0;
+  assert.ok(quietLoss > 5 && quietLoss < 20, `the quiet move clears the material floor and stays inside the win floor (${quietLoss.toFixed(1)} %)`);
+
   // ---- persistence -----------------------------------------------------------------------------
   const saved = normalizeBot(bot);
   assert.equal(saved.tuning.policy, 'v2');
@@ -824,6 +904,33 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const low = closeWith(5);
   assert.equal(low.material?.error, true, 'a 5 % floor does');
   assert.equal(low.playWeight, 0, 'and band 4 blocks it outright');
+
+  // The opponent's last capture, reported: a FEN cannot record the last move, so the debt is an input — and the
+  // report must price the same reference parity the live decision was given.
+  const debtFen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
+  const debtCands: V2Cand[] = [
+    cand('b2c3', 0, 1, 0, 0, { pv: ['b2c3'], san: 'bxc3' }),
+    cand('a1b1', -150, 2, 0, 0, { pv: ['a1b1'], san: 'Rb1' }),
+  ];
+  const debtInspect = (over: Partial<Parameters<typeof inspectCandidates>[0]>) => inspectCandidates({
+    fen: debtFen, color: 'w', model: inspected!, cands: debtCands, randomness: 55,
+    materialFloorPercent: 5, materialGate4: 100, materialGate8: 80, materialGate12: 60, ...over,
+  });
+  const debtBlind = debtInspect({});
+  assert.equal(debtBlind.candidates[1].material?.deficit, 0, 'without the last move the shuffle reads as level');
+  assert.equal(debtBlind.candidates[1].material?.error, false);
+  assert.ok(debtBlind.candidates[1].playWeight > 0, 'so it stays playable — the reported hole');
+  const debtSeen = debtInspect({ materialDebt: 300 });
+  assert.equal(debtSeen.candidates[0].material?.debt, 3, 'the report carries the debt in pawns');
+  assert.equal(debtSeen.candidates[0].material?.base, 0, 'and the parity every deficit is measured against');
+  assert.equal(debtSeen.candidates[0].material?.deficit, 0, 'the recapture is still level');
+  assert.equal(debtSeen.candidates[1].material?.deficit, 3, 'the shuffle now ends a piece down');
+  assert.equal(debtSeen.candidates[1].material?.error, true);
+  assert.equal(debtSeen.candidates[1].playWeight, 0, 'and band 4 blocks it outright');
+  assert.equal(debtSeen.summary.materialGated, 1);
+  assert.match(debtSeen.candidates[1].material!.label, /debt \+3\.00 → base 0\.00/);
+  assert.match(debtSeen.candidates[1].explain, /pre-capture parity/);
+  assert.ok(debtSeen.notes.some((note) => /last move was a capture/.test(note)), 'and the report says what it was told');
 
 
   const loose = inspectWith({ floor: 60 });

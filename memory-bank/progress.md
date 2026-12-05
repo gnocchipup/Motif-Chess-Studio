@@ -29,7 +29,12 @@
   inspector prints that base (`BEST 16.6% win (the base)`) so a floor can be read at a glance. It does not wait for the
   blunder floor, the best line can never be a material error (its loss is 0), and the band is the only route back into
   play. The inspector shows `mat −2.00 p4 · 100% blocked` (or `· under floor`), a `MATERIAL GATED` verdict, the profile,
-  and `Material errors (n blocked)` / `Blunder gated` as separate cells.
+  and `Material errors (n blocked)` / `Blunder gated` as separate cells. **A capture by the opponent is a debt, not the
+  baseline**: the root parity is measured after their move, so `applyMaterialDebt` re-measures every line from the
+  pre-capture parity when the engine's best line wins the material back (otherwise the material is gone and nothing moves);
+  `bot.ts` reads it from the history's last move, and the inspector takes it from the *Opponent's last move* piece row under
+  the board (picking only stages the value — the caption says when the report predates it) because a FEN cannot record the
+  last move.
   The inspector also reports the **opening book's own moves and weights** for the pasted FEN
   (`Opening book plays here: c5 ×38 (95.0%) · e5 ×2 (5.0%)`) because the book, not the model, decides those
   moves — `bookOptions()` in `polyglot.ts` is the shared lookup behind both it and `bookMove`. The save-time

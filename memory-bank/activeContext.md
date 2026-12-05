@@ -1,6 +1,59 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — the floors are relative to the best line, and the exemption is gone)
+## Current focus (2026-12-06, latest — an opponent capture is a debt, not the material baseline)
+
+**The ask.** "If the last move is a capture, record the capture as debt. Check the material parity of the best line at
+ply 12: if it is greater than the debt, `base root material parity += debt`. So this covers the root position being a
+capture by the opponent: equal material, the opponent takes a bishop, material parity at the root is −3 — and a line that
+ends −3 is not material gated." Exactly right: the gate measures `root − end`, so material the opponent has *already*
+taken is invisible to it. `…Bxc3` takes a knight and every line ends −3 → deficit 0 → a bot shuffles instead of
+recapturing, with the gate reporting nothing.
+
+**What shipped.**
+- `src/lib/modelV2/material.ts`: `captureValue(piece)` (the `chess.js` `Move.captured` value, 100/300/500/900; a
+  promotion contributes only what it captured), `MaterialProfile.debt` + `.base`, and `applyMaterialDebt(profiles, debt)`.
+  `base` is the parity the deficit is measured against — `root` normally, `root + debt` after a recovered capture — and
+  `deficit = max(0, base − end)` with the band from the first ply below **`base`**. Everything in the profile that used
+  `root` now reads `base`; `root` itself still reports the true parity (the inspector shows both).
+- **The guard is the point** (this is what "if greater than debt" protects): the debt is only re-paid when the engine's
+  own **best line** wins the material back by the end of its variation (`best.end >= best.root + debt`). If even the best
+  line cannot, the material is gone and moving the reference would make every legal move a material error — so nothing
+  changes. `debt ≤ 0`, an empty list and an unreadable best line are all no-ops (the same array is returned).
+- `play.ts`: `materialDebt?` on `V2DecideInput` / `V2PlanInput`; `planV2Candidates` walks the PVs as before and hands
+  `applyMaterialDebt(...)` to `applyGate`, so the 512 inspector draws and the live decision share one computation.
+- `bot.ts`: `materialDebt = previous && previous.color !== board.turn() ? captureValue(previous.captured) : 0` — the game
+  history's last move, which every caller already passes (`arena.playGame`, `App.tsx`, calibrate and the puzzle suite pass
+  `null`, so those paths carry no debt). The colour test means a caller handing us our own move cannot invent one.
+- `inspect.ts`: `materialDebt?`, `V2CandidateMaterial.debt` / `.base`, a `debt +3.00 → base 0.00` segment in the tooltip
+  line, "first goes below **the pre-capture parity**" in the explain, and one note stating the debt, the true root and the
+  base it is measured from. **A FEN cannot record the last move**, so the builder's section 08 shows a small *Opponent's
+  last move* box **under the board** — the mover's own pawn / knight / bishop / rook / queen as buttons plus `none`, drawn
+  from the shipped `public/pieces/*.svg` and single-select with click-again to clear — and its value feeds `materialDebt`.
+  Picking only *stages* the value (a click never starts an engine pass): the caption turns amber and says the report below
+  predates the pick, so a click cannot look like a no-op, and the inspector never prices a different reference parity than
+  the bot used.
+
+**Evidence.** `tests/modelv2.ts`: the fixture `4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1` (a piece down; `bxc3` wins it back)
+pins parity/`captureValue`, the hole (`shuffle.deficit === 0`, `materialError` null), the fix (`debt 300`, `base 0`, the
+shuffle `deficit 300` at **band 4** — it falls short at ply 1), the label text, the no-op cases (unrecoverable
+`4k2r/p7/8/8/8/2b5/4K3/R7`, debt 0, empty, `[null]`), a **bot-level** wiring test (`decideBotMove` on a board whose history
+is `…Bxc3`, fake engine returning `bxc3` / `Rb1`: `kept 1` and `material −1` in the note with the capture, `kept 2` without
+it, and the quiet move's loss asserted between the 5 % material floor and the 20 % win floor), and an inspector run
+(`materialDebt` 0 vs 300 → `debt 3`, `base 0`, `deficit 3`, `playWeight 0`, `materialGated 1`, the note). `tsc` clean,
+`vite build` 3 832.84 kB, `smoke` / `quality` / `material` / `features2` / `modelv2` / `tactics` pass, and
+`test-artifacts/material-debt-check.mjs` (Playwright on the seeded v2 bot, screenshot `test-artifacts/material-debt.png`)
+reads it back out of the built bundle: with `not a capture` no debt note and no `mat −3.00`; picking the knight stages a
+"press Inspect" hint that clears when the same button is clicked again (the undo) and after the re-inspection, and then the
+note names the pre-capture parity 0.00, `bxc3` stays 81.8 % → 80.1 %, and every non-recapture reads `mat −3.00 p4 ·
+100.0 % blocked` / `MATERIAL GATED`.
+
+**Measured detail worth remembering.** The band is where the deficit *first* appears, so a move that never recaptures is
+band 4 by construction (it is below the pre-capture parity at ply 1). That is the intended reading — "a human sees this at
+once" — but it also means a capture debt plus the default 100 % band removes essentially every non-recapture that is past
+the material floor, collapsing the pool to the engine's best move in that position. Raising the floor keeps the quieter
+moves playable, which is the knob to reach for if that ever feels too strict.
+
+## Earlier focus (2026-12-06 — the floors are relative to the best line, and the exemption is gone)
 
 **The clarification.** All win% floors are measured against the **best line's own win%**: `loss = win%(cands[0]) −
 win%(move)`, one `lossesFor()` array feeding both gates — so best 45 % win with a 20 % floor gates anything under 25 %.

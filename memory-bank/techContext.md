@@ -43,7 +43,10 @@ mixed-population warning, and the inspector's `Opening book plays here` line for
 after 1. e4 and after 1. d4), `material-check.mjs` (Playwright: the material floor slider and the
 three vertical band sliders — `writing-mode: vertical-lr`, defaults 100/80/60 — must reach the pipeline;
 the report must go from `Material banding is off` to the four material-error rows on the Rxf2 FEN and
-move its play weights when the bands go to 0), `kd7-check.mjs` (the bundled Lite engine over UCI with
+move its play weights when the bands go to 0), `material-debt-check.mjs` (Playwright: the inspector's *Opponent's last
+move* box under the board — no debt note with nothing picked, then the knight icon staged ("press Inspect") and re-inspected
+on `4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1`: the note names the pre-capture parity 0.00 and every non-recapture reads
+`mat −3.00 p4 · 100.0 % blocked`), `kd7-check.mjs` (the bundled Lite engine over UCI with
 MultiPV 24: the rank of `16...Kd7` and `Rxb4` at depths 6/8/10/12 — Kd7 is 11/9/11/16, so a depth-12
 report cannot contain the move a ~d8 game pass played), and `seed-gnocchipup-backup.ts` +
 `reported-fen-check.mjs` (the reported model and FEN: `Rxb4` must read `mat −2.00 p4 · 100.0% blocked`,
@@ -72,7 +75,10 @@ Playwright output goes to `test-artifacts/` (gitignored).
   persistence (round-trip, truncated vector rejected → legacy policy), and the **position inspector**
   (play weights are a distribution over survivors, `w · x` splits exactly across families, a below-floor
   move is gated with weight 0, pills are signed with hidden motifs flagged, temperature tracks the
-  randomness slider).
+  randomness slider). It also pins the **material banding** and the **capture debt**: `captureValue`, the hole
+  (`…Bxc3` leaves the root a piece down, so a line that never recaptures had `deficit 0`), the fix (debt 300 → `base 0`,
+  the shuffle `deficit 300` at band 4), the no-op cases, a bot-level `decideBotMove` run whose history is the capture, and
+  an inspector run with and without `materialDebt`.
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
 - `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),

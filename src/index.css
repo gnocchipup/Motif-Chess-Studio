@@ -949,6 +949,18 @@ a { color: inherit; text-decoration: none; }
 /* ---- Bot builder v2: the position inspector ---- */
 .inspect-form { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: end; gap: 9px; }
 .inspect-form .inspect-fen input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+/* A FEN cannot record the last move, so the capture debt is asked for under the board — the one place it is about. */
+.capture-picker { margin-top: 12px; padding: 9px 10px 10px; border: 1px solid var(--line); background: rgba(24, 37, 29, .72); }
+.capture-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.capture-picker-head .eyebrow { font-size: 8.5px; }
+.capture-debt { color: var(--gold); font-size: 9.5px; font-weight: 700; letter-spacing: .05em; }
+.capture-options { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+.capture-option { display: grid; place-items: center; aspect-ratio: 1; padding: 3px; border: 1px solid #3d5041; background: #16221b; color: #8ea08e; }
+.capture-option img { width: 100%; height: 100%; object-fit: contain; }
+.capture-option:hover { border-color: #6d8a63; background: #223227; color: #dfe8d8; }
+.capture-option.active { border-color: var(--gold); background: #2c3a26; box-shadow: inset 0 0 0 1px var(--gold); color: var(--gold); }
+.capture-picker .capture-note { margin-top: 8px; white-space: normal; text-overflow: clip; line-height: 1.4; }
+.capture-picker .capture-note.stale { color: #e6bf7c; }
 .inspect-grid { display: grid; grid-template-columns: minmax(210px, 280px) minmax(0, 1fr); align-items: start; gap: clamp(18px, 2.4vw, 30px); margin-top: 18px; }
 .inspect-board { min-width: 0; }
 .inspect-board-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
@@ -997,4 +1009,6 @@ a { color: inherit; text-decoration: none; }
   .inspect-board { max-width: 320px; }
   .inspect-form { grid-template-columns: 1fr 1fr; }
   .inspect-form .inspect-fen { grid-column: 1 / -1; }
+  .capture-options { grid-template-columns: repeat(3, 1fr); }
+
 }

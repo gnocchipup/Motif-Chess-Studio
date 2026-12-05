@@ -8,6 +8,11 @@
  *
  * Units: parity is **mover-POV centipawns** (100 = a pawn), `winLoss` is win% points on the same Lichess curve
  * the gate uses. The profile is read from the engine's own PV, so nothing here searches.
+ *
+ * A capture by the opponent *before* our move is a **debt**, not a baseline: the root parity already excludes the
+ * piece they just took, so a line that never wins it back reads as level and is not an error. `applyMaterialDebt`
+ * re-measures every line from the pre-capture parity whenever the engine's best line proves the debt is
+ * recoverable — that is what keeps "the opponent took a bishop and we shuffled" visible to the gate.
  */
 import { Chess } from 'chess.js';
 import { winPercentOf } from './calibration';
@@ -22,6 +27,18 @@ export const MATERIAL_HORIZON: MaterialBand = 12;
 
 /** Centipawn values per piece — the same scale `features.ts` uses for the move-type features. */
 const PIECE_CP: Record<string, number> = { p: 100, n: 300, b: 300, r: 500, q: 900, k: 0 };
+
+/**
+ * Centipawn value of the piece a move captured (`chess.js` `Move.captured`), 0 when it captured nothing.
+ *
+ * This is the **debt** of the opponent's last move: material that is already gone from the root position, and
+ * therefore invisible to a deficit measured from that root. A promotion is not a capture, so it records only
+ * what it took, never the new piece's value.
+ */
+export function captureValue(piece?: string | null): number {
+  if (!piece) return 0;
+  return PIECE_CP[piece.toLowerCase()] ?? 0;
+}
 
 /**
  * The material gate's settings, in the gate's own units: `floor` in win% points (0 disables the whole thing),
@@ -51,9 +68,17 @@ export type MaterialProfile = {
    * back before the end is not an error at all.
    */
   end: number;
-  /** `max(0, root − end)`: how much material the variation ends down by. */
+  /**
+   * Material the opponent's last move took from the mover, when this line's deficit is measured against the
+   * parity *before* that capture (see `applyMaterialDebt`): 0 when the last move was not a capture, or when even
+   * the engine's best line does not win the material back.
+   */
+  debt: number;
+  /** The parity `deficit` is measured against: `root` normally, `root + debt` after a recovered capture. */
+  base: number;
+  /** `max(0, base − end)`: how much material the variation ends down by. */
   deficit: number;
-  /** Earliest band at which the deficit appears; null when the variation is not worse than the root. */
+  /** Earliest band at which the deficit appears; null when the variation is not worse than its base. */
   band: MaterialBand | null;
   /** Win% the final deficit costs (0 when nothing is lost). */
   winLoss: number;
@@ -87,6 +112,27 @@ export function materialWinLoss(deficitCp: number): number {
 }
 
 /**
+ * Derived fields of a profile, measured against `base` — the parity a deficit is compared with. `debt` is the
+ * part of `base` that the opponent's last capture contributed, and is only non-zero after `applyMaterialDebt`.
+ */
+function measure(root: number, at: MaterialBandPoint[], base: number, debt: number): MaterialProfile {
+  const end = at[at.length - 1].parity;
+  const firstBelow = at.find((point) => point.parity < base)?.ply ?? null;
+  const deficit = Math.max(0, base - end);
+  return {
+    root,
+    at,
+    endPly: at[at.length - 1].ply,
+    end,
+    debt,
+    base,
+    deficit,
+    band: deficit > 0 && firstBelow !== null ? bandFor(firstBelow) : null,
+    winLoss: materialWinLoss(deficit),
+  };
+}
+
+/**
  * Walk a candidate's PV and read its material story. `null` when the line is empty or its first move cannot
  * be applied (an off-list move with no PV, or a malformed UCI), because a gate must never act on a guess.
  */
@@ -96,7 +142,6 @@ export function materialProfile(fen: string, pv: string[], color: Color): Materi
   const board = new Chess(fen);
   const root = sign * parityOfFen(board.fen());
   const at: MaterialBandPoint[] = [];
-  let firstBelow: number | null = null;
   for (let ply = 1; ply <= MATERIAL_HORIZON && ply <= pv.length; ply++) {
     const uci = pv[ply - 1];
     if (uci.length < 4) break;
@@ -105,22 +150,38 @@ export function materialProfile(fen: string, pv: string[], color: Color): Materi
     } catch {
       break;
     }
-    const parity = sign * parityOfFen(board.fen());
-    at.push({ ply, parity });
-    if (firstBelow === null && parity < root) firstBelow = ply;
+    at.push({ ply, parity: sign * parityOfFen(board.fen()) });
   }
   if (!at.length) return null;
-  const end = at[at.length - 1].parity;
-  const deficit = Math.max(0, root - end);
-  return {
-    root,
-    at,
-    endPly: at[at.length - 1].ply,
-    end,
-    deficit,
-    band: deficit > 0 && firstBelow !== null ? bandFor(firstBelow) : null,
-    winLoss: materialWinLoss(deficit),
-  };
+  return measure(root, at, root, 0);
+}
+
+/**
+ * Re-measure a decision's profiles against the parity *before* the opponent's last capture.
+ *
+ * The gate's whole idea is "this line ends worse than where it started", so a root that is already down the
+ * material the opponent just took cannot see the error: after `…Bxf3` every line ends −3 and the deficit is 0,
+ * so failing to win the piece back is not a material error at all. `debtCp` is what that capture took from us
+ * (see `captureValue`); when the engine's own best line gets the material back by the end of its variation
+ * (`best.end ≥ best.root + debt`) the debt is recoverable, and every candidate is measured against the
+ * pre-capture parity instead — the line that does not win it back then reads as a deficit, banded by the ply
+ * where it first falls short.
+ *
+ * When even the best line cannot win it back, the material is simply gone: moving the reference would blame
+ * every legal move for a loss that is no longer avoidable, so nothing changes. Same for `debtCp` ≤ 0 (the last
+ * move was not a capture, or it is unknown) and for an unreadable best line.
+ */
+export function applyMaterialDebt(
+  profiles: (MaterialProfile | null)[],
+  debtCp: number,
+): (MaterialProfile | null)[] {
+  if (!(debtCp > 0) || !profiles.length) return profiles;
+  const best = profiles[0];
+  if (!best) return profiles;
+  const base = best.root + debtCp;
+  // The debt is recoverable only if the engine's best line proves it: anything else is material already lost.
+  if (best.end < base) return profiles;
+  return profiles.map((profile) => (profile ? measure(profile.root, profile.at, base, debtCp) : null));
 }
 
 
@@ -155,6 +216,8 @@ export function materialLabel(profile: MaterialProfile): string {
     ?? profile.at[profile.at.length - 1].parity;
   return [
     `root ${pawnsLabel(profile.root)}`,
+    // Named only when it moved the reference: the opponent's last capture, won back by the best line.
+    ...(profile.debt > 0 ? [`debt ${pawnsLabel(profile.debt)} → base ${pawnsLabel(profile.base)}`] : []),
     `p4 ${pawnsLabel(parityAt(4))}`,
     `p8 ${pawnsLabel(parityAt(8))}`,
     `p12 ${pawnsLabel(parityAt(12))}`,

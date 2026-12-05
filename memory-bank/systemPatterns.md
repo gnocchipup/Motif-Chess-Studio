@@ -155,6 +155,19 @@ memory-bank/              # this documentation
   multipliers (< 5 s clock ×1.5, more near-equal moves, decided positions) and `blunderLevel` scale that rate; with
   `missCalibrated` the keep probability becomes `rate / modelProb` so the model's own avoidance is not discounted twice.
   Invariants: the best candidate is never removed, and a `discovered` candidate may never leak or blind-pass.
+- **Material banding, and the capture debt that makes it honest** (`material.ts`). Alongside the win% floor: a candidate
+  whose PV (≤ 12 plies) ends below its **base** parity is a *material error*, and its band — the first ply it falls below
+  the base, ≤ 4 / ≤ 8 / ≤ 12 — is the chance its band blocks it (defaults 100 / 80 / 60 %, floor 0 = off). The floor is
+  compared with the **move's own win% loss**, never with what the material is worth from an even board, and the band is the
+  only route back into play (blindness cannot rescue a bill that shows at ply 4). **`base` is `root` normally and
+  `root + debt` after a recovered capture:** the root parity is measured *after* the opponent's last move, so material they
+  have already taken is invisible to `root − end` — `applyMaterialDebt(profiles, debt)` re-measures every candidate from the
+  pre-capture parity, but only when the engine's **best line** wins the material back (`best.end ≥ best.root + debt`);
+  otherwise the material is gone and moving the reference would blame every legal move. `bot.ts` derives the debt from the
+  game history's last move (`captureValue(previous.captured)`); the inspector takes it as an input because a FEN cannot
+  record the last move, and the builder shows it as an **icon row under the board** (the mover's own pieces as buttons,
+  staging only — a click never starts an engine pass, and the caption says when the report predates the pick).
+
 - **Gate tuning is measured, not dialled.** `tuneGateOnHoldout` sweeps `floor × leak` (no blindness) over the held-out
   positions with 5 seeds, picks the minimum histogram distance to the player's severity table, then fits the miss rates
   at that floor and sweeps `blunderLevel`; `report.gateBeatsUngated` states honestly whether the gate beat the ungated

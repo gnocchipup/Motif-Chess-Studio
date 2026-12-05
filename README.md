@@ -119,6 +119,20 @@ choice** can never be a material error (every loss is measured against it, so it
 it — a sound sacrifice it rates best survives, and the bot always has a move), and for a material error the **band is the
 only route** back into play, because a material bill that shows up at ply 4 is not a calculation miss (motif blindness
 cannot rescue it). The floor is **off at 0**, which leaves the gate exactly as it was.
+**A capture by the opponent is a debt, not a baseline.** The root parity is measured *after* their last move, so when they
+have just taken a piece the position is already down that material and a line that never wins it back ends "level" — the
+gate could not see it. So the last capture is recorded as a **debt** (the captured piece's value, read from the game's own
+move history; a promotion records only what it took) and, when the engine's **best line wins the material back by the end
+of its variation**, every candidate is measured from the *pre-capture* parity instead. Equal material, `…Bxc3` takes a
+knight, `bxc3` wins it back: the recapture is still level, and a quiet move that never recaptures is now a piece down at
+ply 1, i.e. a band-4 material error. If even the best line cannot win it back, the material is treated as gone and nothing
+changes — the gate never blames every legal move for a loss that is no longer avoidable. A FEN cannot record the last move,
+so the inspector asks directly: an **Opponent's last move** box sits under the board with the mover's own pawn, knight,
+bishop, rook and queen as buttons (plus `none`) — click the piece the opponent just took, then press **Inspect** (the box
+says when the report below predates the pick). The report then prints the debt, the base it measures from, and the reason
+in one note.
+
+
 The inspector reports the whole story per candidate: `mat −2.00 p4 · 100% blocked` (or `· under floor`),
 `root 0.00 · p4 −2.00 · p8 −2.00 · p12 −2.00 · ends −2.00` in the tooltip, a `Material errors (n blocked)` cell beside
 `Blunder gated`, a `MATERIAL GATED` verdict so the two gates are never confused, and one note that states the floor and
