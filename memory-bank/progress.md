@@ -15,7 +15,11 @@
   3-fold game-grouped CV, and the gate is chosen by matching the player's own severity table. The report
   prints held-out agreement beside the "always SF #1" baseline and says so when the model does not beat it.
   A v2 bot is an ordinary `BotProfile` (`tuning.policy` + `modelV2`), so library/Play/tournaments/Elo/books/
-  backups and Calibration all keep working; without Stockfish it falls back to the original policy.
+  backups and Calibration all keep working; without Stockfish it falls back to the original policy. The screen also
+  has its **own opening-book section** (attach / upload `.bin` / Generate with max ply + Target only), a
+  **position inspector** (FEN → board → per-candidate model weight, repeat discount, gate verdict with its
+  slip-through chance, play weight, motif pills incl. hidden ones, and a `w · x` score-family breakdown with a
+  plain-language summary), and **library routing** so a v2 bot's card opens v2 rather than v1.
 - **Move quality:** a scored Stockfish MultiPV pass (depth 12, 10 lines) measures the target player's
   Lichess win%-loss bands (`top` / `−5` / `−10` / `−15` / `blunder`), the mean loss, exact-top rate,
   outside-list rate, a per-phase breakdown and the rank → win%-loss curve; the bot samples that mix at
@@ -54,6 +58,7 @@
 | `test-artifacts/v2-probe.ts` (scratch) | measured — real Stockfish under Node on `tests/fixtures/sample.pgn`: 11 positions, 14 candidates/position, 0.13 s/position (depth 8), CV curve 5→1.6435 … 100→1.6652, gate sweep chose floor 5 (gated mean 0.85 vs ungated 1.04 win%), model 9.8 KB |
 | Playwright `test-artifacts/builder-v2.mjs` | pass — builder v2 → PGN + 12 positions / skip 1 → real depth-12 build → report (3 severity rows) → save → bot appears in the library |
 | Playwright `test-artifacts/v2-live-play.mjs` | pass — save a v2 bot, play it as Black: book move 1, then the model answers `1…e5 2.Nf3`-style with `clock 10:10 / spent 0.7 s / motif / model v2 · 91% · SF #1 · gate 5` (this is the only check that exercises `BrowserEngine.searchScored` with PV + trajectory) |
+| Playwright `test-artifacts/polish-check.mjs` | pass — backup-seeded v2 + legacy bots: v2 card → Bot builder v2 (`model v2` chip) and legacy card → v1 builder; the v2 book section has attach/upload/generate; the inspector on the 28.Qxh5 FEN returns 10 candidates / 9 gated / 50 pills / 4 notes with `Qxh5` the favourite; Copy FEN + flip work in both the inspector and a 200 ms tournament's review (`f`) |
 | `tests/layout.mjs` | still fails on this machine at the **pre-existing** Storage-overflow assertion (`1013 > 900 px`, it was `987 > 900` before this work). Measured separately: the sidebar's nav ends at 486 px in a 768 px viewport and the page fits exactly (`768/768`, `900/900`), so the extra nav row does not cut anything off |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
@@ -306,6 +311,30 @@ the production build were re-run afterwards and still pass.
 then answered the model's own choice in **0.7 s** — `clock 10:10 / spent 0.7 s / motif / model v2 · 91% ·
 SF #1 · gate 5`. That run is the only one that exercises `BrowserEngine.searchScored` with the new PV +
 trajectory options (the builder uses `PostGameAnalyzer` instead), so both engine adapters are now proven.
+
+25. **Troubleshooting pass on the v2 workshop (2026-12-06).** The user asked for the things that make unwanted bot
+    behaviour diagnosable, and for the v2 screen to be self-sufficient:
+    - **Bot builder v2 got a book section** (attach / upload `.bin` / **Generate .bin** with max ply + *Target only*),
+      using the same `createBook` the v1 builder and the Books screen use. The silent auto-book on save stayed, but its
+      population was corrected: it passed `null` (every player's moves) for the one-player mode, so the book could
+      play lines the model never trained on; it now always passes the sample selector.
+    - **A position inspector** closes the loop: FEN → small board → **Inspect** runs the *play* pipeline through
+      `PostGameAnalyzer` and reports per candidate the model weight, the repetition discount, the gate verdict
+      (with the "could slip through" probability), the play weight, motif pills (dashed = hidden at the end of the
+      PV) and a `w · x` breakdown per feature family, plus a plain-language summary. `play.ts` grew
+      `gateConfigFor` + `planV2Candidates` so the inspector and `decideV2Move` share one pipeline; the inspector's
+      gate is deterministic (fixed RNG that never leaks) so a report is reproducible.
+    - **Library routing** now respects the policy: a card whose bot carries a v2 model opens Bot builder v2 with that
+      model loaded (the workshop is keyed by bot id so a different bot remounts into a fresh draft), and the card
+      shows a `model v2` chip. The v2 nav item still starts a blank, model-less workshop.
+    - **Game review** (tournament **and** study) gained **Copy FEN** for the displayed position and **`f`** as a flip
+      shortcut alongside ←/→/Home/End; the Play board also accepts `f`.
+    Verified with `tests/modelv2.ts` (new inspector block: play weights are a distribution over survivors, `w · x`
+    splits exactly across families, a below-floor move is gated with weight 0, pills are signed and hidden motifs are
+    flagged, temperature comes from the randomness slider) and `test-artifacts/polish-check.mjs` (backup-seeded v2 bot:
+    library → v2 builder, book section present, inspector on the 28.Qxh5 FEN reports 10 candidates / 9 gated / 50
+    pills / 4 notes with `Qxh5` the favourite, Copy FEN + flip, then a 200 ms tournament whose review flips with `f`
+    and copies its FEN). All unit suites and `vite build` pass.
 
 **Known, pre-existing:** `tests/layout.mjs`'s Storage-overflow assertion still fails on this machine
 (`1013 > 900 px`; it measured `987 > 900` before this work). The new nav row is not the cause — the sidebar's

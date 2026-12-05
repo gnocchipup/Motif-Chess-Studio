@@ -28,7 +28,8 @@ src/
       pipeline.ts         # one position -> candidates (MultiPV + discovered + hero), with motifs
       fit.ts              # sampling, game-grouped split, model build, gate sweep, the report
       persisted.ts        # the frozen V2Model + validation on load
-      play.ts             # the play policy: pass -> probs -> gate -> draw
+      play.ts             # the play policy: gateConfigFor + planV2Candidates -> probs -> gate -> draw
+      inspect.ts          # "why would it play that?": the builder's position report
     playerQuality.ts      # Lichess win% bands, rank-loss curve, band mixture (pure)
     qualityAssess.ts      # assessment pass: scored MultiPV per sampled position (analysis worker only)
     winPercent.ts         # the one Lichess win% / accuracy / classification definition
@@ -159,11 +160,21 @@ memory-bank/              # this documentation
   at that floor and sweeps `blunderLevel`; `report.gateBeatsUngated` states honestly whether the gate beat the ungated
   model. `report.evaluationSet` says `'train'` when too few games existed to hold any out.
 - **Play.** `decideV2Move` = one ranked pass (`createPlayAnalyser` keeps a running budget: main pass 60 %, discovery
-  35 %, follow-ups the rest) → `rankCandidates` → repetition prior → `applyGate` → `sampleIndex` at
-  `T = 0.5 + 1.5·randomness/100`. Note format: `model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`.
+  35 %, follow-ups the rest) → `planV2Candidates` (`rankCandidates` → repetition prior → `applyGate` → renormalised
+  survivors) → `sampleIndex` at `T = 0.5 + 1.5·randomness/100`. Note format:
+  `model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`. `gateConfigFor` resolves slider-vs-model defaults, and
+  the inspector reuses both helpers so a report cannot describe a pipeline the bot does not run.
 - **Persistence.** `normalizeV2Model` rejects anything it cannot trust (wrong vector length for its motif list,
   non-finite weights, out-of-range gate) and `normalizeBot` then drops `policy`, so a damaged model degrades to the
   original pipeline instead of playing garbage.
+- **Inspector** (`inspect.ts`, section 08 of the workshop). `inspectCandidates` is pure: it runs `planV2Candidates`
+  with a fixed RNG (`() => 1`, so nothing below the floor ever leaks) and reports, per candidate, `weight`
+  (model probability), `discounted` (after the repetition prior), `playWeight` (renormalised over the gate's kept
+  indices), `verdict` (`within` / `leak` / `blind` / `gated`), `surviveChance`
+  (`1 − (1 − leak)(1 − keepProbability)`), motif `pills` (dashed = hidden at the end of the PV) and `contributions`
+  (`w · x` per `Layout.group` family, summing exactly to `score`). `inspectV2Position` is the async wrapper that
+  analyses the FEN through an `Analyser` with the model's own depth/multipv/motif settings. The builder drives it with
+  `PostGameAnalyzer` (2.5 s slice) — never `BrowserEngine`, which keeps its score-blind role.
 
 **Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
 `loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,
@@ -298,6 +309,13 @@ wall-clock cap, because on the clock at 1× a 3+2 game legitimately runs for min
 
 ## Recurring patterns
 
+- **Library → workshop routing.** `App.openBotInBuilder` sends a bot with `tuning.policy === 'v2'` and a valid
+  `modelV2` into `Bot builder v2` (via `builderV2BotId`; the component is keyed by bot id so another bot remounts into
+  a fresh draft) and every other bot into the v1 builder. The v2 nav item calls `startNewModelBot`, which is a blank
+  draft on purpose — the inspector and Save both need a model, so a fresh workshop asks for a build first.
+- **Review keyboard.** `ReviewPanel` (tournament **and** Study Lab) owns ←/→/Home/End plus `f` to flip, and a **Copy
+  FEN** button that copies the *displayed* position. The Play board accepts `f` too. Both handlers ignore events from
+  `INPUT` / `SELECT` / `TEXTAREA`.
 - **Bug reports carry their own evidence.** `__BUILD_ID__` is `<short sha>[-dirty] · YYYY-MM-DD HH:mm ±hh:mm`
   (commit + offset made explicit, since the Pages build runs on a UTC runner), printed on boot and shown in
   Data & storage, and an adjudicated game stores `PlayedGame.technical = { message, stack }` so the review

@@ -115,37 +115,76 @@ function bandOf(loss: number): V2Decision['band'] {
   return 'bad';
 }
 
-export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
-  const model = input.model;
-  const layout = layoutOfModel(model);
-  const rng = input.rng ?? Math.random;
-  const floor = input.floor ?? model.calibration.floor;
-  const gateConfig: GateConfig = {
-    floor,
+/** The gate sliders as they arrive from a profile or the builder (0-100 where noted). */
+export type GateSliderInput = {
+  floor?: number;
+  leakPercent?: number;
+  blunderLevelPercent?: number;
+};
+
+/**
+ * Resolve the gate a bot will actually play with: an explicit slider wins, the model's frozen calibration
+ * fills the rest. The two flags say whether the blindness data has to be priced at all — end-of-PV motifs
+ * are needed either as features or to know which refutation the player fails to see.
+ */
+export function gateConfigFor(
+  model: V2Model, input: GateSliderInput,
+): { config: GateConfig; needBlindness: boolean; needB: boolean } {
+  const config: GateConfig = {
+    floor: input.floor ?? model.calibration.floor,
     // Sliders arrive as 0-100; the gate wants 0..1 and 0..2 so a stored profile and a live slider agree.
     leak: Math.min(1, Math.max(0, (input.leakPercent ?? model.calibration.leak * 100) / 100)),
     blunderLevel: Math.min(2, Math.max(0, (input.blunderLevelPercent ?? (model.calibration.blunderLevel ?? 0) * 50) / 50)),
     missMode: model.calibration.missMode ?? 'max',
   };
-  const needBlindness = gateConfig.blunderLevel > 0
+  const needBlindness = config.blunderLevel > 0
     && model.calibration.useMotifMiss !== false && model.missRates.length > 0;
-  // End-of-PV motifs are needed either as features or to know which refutation the player fails to see.
-  const needB = model.cfg.motifB === true || needBlindness;
+  return { config, needBlindness, needB: model.cfg.motifB === true || needBlindness };
+}
 
-  const analyser = createPlayAnalyser(input.engine, input.budgetMs, input.onActivity, input.shouldAbort);
-  const { cands } = await analyseCandidates(input.fen, input.color, analyser, {
-    depth: model.depth,
-    multipv: model.multipv,
-    trajDepths: model.cfg.traj ? trajectoryDepthsFor(model.depth) : undefined,
-    needB,
-    discover: model.discover,
-  });
-  if (!cands.length) throw new Error('The engine returned no candidate moves.');
+export type V2PlanInput = GateSliderInput & {
+  fen: string;
+  color: 'w' | 'b';
+  model: V2Model;
+  cands: V2Cand[];
+  /** FEN keys (first four fields) of positions that already occurred, for the repetition prior. */
+  positions?: string[];
+  remainingClockMs?: number;
+  /** 0-100 slider: 0 = ignore repetitions, 100 = never repeat. */
+  repeatPenaltyPercent?: number;
+  rng?: () => number;
+};
+
+/**
+ * Everything between the candidate list and the draw: model probabilities, the repetition prior, the
+ * realism gate and the renormalised play weights. `decideV2Move` and the builder's position inspector both
+ * call this, so what a report shows is literally what the bot would do.
+ */
+export type V2Plan = {
+  /** Model probabilities before the repetition prior. */
+  probs: number[];
+  /** Probabilities after the repetition discount — what the gate and the move note read. */
+  weighted: number[];
+  gate: ReturnType<typeof applyGate>;
+  /** Candidate indices whose move recreates an earlier position. */
+  repetitions: number[];
+  config: GateConfig;
+  needBlindness: boolean;
+  /** Play weights: `weighted` renormalised over the gate's kept indices. */
+  subset: number[];
+  repeatFactor: number;
+};
+
+export function planV2Candidates(input: V2PlanInput): V2Plan {
+  const model = input.model;
+  const layout = layoutOfModel(model);
+  const rng = input.rng ?? Math.random;
+  const { config, needBlindness } = gateConfigFor(model, input);
 
   const root = {
     fen: input.fen, color: input.color, prevUci: '', prevHeroUci: '', clock: (input.remainingClockMs ?? 0) / 1000,
   };
-  const { probs } = rankCandidates(model, root, cands, layout);
+  const { probs } = rankCandidates(model, root, input.cands, layout);
   const weighted = probs.slice();
 
   // Repetition prior: a memoryless model loops whenever the engine keeps offering the same move. The player
@@ -155,9 +194,9 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
   if (repeatFactor > 0 && input.positions?.length) {
     const seen = new Set(input.positions);
     const board = new Chess(input.fen);
-    for (let index = 0; index < cands.length; index++) {
+    for (let index = 0; index < input.cands.length; index++) {
       try {
-        board.move({ from: cands[index].uci.slice(0, 2), to: cands[index].uci.slice(2, 4), promotion: cands[index].uci[4] });
+        board.move({ from: input.cands[index].uci.slice(0, 2), to: input.cands[index].uci.slice(2, 4), promotion: input.cands[index].uci[4] });
         const key = board.fen().split(' ').slice(0, 4).join(' ');
         board.undo();
         if (seen.has(key)) {
@@ -169,7 +208,7 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
   }
 
   const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
-  const gate = applyGate(cands, gateConfig, {
+  const gate = applyGate(input.cands, config, {
     missRates: needBlindness ? model.missRates : undefined,
     missGlobal: model.missGlobal,
     useMotifs: model.calibration.useMotifMiss !== false,
@@ -177,7 +216,42 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     modelProbs: weighted,
   }, { clock: clockSeconds }, rng);
 
-  const subset = normalizeSubset(weighted, gate.kept);
+  return {
+    probs, weighted, gate, repetitions, config, needBlindness, repeatFactor,
+    subset: normalizeSubset(weighted, gate.kept),
+  };
+}
+
+export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
+  const model = input.model;
+  const rng = input.rng ?? Math.random;
+  const { config: gateConfig, needB } = gateConfigFor(model, input);
+  const floor = gateConfig.floor;
+
+  const analyser = createPlayAnalyser(input.engine, input.budgetMs, input.onActivity, input.shouldAbort);
+  const { cands } = await analyseCandidates(input.fen, input.color, analyser, {
+    depth: model.depth,
+    multipv: model.multipv,
+    trajDepths: model.cfg.traj ? trajectoryDepthsFor(model.depth) : undefined,
+    needB,
+    discover: model.discover,
+  });
+  if (!cands.length) throw new Error('The engine returned no candidate moves.');
+
+  const plan = planV2Candidates({
+    fen: input.fen,
+    color: input.color,
+    model,
+    cands,
+    positions: input.positions,
+    remainingClockMs: input.remainingClockMs,
+    floor: input.floor,
+    leakPercent: input.leakPercent,
+    blunderLevelPercent: input.blunderLevelPercent,
+    repeatPenaltyPercent: input.repeatPenaltyPercent,
+    rng,
+  });
+  const { weighted, gate, repetitions, subset, repeatFactor } = plan;
   const temperature = input.deterministic ? 0 : temperatureOf(input.randomness);
   const chosenIndex = gate.kept[Math.max(0, sampleIndex(subset, temperature, rng))];
 

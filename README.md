@@ -99,8 +99,20 @@ it. Three sliders adjust it — move randomness (temperature), the blunder floor
 repetition penalty (a memoryless model would shuffle in a drawn position; the player does not). Without Stockfish a v2
 bot falls back to the original motif path rather than pretending to have a model.
 
-**Opening book.** Saving a project builds a Polyglot book covering the plies up to `2 × skip − 3`, i.e. exactly the
-moves the model never saw, so the book and the model cannot overlap or leave a gap.
+**Opening book.** Bot builder v2 has its own book section (attach a library book, upload a `.bin`, or **Generate .bin** with a max ply and *Target only*), using the same Polyglot writer as the original builder. Saving a project with no book attached still builds one automatically, to ply `2 × skip − 3`, i.e. exactly the moves the model never saw, so the book and the model cannot overlap or leave a gap. Both paths record only the **sampled population's** moves, so a book never plays lines the model was not fitted on.
+
+**Inspecting a position.** The last section of Bot builder v2 is a troubleshooting bench: paste a **FEN**, and press **Inspect** (Copy FEN / Start are next to it; the little board flips). It runs the *same* pipeline the bot plays — one ranked Stockfish pass, the learned weights, the repetition prior and the realism gate — and reports it move by move:
+
+- every candidate's SAN, mover-POV evaluation, SF rank, and the win% it gives up;
+- its **model weight** (what the learned distribution wanted) and its **play weight** (what is left after the gate, renormalised over the survivors);
+- why it ended where it did, e.g. *"Model 31.0% → repeat ×0.80 = 24.8% · gives up 34.2% win, past the 20% floor → gated (8.4% chance it slips through)"*;
+- **motif pills** — each motif the move turns on with the weight it activates, dashed when the motif is only visible at the end of the engine's line (the blindness gate's input);
+- a **score-family breakdown** (`engine evaluation`, `move type`, `motifs after the move`, `motifs at the end of the PV`, `phase shift`, `mate progress`) showing how much each family pushed that candidate up or down, and
+- a summary of how the final weights were produced: how many candidates were inside the floor, how many the gate removed, the leak and blindness settings, any repetition discount, and the temperature.
+
+The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled.
+
+**Library routing.** A bot saved by Bot builder v2 belongs in Bot builder v2: clicking it in **Bot library** opens that workshop with its frozen model, motif order and gate loaded (`model v2` is printed on the card). Bots without a v2 model still open in the original builder. The **Bot builder v2** nav item always starts a fresh, model-less workshop.
 
 **Compatibility.** `tuning.policy` and `modelV2` are additive. A bot saved before they existed keeps the original
 pipeline; a v2 model that fails validation (a weight vector that does not match its motif list, an out-of-range gate)
@@ -134,7 +146,7 @@ Sample games use **simulated clocks**: each move's think time comes from the hum
 **Bot Arena:** A non-scheduled recalibration mode. Bots are paired repeatedly by closest rating (least-played bots first, colours random, no immediate repeat pairings) for a chosen number of games (or until stopped). Every result updates both ratings, so new bots find their level and stale ratings converge — use the Elo leaderboard to watch the pool settle.
 
 
-Choose bots and a Single (1x) or Double (2x, colours reversed) round robin. Colours are assigned so no bot is more than one game off balance. Standings update after every game: points, W/D/L, and **Sonneborn-Berger** (points of opponents you beat plus half the points of opponents you drew), then wins. Review any finished game, export the tournament as one `.pgn`, pause or stop at any time.
+Choose bots and a Single (1x) or Double (2x, colours reversed) round robin. Colours are assigned so no bot is more than one game off balance. Standings update after every game: points, W/D/L, and **Sonneborn-Berger** (points of opponents you beat plus half the points of opponents you drew), then wins. Review any finished game, export the tournament as one `.pgn`, pause or stop at any time. In the game review, ←/→ step a move, Home/End jump to either end, **`f` flips the board**, **Copy FEN** puts the position on the board on your clipboard (paste it straight into the v2 inspector or an engine), and **PGN** downloads that one game.
 
 Each bot stores `rating` (start 1500) and `games_played`. After every game both bots are updated with standard Elo (K = 40 for a bot's first 20 games, then 20) and saved to IndexedDB immediately, so ratings survive reloads, builder saves, and are included in JSON backups. Study-Lab games against Stockfish do not affect ratings. The latest tournament (standings and games) is also kept in IndexedDB; it is not part of the JSON backup. Games in progress when the page is closed are discarded.
 

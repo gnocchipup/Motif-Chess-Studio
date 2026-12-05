@@ -30,8 +30,10 @@ The browser suites expect `127.0.0.1`; `vite preview` binds `localhost` (IPv6) b
 `--host 127.0.0.1 --port 4319` and set `TEST_URL=http://127.0.0.1:4319`.
 Scratch diagnostics live in the gitignored `test-artifacts/`: `endgame-probe.ts` (repetition/shuffle
 counts and root score spreads), `builder-check.mjs` (quality sliders + ply labels), `v2-probe.ts` (trains a
-BinProp v2 model against real Stockfish under Node and prints agreement / CV / gate / severity numbers) and
-`builder-v2.mjs` (Playwright: build, report, save, library).
+BinProp v2 model against real Stockfish under Node and prints agreement / CV / gate / severity numbers),
+`builder-v2.mjs` (Playwright: build, report, save, library), `seed-v2-backup.ts` (writes a workspace backup
+with a frozen v2 bot + a legacy bot) and `polish-check.mjs` (Playwright: library routing, the v2 book
+section, the position inspector on the 28.Qxh5 FEN, and the game review's Copy FEN / `f`).
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.
@@ -52,8 +54,11 @@ Playwright output goes to `test-artifacts/` (gitignored).
   discovered never passes), sampling + seeded simulation, training-vs-honest views, legacy short weight
   vectors, λ-vector slopes, synthetic learning (phase sign flip, motif preference), game-grouped folds +
   3-fold λ tuning + CV, the full `fitV2Model` report, `decideBotMove` on the v2 path with a fake engine
-  (gate removes the losing move, deterministic replay, engine failure falls back) and `normalizeBot`
-  persistence (round-trip, truncated vector rejected → legacy policy).
+  (gate removes the losing move, deterministic replay, engine failure falls back), `normalizeBot`
+  persistence (round-trip, truncated vector rejected → legacy policy), and the **position inspector**
+  (play weights are a distribution over survivors, `w · x` splits exactly across families, a below-floor
+  move is gated with weight 0, pills are signed with hidden motifs flagged, temperature tracks the
+  randomness slider).
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
 - `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),

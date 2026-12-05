@@ -10,27 +10,34 @@
  * game-grouped CV, then measure the realism gate against the player's own severity table.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowDownToLine, ArrowRight, Download, Library, LoaderCircle, Play, Save, Sparkles, Upload } from 'lucide-react';
+import { Chess } from 'chess.js';
+import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Sparkles, Upload } from 'lucide-react';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { botUsername } from '../lib/identity';
 import type { SeverityStats } from '../lib/modelV2/calibration';
 import { fitV2Model, layoutOfModel, sampleV2Positions } from '../lib/modelV2/fit';
+import { inspectV2Position, type V2CandidateReport, type V2Inspection } from '../lib/modelV2/inspect';
 import { V2_CFG_ALL, type V2FeatureConfig } from '../lib/modelV2/layout';
 import { analysePosition, trajectoryDepthsFor, type Analyser } from '../lib/modelV2/pipeline';
 import { toModelLine } from '../lib/modelV2/play';
 import type { V2Model } from '../lib/modelV2/persisted';
 import type { V2Analyzed } from '../lib/modelV2/types';
 import { downloadFile, fetchChessComGames, fetchLichessGames, parsePgnCollection, sampleSelectorLabel, type SampleMode, type SampleSelector } from '../lib/pgn';
-import { createBook } from '../lib/polyglot';
+import { createBook, inspectBook } from '../lib/polyglot';
 import { normalizeBot, saveBook, saveBot } from '../lib/storage';
 import { DEFAULT_TUNING, type BotProfile, type BookRecord, type ParsedGame } from '../lib/types';
 import { Header, SectionHeading } from './ui';
+import ChessBoard from './ChessBoard';
 
 /** Search shape the dataset is produced with. Play must use the same one, so it is stored on the model. */
 const MODEL_DEPTH = 12;
 const MODEL_LINES = 10;
 /** Extra candidates beyond the MultiPV list, so a player's off-list move can be learned and played. */
 const MODEL_DISCOVER = 4;
+/** Wall-clock cap for one inspector pass. The model's own depth still decides when the search stops. */
+const INSPECT_MS = 2500;
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
 
 const FEATURE_LABELS: { key: keyof V2FeatureConfig; label: string; hint: string }[] = [
   { key: 'traj', label: 'Search trajectory', hint: 'How early the engine liked the move (depths 1–11): obvious vs calculated.' },
@@ -65,6 +72,53 @@ function motifWeightsFrom(model: V2Model): Record<string, number> {
   });
   return weights;
 }
+
+const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
+const signed = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}`;
+
+/** One candidate row of the position inspector: weights, pills, gate verdict and score families. */
+function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; favourite: boolean }) {
+  const shown = candidate.pills.slice(0, 6);
+  const more = candidate.pills.length - shown.length;
+  const families = candidate.contributions.filter((entry) => Math.abs(entry.value) >= 0.01);
+  const prefix = candidate.verdict === 'gated' ? 'BLUNDER GATED' : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
+  return (
+    <div className={`inspect-row ${candidate.kept ? '' : 'gated'} ${favourite ? 'favourite' : ''}`}>
+      <div className="inspect-row-head">
+        <strong>{candidate.san}</strong>
+        <span className="inspect-eval">{candidate.evalLabel}</span>
+        <span className="inspect-rank">{candidate.rank > 0 ? `SF #${candidate.rank}` : 'off-list'}</span>
+        <span className="inspect-loss">{candidate.loss < 0.05 ? 'best' : `−${candidate.loss.toFixed(1)}% win`}</span>
+        <span className="inspect-weights">{pct(candidate.weight)} → <b>{pct(candidate.playWeight)}</b></span>
+      </div>
+      <p className={`inspect-explain ${candidate.verdict}`}>{prefix ? `${prefix} · ` : ''}{candidate.explain}</p>
+      {candidate.pills.length > 0 && (
+        <div className="inspect-pills">
+          {shown.map((pill) => (
+            <span
+              key={`${pill.id}-${pill.hidden ? 'end' : 'after'}`}
+              className={`inspect-pill ${pill.weight < 0 ? 'negative' : ''} ${pill.hidden ? 'hidden-motif' : ''}`}
+              title={`${pill.label}${pill.hidden ? ' — hidden until the end of the engine line' : ' — after the move'} · learned weight ${signed(pill.weight)}`}
+            >
+              {pill.label} {signed(pill.weight)}{pill.hidden ? ' ·PV' : ''}
+            </span>
+          ))}
+          {more > 0 && <span className="inspect-pill more">+{more} more</span>}
+        </div>
+      )}
+      {families.length > 0 && (
+        <div className="inspect-families">
+          {families.map((entry) => (
+            <span key={entry.name} className={entry.value < 0 ? 'down' : 'up'} title={`w · x for ${entry.name}`}>
+              {entry.name} {signed(entry.value)}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 
 function Slider({ label, value, display, hint, onChange }: { label: string; value: number; display: string; hint: string; onChange: (value: number) => void }) {
   return (
@@ -104,12 +158,16 @@ type Props = {
   onBusy?: (busy: boolean) => void;
   /** Called after a save so the app's library and book list stay in sync. */
   onWorkspaceChanged: (bot: BotProfile, book?: BookRecord) => void;
+  /** A book was created or imported here, outside of a bot save. */
+  onBookSaved?: (book: BookRecord) => void;
+  /** Opened from the library: this bot's model, gate and identity are loaded into the workshop. */
+  openBot?: BotProfile | null;
   onPlay: (botId: string) => void;
   onOpenLibrary: () => void;
 };
 
-export default function BuilderV2({ bots, books, engineReady, notify, onBusy, onWorkspaceChanged, onPlay, onOpenLibrary }: Props) {
-  const [draft, setDraft] = useState<BotProfile>(blankV2Bot);
+export default function BuilderV2({ bots, books, engineReady, notify, onBusy, onWorkspaceChanged, onBookSaved, openBot, onPlay, onOpenLibrary }: Props) {
+  const [draft, setDraft] = useState<BotProfile>(() => openBot ? structuredClone(openBot) : blankV2Bot());
   const [rawPgn, setRawPgn] = useState('');
   const [sourceLabel, setSourceLabel] = useState('');
   const [parsedGames, setParsedGames] = useState<ParsedGame[] | null>(null);
@@ -117,7 +175,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const [sampleMode, setSampleMode] = useState<SampleMode>('player');
   const [sampleCount, setSampleCount] = useState(80);
   const [skipMoves, setSkipMoves] = useState(12);
-  const [cfg, setCfg] = useState<V2FeatureConfig>(V2_CFG_ALL);
+  const [cfg, setCfg] = useState<V2FeatureConfig>(openBot?.modelV2?.cfg ?? V2_CFG_ALL);
   const [tuneMotif, setTuneMotif] = useState(true);
   const [gamesSource, setGamesSource] = useState<'lichess' | 'chesscom'>('lichess');
   const [handle, setHandle] = useState('');
@@ -129,17 +187,44 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const [busy, setBusy] = useState('');
   const [stage, setStage] = useState('');
   const [progress, setProgress] = useState(0);
+  const [maxBookPly, setMaxBookPly] = useState(21);
+  const [targetOnly, setTargetOnly] = useState(true);
+  const [bookBusy, setBookBusy] = useState(false);
+  const [inspectFen, setInspectFen] = useState(START_FEN);
+  const [inspectFlip, setInspectFlip] = useState(false);
+  const [inspectBusy, setInspectBusy] = useState(false);
+  const [inspection, setInspection] = useState<V2Inspection | null>(null);
+  const [fenCopied, setFenCopied] = useState(false);
   const cancelRef = useRef(false);
 
+  /** The saved profile this workshop was opened on, if any — kept for the source caption only. */
+  const openedFrom = openBot ? `${openBot.source || 'Saved profile'} · ${openBot.samplesAnalyzed} positions` : '';
   const model = draft.modelV2;
   const selector: SampleSelector = sampleMode === 'player'
     ? { mode: 'player', name: targetPlayer.trim() }
     : { mode: sampleMode };
+  /** A FEN is only worth drawing when chess.js can read it. */
+  const inspectBoard = (() => {
+    try { return new Chess(inspectFen); } catch { return null; }
+  })();
 
   useEffect(() => () => { cancelRef.current = true; }, []);
 
   function update(updates: Partial<BotProfile>) {
     setDraft((current) => ({ ...current, ...updates }));
+  }
+
+  /** "New model bot" starts from scratch: the draft, the loaded PGN, the report and the inspector all reset. */
+  function resetWorkshop() {
+    setDraft(blankV2Bot());
+    setRawPgn('');
+    setParsedGames(null);
+    setSourceLabel('');
+    setTargetPlayer('');
+    setProgress(0);
+    setStage('');
+    setInspection(null);
+    setInspectFen(START_FEN);
   }
 
   /** Busy text plus the app-level flag that locks the engine switch while a build runs. */
@@ -180,10 +265,10 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   }
 
   /** The browser adapter: `PostGameAnalyzer`, converted into the model's mover-POV convention. */
-  function browserAnalyser(analyzer: PostGameAnalyzer): Analyser {
+  function browserAnalyser(analyzer: PostGameAnalyzer, maxTimeMs = 10000): Analyser {
     return {
       analyse: async (fen, options) => {
-        const result = await analyzer.evaluateMultipvFull(fen, options.depth, options.multipv, 10000, {
+        const result = await analyzer.evaluateMultipvFull(fen, options.depth, options.multipv, maxTimeMs, {
           wantPv: options.wantPv,
           ...(options.trajDepths?.length ? { trajDepths: options.trajDepths } : {}),
           ...(options.searchmoves?.length ? { searchmoves: options.searchmoves } : {}),
@@ -273,6 +358,99 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
       markBusy('');
     }
   }
+  /** Resolve the games a book is built from: the parsed collection, or a fresh parse of the loaded PGN. */
+  async function bookGames(): Promise<ParsedGame[]> {
+    const games = parsedGames ?? (await parsePgnCollection(rawPgn)).games;
+    setParsedGames(games);
+    return games;
+  }
+
+  /**
+   * The explicit opening-book builder, the same technique as the v1 builder: only the sampled moves — so the
+   * book covers exactly the opening the model never sees — up to a chosen ply.
+   */
+  async function generateBook() {
+    if (!rawPgn.trim()) return notify('Load a PGN collection first: the book is built from those games.', true);
+    if (targetOnly && sampleMode === 'player' && !targetPlayer.trim()) return notify('Enter the target player, or turn off Target only.', true);
+    setBookBusy(true);
+    try {
+      const games = await bookGames();
+      const name = `${draft.name.trim() || sampleSelectorLabel(selector)} · opening`;
+      const book = createBook(games, name, Math.max(1, Math.min(80, maxBookPly)), targetOnly ? selector : null);
+      await saveBook(book);
+      onBookSaved?.(book);
+      setDraft((current) => ({ ...current, bookId: book.id }));
+      notify(`${book.name} created and attached (${book.entryCount} moves). Save the bot to keep the link.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not generate the book.', true);
+    } finally { setBookBusy(false); }
+  }
+
+  /** Import a Polyglot .bin and attach it, without a detour through the Books screen. */
+  async function importBookFiles(files: FileList | null) {
+    if (!files?.length) return;
+    try {
+      const imported: BookRecord[] = [];
+      for (const file of Array.from(files)) {
+        if (!file.name.toLowerCase().endsWith('.bin')) throw new Error('Select a Polyglot .bin file.');
+        const data = await file.arrayBuffer();
+        const book: BookRecord = {
+          id: crypto.randomUUID(), name: file.name.replace(/\.bin$/i, ''), data, ...inspectBook(data),
+          source: 'Uploaded .bin', createdAt: new Date().toISOString(),
+        };
+        await saveBook(book);
+        imported.push(book);
+      }
+      imported.forEach((book) => onBookSaved?.(book));
+      setDraft((current) => ({ ...current, bookId: imported[0].id }));
+      notify(`${imported.length} Polyglot book${imported.length === 1 ? '' : 's'} added and attached.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not import that book.', true);
+    }
+  }
+
+  function copyInspectFen() {
+    const fen = inspectBoard?.fen() ?? inspectFen;
+    navigator.clipboard?.writeText(fen).then(() => {
+      setFenCopied(true);
+      window.setTimeout(() => setFenCopied(false), 1600);
+    }, () => notify('Could not copy the FEN.', true));
+  }
+
+  /**
+   * One ranked pass through the pipeline the bot actually plays, reported step by step: the model's weights,
+   * the repetition discount, the gate's verdict and the feature families behind each score.
+   */
+  async function inspectNow() {
+    if (!model) return notify('Build the model first, then inspect a position.', true);
+    if (!engineReady) return notify('Start Stockfish first: the inspection needs its ranked lines.', true);
+    if (!inspectBoard) return notify('That FEN is not a legal position.', true);
+    if (inspectBoard.isGameOver()) return notify('That position is already over — there is no move to weigh.', true);
+    setInspectBusy(true);
+    const analyzer = new PostGameAnalyzer();
+    try {
+      const fen = inspectBoard.fen();
+      const result = await inspectV2Position({
+        fen,
+        model,
+        analyser: browserAnalyser(analyzer, INSPECT_MS),
+        randomness: draft.tuning.randomness,
+        floor: draft.tuning.modelFloor,
+        leakPercent: draft.tuning.modelLeak,
+        blunderLevelPercent: draft.tuning.modelBlunderLevel,
+        repeatPenaltyPercent: draft.tuning.modelRepeatPenalty,
+      });
+      setInspection(result);
+      setInspectFen(fen);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not inspect that position.', true);
+    } finally {
+      analyzer.dispose();
+      setInspectBusy(false);
+    }
+  }
+
+
 
   async function save(asNew: boolean) {
     if (!draft.modelV2) return notify('Build the model first.', true);
@@ -291,8 +469,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
       let book: BookRecord | undefined;
       if (!bot.bookId && parsedGames?.length) {
         try {
-          const bookPly = Math.max(2, skipMoves * 2 - 3);
-          const created = createBook(parsedGames, `${bot.name || 'Opening'} · opening`, bookPly, sampleMode === 'player' ? null : selector);
+          // Same population as the model: a book of everyone's moves would play lines this bot never learned.
+          const bookPly = Math.max(2, Math.min(80, skipMoves * 2 - 3));
+          const created = createBook(parsedGames, `${bot.name || 'Opening'} · opening`, bookPly, selector);
           await saveBook(created);
           book = created;
           bot = { ...bot, bookId: created.id };
@@ -324,7 +503,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         eyebrow="06 / MOVE MODEL · V2"
         title={<>Build how a player <em>chooses</em>.</>}
         description="A learned distribution over Stockfish's own ranked moves, gated to the player's real error rate. Nothing here is shared with the original builder."
-        action={<button type="button" className="outline-button" onClick={() => setDraft(blankV2Bot())}><Sparkles size={16} /> New model bot</button>}
+        action={<button type="button" className="outline-button" onClick={resetWorkshop}><Sparkles size={16} /> New model bot</button>}
       />
       <div className="builder-grid">
         <div className="builder-main">
@@ -379,6 +558,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
               <label className="form-field sample-field"><span>SKIP MOVES</span><input type="number" min="0" max="30" value={skipMoves} onChange={(event) => setSkipMoves(Number(event.target.value))} /></label>
             </div>
             <p className="field-caption">The first {skipMoves} moves are the opening book's job, so they are never sampled — a book move is not a decision. A quarter of the games is held out and never trained on, so the agreement below is honest.</p>
+            {openedFrom && <p className="field-caption">Opened from your library: {openedFrom}. The frozen model, its motif order and its gate are loaded as saved — add a PGN above only if you want to rebuild it.</p>}
           </section>
 
           <section className="builder-section">
@@ -483,7 +663,41 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
           )}
 
           <section className="builder-section">
-            <SectionHeading number="06" title="Play style" detail="How the model is drawn from, and how far it may stray. The gate values above are measured; these sliders override them." />
+            <SectionHeading number="06" title="Opening book" detail="Book moves are played instantly and never scored by the model, so the book must cover exactly the opening the model never learned." />
+            <div className="book-select-row">
+              <label className="form-field">
+                <span>ATTACHED POLYGLOT BOOK</span>
+                <select value={draft.bookId || ''} onChange={(event) => update({ bookId: event.target.value || null })}>
+                  <option value="">No book / model from move one</option>
+                  {books.map((book) => <option value={book.id} key={book.id}>{book.name}</option>)}
+                </select>
+              </label>
+              <label className="outline-button compact upload-book">
+                <Upload size={15} /> Upload .bin
+                <input type="file" accept=".bin" hidden onChange={(event) => { void importBookFiles(event.target.files); event.target.value = ''; }} />
+              </label>
+            </div>
+            <div className="generate-row">
+              <div>
+                <strong>Make a book from these PGNs</strong>
+                <span>Only the sampled moves{sampleMode === 'player' ? ` (${targetPlayer.trim() || 'one player'})` : ` (${sampleSelectorLabel(selector)})`}, or every move in the collection.</span>
+              </div>
+              <div className="generate-options">
+                <label className="mini-field">MAX PLY <input type="number" min="1" max="80" value={maxBookPly} onChange={(event) => setMaxBookPly(Number(event.target.value))} /></label>
+                <label className="checkbox-field"><input type="checkbox" checked={targetOnly} onChange={(event) => setTargetOnly(event.target.checked)} /> Target only</label>
+                <button className="text-action" type="button" onClick={generateBook} disabled={!rawPgn || bookBusy || !!busy}>
+                  {bookBusy ? <LoaderCircle className="spin" size={15} /> : null} Generate .bin <ArrowRight size={15} />
+                </button>
+              </div>
+            </div>
+            {attachedBook && <p className="attached-note"><Check size={15} /> Attached: {attachedBook.name} · {attachedBook.entryCount} moves</p>}
+            <p className="field-caption">
+              The model only decides moves after move {skipMoves}. Saving without a book builds one to ply {Math.max(2, Math.min(80, skipMoves * 2 - 3))} from the same sampled population, so the two never overlap or leave a gap.
+            </p>
+          </section>
+
+          <section className="builder-section">
+            <SectionHeading number="07" title="Play style" detail="How the model is drawn from, and how far it may stray. The gate values above are measured; these sliders override them." />
             <div className="slider-grid">
               <Slider
                 label="Move randomness" value={draft.tuning.randomness ?? 55}
@@ -516,10 +730,69 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 onChange={(value) => updateTuning({ modelRepeatPenalty: value })}
               />
             </div>
-            <p className="field-caption">
-              Opening book: {attachedBook ? `${attachedBook.name} (${attachedBook.entryCount} moves)` : `none yet — saving builds one to ply ${Math.max(2, skipMoves * 2 - 3)}, exactly the moves the model never saw`}.
-              Book moves are played instantly and never scored by the model.
-            </p>
+          </section>
+
+          <section className="builder-section last-section">
+            <SectionHeading number="08" title="Inspect a position" detail="Paste a FEN and watch this model decide. Same pipeline the bot plays: one ranked Stockfish pass, the learned weights, the realism gate — reported candidate by candidate." />
+            <div className="inspect-form">
+              <label className="form-field inspect-fen">
+                <span>FEN</span>
+                <input value={inspectFen} onChange={(event) => setInspectFen(event.target.value)} spellCheck={false} placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" />
+              </label>
+              <button type="button" className="secondary-button analyze-button" onClick={inspectNow} disabled={inspectBusy || !model || !engineReady || !!busy}>
+                {inspectBusy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={17} />}{inspectBusy ? 'Inspecting' : 'Inspect'}
+              </button>
+              <button type="button" className="small-action" onClick={copyInspectFen}><Copy size={15} /><span>{fenCopied ? 'Copied' : 'Copy FEN'}</span></button>
+              <button type="button" className="small-action" onClick={() => setInspectFen(START_FEN)}><RotateCcw size={15} /><span>Start</span></button>
+            </div>
+            {!inspectBoard && <p className="field-caption">That FEN cannot be read yet — paste a complete position.</p>}
+            {!model && <p className="field-caption">The inspector uses this workshop's model: build one above, or open a v2 bot from the library.</p>}
+            {!engineReady && <p className="field-caption">Stockfish is not ready: the inspector needs its ranked lines.</p>}
+            <div className="inspect-grid">
+              <div className="inspect-board">
+                <div className="inspect-board-head">
+                  <span className="eyebrow">{inspectBoard ? `${inspectBoard.turn() === 'w' ? 'WHITE' : 'BLACK'} TO MOVE` : 'NO POSITION'} · {inspection ? inspection.phase : 'uninspected'}</span>
+                  <button type="button" className="board-tool" onClick={() => setInspectFlip((value) => !value)}><RotateCcw size={14} /> Flip</button>
+                </div>
+                {inspectBoard
+                  ? <ChessBoard position={inspectBoard} humanColor="w" orientation={inspectFlip ? 'b' : 'w'} canMove={false} onMove={() => {}} />
+                  : <div className="inspect-board-empty">Paste a FEN to draw it.</div>}
+                {inspection && (() => {
+                  const favourite = inspection.candidates[inspection.favouriteIndex];
+                  return favourite ? (
+                    <p className="field-caption">
+                      Most likely here: <strong>{favourite.san}</strong> at {pct(favourite.playWeight)} of the play pool
+                      {inspection.summary.repeatCount ? ` · ${inspection.summary.repeatCount} repetition${inspection.summary.repeatCount === 1 ? '' : 's'} discounted` : ''}.
+                    </p>
+                  ) : null;
+                })()}
+              </div>
+              <div className="inspect-report">
+                {!inspection || !model ? (
+                  <p className="side-empty">Run an inspection to see the model's weights, the gate's verdicts and the motifs behind them.</p>
+                ) : (
+                  <>
+                    <div className="calib-stats inspect-stats">
+                      <div><strong>{inspection.summary.n}</strong><span>Candidates</span></div>
+                      <div><strong>{inspection.summary.withinFloor}</strong><span>Inside {inspection.summary.floor}% floor</span></div>
+                      <div><strong>{inspection.summary.gated}</strong><span>Blunder gated</span></div>
+                      <div><strong>T {inspection.summary.temperature.toFixed(2)}</strong><span>Temperature</span></div>
+                    </div>
+                    <p className="inspect-favourite">
+                      Play pool: {inspection.candidates.filter((candidate) => candidate.kept).map((candidate) => `${candidate.san} ${pct(candidate.playWeight)}`).join(' · ') || 'empty'}
+                    </p>
+                    <div className="inspect-rows">
+                      {inspection.candidates.map((candidate) => (
+                        <InspectRow key={candidate.uci} candidate={candidate} favourite={candidate.index === inspection.favouriteIndex} />
+                      ))}
+                    </div>
+                    <div className="inspect-summary">
+                      {inspection.notes.map((note) => <p key={note}><Info size={13} />{note}</p>)}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
           </section>
         </div>
         <aside className="builder-side">

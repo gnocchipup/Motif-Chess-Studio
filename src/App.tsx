@@ -204,6 +204,8 @@ export default function App() {
   const [draft, setDraft] = useState<BotProfile | null>(null);
   /** 'create' opens a blank personality; 'edit' loads a saved one and updates it on save. */
   const [builderMode, setBuilderMode] = useState<'create' | 'edit'>('create');
+  /** The saved v2 bot the model workshop is editing; '' means a fresh model bot. */
+  const [builderV2BotId, setBuilderV2BotId] = useState('');
   const [libraryQuery, setLibraryQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -348,6 +350,21 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [view, moveRecords.length, viewPly]);
 
+  // `f` flips the Play board at any time, including before the first move — the same shortcut the review uses.
+  useEffect(() => {
+    if (view !== 'play') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+      if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault();
+        setOrientation((current) => current === 'w' ? 'b' : 'w');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [view]);
+
   const selectedBot = bots.find((bot) => bot.id === selectedBotId) || bots[0];
   const opponent = matchBot || selectedBot;
 
@@ -357,6 +374,8 @@ export default function App() {
     ? bots.filter((bot) => bot.name.toLowerCase().includes(libraryQueryText) || botUsername(bot).toLowerCase().includes(libraryQueryText) || bot.description.toLowerCase().includes(libraryQueryText))
     : bots;
   const savedDraftBot = draft ? bots.find((bot) => bot.id === draft.id) : undefined;
+  /** Library → workshop routing for v2 bots; a stale id (deleted, or restored from a backup) reads as new. */
+  const openV2Bot = builderV2BotId ? bots.find((bot) => bot.id === builderV2BotId) ?? null : null;
   const draftDirty = view === 'builder' && draft
     ? (builderMode === 'create' || !savedDraftBot || botFingerprint(draft) !== botFingerprint(savedDraftBot))
     : false;
@@ -947,6 +966,18 @@ export default function App() {
   function selectDraft(bot: BotProfile) { setDraft(structuredClone(bot)); setSelectedBotId(bot.id); setBuilderMode('edit'); setShowAllMotifs(false); }
   /** The Bot builder opened without a library selection always starts a fresh personality. */
   function startNewBot() { setDraft(blankBot()); setBuilderMode('create'); setShowAllMotifs(false); setView('builder'); }
+  /** The v2 workshop opened from the nav starts a fresh model bot; a saved one is loaded by `openBotInBuilder`. */
+  function startNewModelBot() { setBuilderV2BotId(''); setView('builder2'); }
+  /**
+   * A library card opens the workshop that can actually edit that bot: a bot with a frozen v2 model belongs in
+   * Bot builder v2 (its weights and gate are not editable in the v1 builder), everything else in v1. The `key`
+   * on the component makes a different bot remount into a fresh draft.
+   */
+  function openBotInBuilder(bot: BotProfile) {
+    if (bot.tuning.policy === 'v2' && bot.modelV2) { setBuilderV2BotId(bot.id); setView('builder2'); return; }
+    selectDraft(bot);
+    setView('builder');
+  }
   function updateDraft(updates: Partial<BotProfile>) { setDraft((current) => current ? { ...current, ...updates } : current); }
   function updateTuning(key: keyof BotProfile['tuning'], value: number) { setDraft((current) => current ? { ...current, tuning: { ...current.tuning, [key]: value } } : current); }
   /**
@@ -1354,7 +1385,7 @@ export default function App() {
           <div className="sidebar-group-label">WORKSPACE</div>
           <nav className="nav-list" aria-label="Main navigation">
             {NAV.map(({ id, label, icon: Icon }) => (
-              <button type="button" key={id} className={`nav-item ${view === id ? 'active' : ''}`} onClick={() => { if (id === 'builder') startNewBot(); else setView(id); }} aria-label={label} aria-current={view === id ? 'page' : undefined}>
+              <button type="button" key={id} className={`nav-item ${view === id ? 'active' : ''}`} onClick={() => { if (id === 'builder') startNewBot(); else if (id === 'builder2') startNewModelBot(); else setView(id); }} aria-label={label} aria-current={view === id ? 'page' : undefined}>
                 <Icon size={18} strokeWidth={1.8} /><span>{label}</span>{view === id && <span className="nav-indicator" />}
               </button>
             ))}
@@ -1699,14 +1730,14 @@ export default function App() {
                 </div>
                 <div className="bot-card-grid">
                   {libraryBots.map((bot, index) => (
-                    <button type="button" className="bot-card" key={bot.id} onClick={() => { selectDraft(bot); setView('builder'); }} title={`Edit ${bot.name || 'this bot'}`}>
+                    <button type="button" className="bot-card" key={bot.id} onClick={() => openBotInBuilder(bot)} title={`Edit ${bot.name || 'this bot'} in ${bot.modelV2 ? 'Bot builder v2' : 'the bot builder'}`}>
                       <div className="bot-card-head">
                         <span className={`bot-monogram tone-${index % 3}`}>{bot.name.charAt(0) || '?'}</span>
                         <div className="bot-card-id"><strong>{bot.name || 'Untitled bot'}</strong><small>{botUsername(bot)}</small></div>
                         <ChevronRight size={18} />
                       </div>
                       <p className="bot-card-desc">{bot.description || 'No description yet.'}</p>
-                      <div className="bot-card-stats"><span>Elo {Math.round(bot.rating)}</span><span>{bot.games_played} {bot.games_played === 1 ? 'game' : 'games'}</span>{bot.quality && <span className="measured">measured</span>}</div>
+                      <div className="bot-card-stats"><span>Elo {Math.round(bot.rating)}</span><span>{bot.games_played} {bot.games_played === 1 ? 'game' : 'games'}</span>{bot.modelV2 && <span className="measured">model v2</span>}{bot.quality && <span className="measured">measured</span>}</div>
                     </button>
                   ))}
                   {!libraryBots.length && (
@@ -1719,8 +1750,10 @@ export default function App() {
             {view === 'builder2' && (
               <motion.div key="builder2" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
                 <BuilderV2
+                  key={`v2-${openV2Bot?.id ?? 'new'}`}
                   bots={bots}
                   books={books}
+                  openBot={openV2Bot}
                   engineReady={engineStatus === 'ready'}
                   notify={showNotice}
                   onBusy={(busy) => setBuilderBusy(busy ? 'Model v2' : '')}
@@ -1729,6 +1762,7 @@ export default function App() {
                     if (book) setBooks((current) => [...current.filter((item) => item.id !== book.id), book]);
                     setSelectedBotId(bot.id);
                   }}
+                  onBookSaved={(book) => setBooks((current) => [...current.filter((item) => item.id !== book.id), book])}
                   onPlay={(botId) => { setSelectedBotId(botId); setView('play'); }}
                   onOpenLibrary={() => setView('library')}
                 />

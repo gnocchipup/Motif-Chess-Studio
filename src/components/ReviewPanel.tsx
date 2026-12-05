@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Chess } from 'chess.js';
-import { ChevronLeft, ChevronRight, Download, Pause, Play, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download, Pause, Play, RotateCcw } from 'lucide-react';
 import ChessBoard from './ChessBoard';
 import { downloadFile, formatClock } from '../lib/pgn';
 import type { PlayedGame } from '../lib/types';
@@ -13,6 +13,7 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
   const [auto, setAuto] = useState(false);
   const [flip, setFlip] = useState(false);
   const [copiedError, setCopiedError] = useState(false);
+  const [fenCopied, setFenCopied] = useState(false);
   const game = games.find((item) => item.id === selectedId) ?? games[0] ?? null;
   const gameId = game?.id;
   const length = game?.moves.length ?? 0;
@@ -27,7 +28,7 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
   }, [auto, ply, length]);
 
   // Keyboard navigation while reviewing a game (tournament and study review share this panel):
-  // Arrow keys step a move, Home/End jump to either end. Ignore while typing in a field.
+  // Arrow keys step a move, Home/End jump to either end, and `f` flips the board. Ignore while typing.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -36,6 +37,7 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
       else if (event.key === 'ArrowRight') { event.preventDefault(); setAuto(false); setPly((value) => Math.min(length, value + 1)); }
       else if (event.key === 'Home') { event.preventDefault(); setAuto(false); setPly(0); }
       else if (event.key === 'End') { event.preventDefault(); setAuto(false); setPly(length); }
+      else if (event.key === 'f' || event.key === 'F') { event.preventDefault(); setFlip((value) => !value); }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -67,6 +69,22 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
     </div>
   );
   const last = ply > 0 ? game.moves[ply - 1] : undefined;
+
+  // Copy the position on the board, not the game: that is the thing worth pasting into an engine or a bug
+  // report when a game looks wrong.
+  async function copyFen() {
+    const fen = position.fen();
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(fen);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = fen; area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+    }
+    setFenCopied(true);
+    window.setTimeout(() => setFenCopied(false), 1600);
+  }
 
   // An adjudicated game keeps the failure on its record, because the toast is transient and reloading the
   // page (the usual way to open DevTools) clears the console.
@@ -113,7 +131,8 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
             <button type="button" aria-label="Next move" onClick={() => { setAuto(false); setPly(Math.min(length, ply + 1)); }} disabled={ply >= length}><ChevronRight size={17} /></button>
             <button type="button" aria-label="Last position" onClick={() => { setAuto(false); setPly(length); }} disabled={ply >= length}><ChevronRight size={15} /><ChevronRight size={15} /></button>
           </div>
-          <button type="button" className="board-tool" onClick={() => setFlip((value) => !value)}><RotateCcw size={14} /> Flip</button>
+          <button type="button" className="board-tool" onClick={() => setFlip((value) => !value)} title="Flip board (F)"><RotateCcw size={14} /> Flip</button>
+          <button type="button" className="board-tool" onClick={copyFen} title="Copy the position on the board as FEN"><Copy size={13} /> {fenCopied ? 'Copied' : 'Copy FEN'}</button>
           <button type="button" className="export-link" onClick={() => downloadFile(game.pgn, `${game.white}-vs-${game.black}.pgn`.replace(/[^a-zA-Z0-9.-]+/g, '_'), 'application/x-chess-pgn')}><Download size={14} /> PGN</button>
         </div>
         <div className="review-meta"><strong>{game.result}</strong> by {game.termination.toLowerCase()} / {game.moves.length} plies / {game.control.primary.minutes}+{game.control.primary.increment}</div>

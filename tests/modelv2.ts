@@ -10,7 +10,7 @@ import { decideBotMove, uci } from '../src/lib/bot';
 import { normalizeBot } from '../src/lib/storage';
 import { DEFAULT_TUNING, type BotProfile } from '../src/lib/types';
 import type { ScoredLine } from '../src/lib/engine';
-import type { V2Model } from '../src/lib/modelV2/persisted';
+import { normalizeV2Model, type V2Model } from '../src/lib/modelV2/persisted';
 import {
   contextMultiplier, effectiveMissRate, fitMissRates, hiddenMotifIndices, keepProbability, missRateFor, shrinkRate,
 } from '../src/lib/modelV2/blindness';
@@ -25,6 +25,7 @@ import {
 } from '../src/lib/modelV2/model';
 import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
+import { evalLabelOf, inspectCandidates } from '../src/lib/modelV2/inspect';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperatureOf } from '../src/lib/modelV2/sampling';
 import { simulateMoves, type SimPosition } from '../src/lib/modelV2/simulate';
@@ -447,6 +448,63 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const unset = normalizeBot({ ...bot, tuning: { ...bot.tuning, policy: undefined } });
   assert.equal(unset.tuning.policy, undefined);
   assert.equal(unset.tuning.modelFloor, undefined, 'legacy bots carry no v2 sliders');
+}
+
+// ---- the position inspector: the same pipeline, reported step by step -----------------------------
+{
+  // A hand-built model with three deliberate weights: motif 3 liked, motif 5 disliked (hidden), rank-1 liked.
+  const weights = new Array<number>(LAYOUT.F).fill(0);
+  weights[LAYOUT.offSf + 0] = 0.6;
+  weights[LAYOUT.offA + 3] = 1.5;
+  weights[LAYOUT.offB + 5] = -0.75;
+  const inspected = normalizeV2Model({
+    version: 1,
+    cfg: { sf: true, traj: false, move: true, motifA: true, motifB: true, ctx: false, phase: false, progress: false },
+    motifIds: MOTIF_IDS,
+    w: weights,
+    lam: DEFAULT_LAM,
+    depth: 12,
+    multipv: 10,
+    calibration: { ...DEFAULT_V2_CALIBRATION, floor: 20, leak: 0, blunderLevel: 0 },
+  });
+  assert.ok(inspected, 'the hand-built model validates');
+
+  // best / a small slip / a losing move, all legal in the middlegame FEN.
+  const inspCands: V2Cand[] = [
+    cand('a1b1', 10, 1, 1 << 3, (1 << 3) | (1 << 5), { san: 'Rb1' }),
+    cand('c3b5', -40, 2, 0, 0, { san: 'Nb5' }),
+    cand('d3h7', -320, 3, 0, 0, { san: 'Bxh7' }),
+  ];
+  const inspection = inspectCandidates({
+    fen: MID_FEN, color: 'w', model: inspected!, cands: inspCands, randomness: 55,
+  });
+  assert.equal(inspection.summary.n, 3);
+  assert.equal(inspection.summary.floor, 20, 'the floor comes from the model');
+  assert.equal(inspection.candidates[2].verdict, 'gated', 'a move past the floor is blunder gated');
+  assert.equal(inspection.candidates[2].playWeight, 0, 'and carries no play weight');
+  assert.ok(inspection.candidates[2].loss > 20);
+  const keptWeight = inspection.candidates.reduce((sum, entry) => sum + entry.playWeight, 0);
+  assert.ok(Math.abs(keptWeight - 1) < 1e-9, 'the play weights are a distribution over the survivors');
+  for (const entry of inspection.candidates) {
+    const total = entry.contributions.reduce((sum, family) => sum + family.value, 0);
+    assert.ok(Math.abs(total - entry.score) < 1e-9, `w · x splits exactly across families (${entry.san})`);
+  }
+  const pills = inspection.candidates[0].pills;
+  const liked = pills.find((pill) => pill.id === MOTIF_IDS[3]);
+  const hidden = pills.find((pill) => pill.id === MOTIF_IDS[5]);
+  assert.ok(liked && !liked.hidden && Math.abs(liked.weight - 1.5) < 1e-9, 'a motif the model likes is a positive pill');
+  assert.ok(hidden && hidden.hidden && Math.abs(hidden.weight + 0.75) < 1e-9, 'a motif only visible at the end of the PV is a hidden pill');
+  assert.deepEqual(inspection.candidates[0].hidden, [hidden!.label]);
+  assert.equal(inspection.summary.temperature, temperatureOf(55));
+  const favourite = inspection.candidates[inspection.favouriteIndex];
+  assert.ok(favourite.kept, 'the most likely move always comes from the play pool');
+  assert.equal(favourite.playWeight, Math.max(...inspection.candidates.map((entry) => entry.playWeight)));
+  assert.ok(inspection.notes.length >= 4, 'the report explains how the weights were arrived at');
+  assert.match(inspection.candidates[2].explain, /gated/);
+  assert.equal(evalLabelOf({ cp: 120 }), '+1.20');
+  assert.equal(evalLabelOf({ cp: 0 }), '0.00');
+  assert.equal(evalLabelOf({ cp: 2950, mate: 5 }), '#5');
+  assert.equal(evalLabelOf({ cp: -2950, mate: -5 }), '-#5');
 }
 
 console.log(`model v2 · layout F=${LAYOUT.F} (${LAYOUT.baseF} base + ${LAYOUT.offProgress - LAYOUT.baseF} slopes) · all checks passed`);
