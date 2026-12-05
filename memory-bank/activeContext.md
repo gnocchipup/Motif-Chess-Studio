@@ -1,6 +1,65 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — the Play-style sliders now move the reported weights)
+## Current focus (2026-12-06, latest — the Rxf2 report: Lite and Full are different players)
+
+**The report.** Batman's tournament game (`mbot_batman_chess` vs `mbot_gnocchipup`, 300+3, "Thorough" think time, 1×)
+on `6k1/1p4p1/3B4/1KP5/P3rp2/8/1P3r2/2r2R1R w - - 0 34` played **34.Rxf2**, and the review tooltip said
+`Clock 01:28 / spent 8.9s / motif · model v2 · 82% · SF #1 · 14 cand · gate 15 (−11)` — while the builder's inspector,
+on that same FEN, had **Rxc1 at 82 %** and Rxf2 at 1.3 %.
+
+**Status: the case is narrowed, not closed.** Measurement has eliminated both of my first two explanations, and the
+engine is not the obvious difference:
+
+| hypothesis | verdict |
+| --- | --- |
+| the v2 rank pass was starved by the "Thorough (1000 ms)" cap | **eliminated** — this is nearly a 5-piece ending; d12 completes in ~100 ms and every budget from 300 to 4000 ms returns the same move |
+| the game ran Full and the inspector Lite | **eliminated by the user** — both were Lite |
+| Lite's plain MultiPV-10 search on this FEN leads with `Rxf2` | **eliminated** — Lite ranks `Rxc1` #1 (+3.28) and `Rxf2` #2 (+0.53) at every budget, cold, Hash 16, depth 12 (`test-artifacts/rxf2-budget.ts`) |
+| bound (`upperbound`/`lowerbound`) lines reaching the rank map | **not observed** — zero bound lines in that search, though the asymmetry is real (see below) |
+
+So the play-time **engine output itself was anomalous**: `SF #1` is `cands[0].rank`, i.e. "first line the play adapter
+returned", and a clean Lite search never returns `Rxf2` first. The leading suspects, in order:
+1. **A worker that was reused while a search was still in flight.** `searchScored` used to write every `info` line into
+   whatever request was current and carried no request id, so a previous position's MultiPV lines could land in this
+   search's map (a same-side-to-move position where `Rxf2` was #1 would do it). That whole class was fixed on
+   **2026-12-06** — `reclaimStale` (terminate the worker), `engine.stop?.()` before `pool.release`, and a recorded
+   `fallback` — and this game is dated **2026-12-05**, i.e. played on the build *before* those fixes.
+2. **The bound-line asymmetry**: `PostGameAnalyzer` rejects `parsed.bound`, the play handler only guards the
+   *trajectory* and would store a partial score at its rank. Unproven here, cheap to harden.
+3. **A model JSON that is not the one that played** (re-saved/re-downloaded after the game). This cannot move `SF #1`,
+   only the 82 %, so it is a secondary explanation at best.
+
+**What shipped (the user's framing: "show the true performance of our bots in these bot vs bot tests").**
+- **The v2 ranked pass is never starved.** `createPlayAnalyser` used to give the main pass 60 % of the budget (600 ms of
+  a 1000 ms "Thorough" cap); it now takes **the whole remaining budget**, and the two follow-ups run on fixed floors
+  (discovery scan 120 ms, off-list pricing 200 ms — a deliberate ~0.3 s overshoot). `V2_MIN_BUDGET_MS = 2500` is a
+  floor for v2 decisions in **arena and live Play**, chosen because it is the inspector's own pass length; it is applied
+  before the clock clamps (`remaining·.2`, `remaining − 35`) and divided by Simulation speed. A legacy bot still obeys a
+  Fast/Thorough cap exactly (`tests/modelv2.ts` asserts ≥ 2 500 ms for a v2 bot and ≤ 200 ms for a legacy one).
+- **Realised depth, everywhere.** `ScoredLine.depth` (from the stored entry) → `toModelLine` prefers it over the
+  requested depth → the v2 note gained `d9` (`model v2 · 79% · SF #1 · 14 cand · d9 · gate 5`), and the inspector's
+  `d12 × 10 lines` is finally the truth rather than the request.
+- **The budget and the build are recorded.** `BotDecision.searchMs` / `.engineBuild`, `GameMove.searchMs` /
+  `.engineBuild`, `PlayedGame.searchCapMs` / `.speedScale`, `MoveRecord` likewise; the review tooltip reads
+  `spent 8.9s (2.5s search) / motif on full · …`, the review meta prints `1000 ms cap at 4×`, and the inspector's first
+  note names its build (`… on Stockfish 19 lite`). `BrowserEngine.buildName` was added for that; `isV2Bot` moved from
+  `App.tsx` into `bot.ts` so arena/live play/UI cannot drift.
+- **The inspector now says what it is.** A note states it is a *reference pass* (~2.5 s, fixed) and that a game move may
+  search less; a second note states that Lite and Full disagree by pawns on a sharp position and that a note is only
+  comparable with a report from the same build.
+
+**Measured after the change** (`test-artifacts/polish-check.mjs`, real browser): the live v2 move now reads
+`Clock 10:05 / spent 0.7s (2.5s search) / motif on lite / model v2 · 11% · SF #2 · 14 cand · d8 · gate 5 (−2)` — the
+2.5 s is the new floor, `d8` is the realised depth, `on lite` is the build. `test-artifacts/slider-check.mjs` still
+passes (leak / temperature / floor all move the reported play weights). `tsc --noEmit` clean, `vite build` 3 818.85 kB,
+`modelv2`, `smoke`, `quality`, `features2` pass.
+
+**Open, deliberately:** the leading suspect above is the pre-2026-12-06 worker-reuse class — the *fixes* are already in
+(one commit earlier), so the honest next step is to harden the bound-line path and to check the next report against the
+new telemetry (`on lite`, `(2.5s search)`, `d12`) rather than to guess further. If a fresh game (post-fix build) shows
+`SF #1` on a move that a clean search disagrees with, the tooltip now carries everything needed to prove it.
+
+## Earlier focus (2026-12-06, later still — the Play-style sliders now move the reported weights)
 
 **The report.** "In Bot builder v2 nothing happens when I change *Leak through the floor* or *Move randomness* — I
 expected the weights to change. Blunder floor works, it changes what moves are gated." Correct on both counts, and
@@ -47,7 +106,7 @@ temperature 0 vs 100 moves the favourite's weight and flattens the rest, blindne
 `smoke`, `quality`, `features2`, `vite build` 3 816.63 kB, `test-artifacts/polish-check.mjs` (14 candidates / 13 gated
 / 65 pills / 6 notes, live move `model v2 · 79% · SF #1 · 14 cand · gate 5 (−2)`) and `test-artifacts/slider-check.mjs`.
 
-## Earlier focus (2026-12-06, later still — the candidate pool: 10 → 14, train/serve parity)
+## Earlier focus (2026-12-06, later — the candidate pool: 10 → 14, train/serve parity)
 
 **The question.** "Why only 10 candidates in the inspector? I expected 14 — we trained for off-list moves and added
 4." The answer had two halves, and the second was a bug:

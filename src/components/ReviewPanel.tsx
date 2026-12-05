@@ -135,7 +135,7 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
           <button type="button" className="board-tool" onClick={copyFen} title="Copy the position on the board as FEN"><Copy size={13} /> {fenCopied ? 'Copied' : 'Copy FEN'}</button>
           <button type="button" className="export-link" onClick={() => downloadFile(game.pgn, `${game.white}-vs-${game.black}.pgn`.replace(/[^a-zA-Z0-9.-]+/g, '_'), 'application/x-chess-pgn')}><Download size={14} /> PGN</button>
         </div>
-        <div className="review-meta"><strong>{game.result}</strong> by {game.termination.toLowerCase()} / {game.moves.length} plies / {game.control.primary.minutes}+{game.control.primary.increment}</div>
+        <div className="review-meta"><strong>{game.result}</strong> by {game.termination.toLowerCase()} / {game.moves.length} plies / {game.control.primary.minutes}+{game.control.primary.increment}{game.searchCapMs !== undefined ? ` / ${game.searchCapMs > 0 ? `${game.searchCapMs} ms cap` : 'search follows the clock'}${game.speedScale && game.speedScale > 1 ? ` at ${game.speedScale}×` : ''}` : ''}</div>
         {game.technical && (
           <details className="technical-error">
             <summary>Adjudicated: {game.technical.message}</summary>
@@ -150,7 +150,9 @@ export default function ReviewPanel({ games, showRound, emptyText }: Props) {
           {game.moves.map((move, index) => (
             <span key={index} className="review-move-wrap">
               {(move.color === 'w' || index === 0) && <span className="mv-num">{base + Math.floor((index + offset) / 2)}{move.color === 'w' ? '.' : '...'}</span>}
-              <button type="button" className={`mv ${ply === index + 1 ? 'selected' : ''}`} title={`Clock ${formatClock(move.clockMs)} / spent ${(move.usedMs / 1000).toFixed(1)}s / ${move.source}${move.tacticalNote ? ` · ${move.tacticalNote}` : ''}`} onClick={() => { setAuto(false); setPly(index + 1); }}>{move.san}</button>
+              {/* `spent` is the simulated think time that drained the clock; the parentheses are the real search
+                  budget the move was granted, which is what decides how deep the engine got. */}
+              <button type="button" className={`mv ${ply === index + 1 ? 'selected' : ''}`} title={`Clock ${formatClock(move.clockMs)} / spent ${(move.usedMs / 1000).toFixed(1)}s${move.searchMs !== undefined ? ` (${(move.searchMs / 1000).toFixed(1)}s search)` : ''} / ${move.source}${move.engineBuild ? ` on ${move.engineBuild}` : ''}${move.tacticalNote ? ` · ${move.tacticalNote}` : ''}`} onClick={() => { setAuto(false); setPly(index + 1); }}>{move.san}</button>
             </span>
           ))}
         </div>

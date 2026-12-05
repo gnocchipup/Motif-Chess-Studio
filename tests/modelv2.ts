@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
+import { playGame } from '../src/lib/arena';
 import { decideBotMove, uci } from '../src/lib/bot';
 import { normalizeBot } from '../src/lib/storage';
 import { DEFAULT_TUNING, type BotProfile } from '../src/lib/types';
@@ -26,7 +27,7 @@ import {
 import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
 import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates } from '../src/lib/modelV2/inspect';
-import { createPlayAnalyser } from '../src/lib/modelV2/play';
+import { createPlayAnalyser, toModelLine, V2_MIN_BUDGET_MS } from '../src/lib/modelV2/play';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
@@ -430,7 +431,7 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
     { uci: 'd2d4', rank: 1, whiteCp: 25, whiteMate: null, pv: ['d2d4'] },
     { uci: 'a2a3', rank: 2, whiteCp: -700, whiteMate: null, pv: ['a2a3'] },
   ];
-  const fakeEngine = { searchScored: async () => ({ best: 'e2e4', lines, complete: true }) };
+  const fakeEngine = { searchScored: async () => ({ best: 'e2e4', lines, complete: true }), buildName: 'full' };
 
   const first = await decideBotMove(new Chess(), bot, undefined, fakeEngine as never, 200, null, { deterministic: true });
   assert.ok(first.model, 'the v2 policy explains its move');
@@ -440,6 +441,9 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.ok(first.model!.gate.removed >= 1, 'the gate removed the piece-losing move');
   assert.ok(!first.model!.kept.includes(2), 'a2a3 (-40 win%) is unreachable at floor 20');
   assert.match(first.model!.note, /model v2/);
+  assert.match(first.model!.note, /· d8 ·/, 'the note names the depth the engine actually reached');
+  assert.ok((first.searchMs ?? 0) > 0, 'the decision records the real budget it was given');
+  assert.equal(first.engineBuild, 'full', 'and which Stockfish build answered');
   assert.ok(uci(first.move).length >= 4);
 
   const second = await decideBotMove(new Chess(), bot, undefined, fakeEngine as never, 200, null, { deterministic: true });
@@ -473,6 +477,51 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const unset = normalizeBot({ ...bot, tuning: { ...bot.tuning, policy: undefined } });
   assert.equal(unset.tuning.policy, undefined);
   assert.equal(unset.tuning.modelFloor, undefined, 'legacy bots carry no v2 sliders');
+
+  // ---- a v2 move's budget survives the event cap --------------------------------------------------
+  // The reported 2026-12-06 case, in miniature: an event with a "Thorough (1000 ms)" cap. A legacy bot is
+  // bounded by the cap, but a v2 bot's whole policy is one ranked pass, so the pass may not be starved below
+  // the builder inspector's own — otherwise the tournament measures a weaker bot than the report describes.
+  const legalEngine = {
+    buildName: 'lite',
+    search: async (fen: string) => new Chess(fen).moves({ verbose: true }).map((move) => uci(move)),
+    searchScored: async (fen: string) => {
+      const lines = new Chess(fen).moves({ verbose: true }).map((move, rank) => {
+        const line = uci(move);
+        return { uci: line, rank, whiteCp: 0, whiteMate: null, pv: [line], depth: 9 };
+      });
+      return { best: lines[0]?.uci ?? null, lines, complete: true };
+    },
+  } as never;
+  const control = { primary: { minutes: 5, increment: 3, moves: 'G' as const }, secondary: { minutes: 5, increment: 3, moves: 'G' as const } };
+  const hooks = { isStopped: () => false, waitIfPaused: async () => {} };
+  const v2Game = await playGame({
+    white: { kind: 'bot', bot }, black: { kind: 'bot', bot: { ...bot, id: 'v2-arena-b', name: 'Arena v2 b' } },
+    books: [], control, engine: legalEngine, searchCapMs: 1000, speedScale: 1, maxMoves: 2, ...hooks,
+  });
+  assert.ok(v2Game, 'the v2 game completes');
+  assert.equal(v2Game!.searchCapMs, 1000, 'the game records the event cap');
+  assert.equal(v2Game!.speedScale, 1);
+  assert.ok(v2Game!.moves.length > 0);
+  assert.ok(
+    v2Game!.moves.every((move) => (move.searchMs ?? 0) >= V2_MIN_BUDGET_MS),
+    `every v2 move got at least the inspector's pass (${v2Game!.moves.map((move) => move.searchMs).join(', ')} against a 1000 ms cap)`,
+  );
+  assert.ok(v2Game!.moves.some((move) => /model v2/.test(move.tacticalNote ?? '')), 'the v2 policy really decided those moves');
+  assert.ok(v2Game!.moves.some((move) => /· d9 ·/.test(move.tacticalNote ?? '')), 'and their notes carry the realised depth');
+  assert.ok(v2Game!.moves.every((move) => move.engineBuild === 'lite'), 'every move names the build that decided it');
+
+  // The floor is a v2 rule, not a tournament rule: a legacy bot still obeys the cap.
+  const legacyBot: BotProfile = { ...bot, id: 'v1-arena', name: 'Arena v1', modelV2: undefined, tuning: { ...bot.tuning, policy: undefined } };
+  const v1Game = await playGame({
+    white: { kind: 'bot', bot: legacyBot }, black: { kind: 'bot', bot: { ...legacyBot, id: 'v1-arena-b', name: 'Arena v1 b' } },
+    books: [], control, engine: legalEngine, searchCapMs: 200, speedScale: 1, maxMoves: 1, ...hooks,
+  });
+  assert.ok(v1Game && v1Game.moves.length > 0);
+  assert.ok(
+    v1Game!.moves.every((move) => (move.searchMs ?? 0) <= 200),
+    `a legacy bot still obeys the cap (${v1Game!.moves.map((move) => move.searchMs).join(', ')})`,
+  );
 }
 
 // ---- the position inspector: the same pipeline, reported step by step -----------------------------
@@ -501,12 +550,14 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
     cand('d3h7', -320, 3, 0, 0, { san: 'Bxh7' }),
   ];
   const inspection = inspectCandidates({
-    fen: MID_FEN, color: 'w', model: inspected!, cands: inspCands, randomness: 55,
+    fen: MID_FEN, color: 'w', model: inspected!, cands: inspCands, randomness: 55, engineBuild: 'lite',
   });
   assert.equal(inspection.summary.n, 3);
   assert.equal(inspection.summary.floor, 20, 'the floor comes from the model');
   assert.equal(inspection.summary.engineLines, 3, 'the report says how many engine lines it saw');
   assert.equal(inspection.summary.engineDepth, 12, 'and how deep they were');
+  assert.equal(inspection.summary.engineBuild, 'lite', 'the report names the Stockfish build it used');
+  assert.match(inspection.notes[0], /Stockfish 19 lite/, 'in the note too, so it is comparable with a game move');
   assert.match(inspection.notes[0], /Book moves never reach the model/, 'the report states its own scope');
   assert.equal(inspection.candidates[2].verdict, 'gated', 'a move past the floor is blunder gated');
   assert.equal(inspection.candidates[2].playWeight, 0, 'and carries no play weight');
@@ -612,10 +663,10 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(discoveredPool.cands.find((cand) => cand.uci === 'h2h4')?.discovered, true);
 
   // The play adapter must forward that batch, or the extras are dropped and the bot sees only the MultiPV list.
-  const recorded: { searchmoves?: string[] }[] = [];
+  const recorded: { searchmoves?: string[]; ms: number }[] = [];
   const fakeEngine = {
-    searchScored: async (_fen: string, _depth: number, _multipv: number, _ms: number, options?: { searchmoves?: string[] }) => {
-      recorded.push({ ...(options?.searchmoves ? { searchmoves: options.searchmoves } : {}) });
+    searchScored: async (_fen: string, _depth: number, _multipv: number, ms: number, options?: { searchmoves?: string[] }) => {
+      recorded.push({ ms, ...(options?.searchmoves ? { searchmoves: options.searchmoves } : {}) });
       return { best: 'a1b1', lines: [{ uci: 'a1b1', rank: 0, whiteCp: 0, whiteMate: null, pv: ['a1b1'] }], complete: true };
     },
   };
@@ -624,6 +675,32 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.deepEqual(recorded[0].searchmoves, ['h2h4', 'g2g3'], 'createPlayAnalyser passes searchmoves through to the engine');
   await playAnalyser.analyse(MID_FEN, { depth: 10, multipv: 2 });
   assert.equal(recorded[1].searchmoves, undefined, 'a plain pass sends no searchmoves at all');
+
+  // ---- the budget split: the ranked pass is the policy, so it gets the budget -----------------------
+  // Reported 2026-12-06: a 1000 ms "Thorough" cap left the rank pass 600 ms, Stockfish led with a different
+  // move than it does at 2.5 s, and the bot played a move the inspector rated at 1 %. The pass now takes
+  // everything and the two cheap follow-ups run on small fixed floors (a deliberate ~0.3 s overshoot).
+  assert.equal(V2_MIN_BUDGET_MS, 2500, 'a v2 move never searches less than the builder inspector does');
+  const budgetCalls: number[] = [];
+  const budgetEngine = {
+    searchScored: async (_fen: string, _depth: number, _multipv: number, ms: number) => {
+      budgetCalls.push(ms);
+      return { best: null, lines: [], complete: true };
+    },
+  };
+  const budgetAnalyser = createPlayAnalyser(budgetEngine as never, 2500);
+  await budgetAnalyser.analyse(MID_FEN, { depth: 12, multipv: 10, trajDepths: [1, 2, 3] });
+  await budgetAnalyser.analyse(MID_FEN, { depth: 4, multipv: 20, wantPv: false });
+  await budgetAnalyser.analyse(MID_FEN, { depth: 12, multipv: 4, searchmoves: ['a1b1', 'h2h4'] });
+  assert.equal(budgetCalls[0], 2500, 'the ranked pass gets the whole budget');
+  assert.equal(budgetCalls[1], 120, 'the discovery scan runs on a floor');
+  assert.equal(budgetCalls[2], 200, 'off-list pricing runs on a floor too');
+
+  // ---- the realised depth survives into the model's line -------------------------------------------
+  const realised = toModelLine({ uci: 'a1a2', rank: 0, whiteCp: 10, whiteMate: null, pv: ['a1a2'], depth: 9 }, 'w', 12);
+  assert.equal(realised.depth, 9, 'the depth the engine actually reached wins over the one that was asked for');
+  const requested = toModelLine({ uci: 'a1a2', rank: 0, whiteCp: 10, whiteMate: null, pv: ['a1a2'] }, 'w', 12);
+  assert.equal(requested.depth, 12, 'a line without a realised depth falls back to the request');
 }
 
 console.log(`model v2 · layout F=${LAYOUT.F} (${LAYOUT.baseF} base + ${LAYOUT.offProgress - LAYOUT.baseF} slopes) · all checks passed`);

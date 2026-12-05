@@ -19,7 +19,8 @@ import { useStudyRunner, useTournamentRunner } from './hooks/useRunners';
 import { DEFAULT_RATING, eloUpdate } from './lib/arena';
 import { BrowserEngine, setEngineBuildPreference, type EngineBuild } from './lib/engine';
 import { ANALYSIS_DEPTH, buildAnnotatedPgn, PostGameAnalyzer, type GameAnalysisReport } from './lib/gameAnalysis';
-import { decideBotMove } from './lib/bot';
+import { decideBotMove, isV2Bot } from './lib/bot';
+import { V2_MIN_BUDGET_MS } from './lib/modelV2/play';
 import { runCalibration } from './lib/calibrate';
 import { pickRandomMatch, pushRecentOpponent } from './lib/matchmaking';
 import { getPositionFeatures, MOTIFS, profilePositions } from './lib/motifs';
@@ -65,13 +66,6 @@ const SAMPLE_MODE_SUBJECT: Record<SampleMode, string> = {
 
 type Notice = { message: string; error?: boolean };
 type PickerWindow = Window & { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> };
-
-/**
- * A bot only *plays* the v2 policy when the flag and a validated model are both present (`normalizeBot` keeps
- * the model even when the flag is missing). Routing, the library chip and the builder must all agree with
- * that rule, or a bot can look like a v2 bot in the UI while playing the original pipeline.
- */
-const isV2Bot = (bot: BotProfile) => bot.tuning.policy === 'v2' && !!bot.modelV2;
 
 const NAV: { id: View; label: string; icon: typeof Swords }[] = [
   { id: 'play', label: 'Play a game', icon: Swords },
@@ -285,7 +279,7 @@ export default function App() {
   const pausedAtRef = useRef(0);
   const gameTokenRef = useRef(0);
   const previousPressureRef = useRef({ tension: 0, king: 0 });
-  const commitRef = useRef<(from: Square, to: Square, promotion: PieceSymbol | undefined, source: MoveRecord['source'], tacticalNote?: string) => boolean>(() => false);
+  const commitRef = useRef<(from: Square, to: Square, promotion: PieceSymbol | undefined, source: MoveRecord['source'], tacticalNote?: string, searchMs?: number, engineBuild?: 'lite' | 'full') => boolean>(() => false);
   const syncRef = useRef<() => boolean>(() => false);
   const flagRef = useRef<(side: Color) => void>(() => {});
   const botsRef = useRef<BotProfile[]>([]);
@@ -621,7 +615,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  function commitMove(from: Square, to: Square, promotion: PieceSymbol | undefined, source: MoveRecord['source'], tacticalNote?: string): boolean {
+  function commitMove(from: Square, to: Square, promotion: PieceSymbol | undefined, source: MoveRecord['source'], tacticalNote?: string, searchMs?: number, engineBuild?: 'lite' | 'full'): boolean {
     if (stateRef.current !== 'playing' || !syncClock()) return false;
     const board = gameRef.current;
     const side = board.turn();
@@ -634,7 +628,11 @@ export default function App() {
     const updated = finishMove(clocksRef.current, side, activeControlRef.current);
     clocksRef.current = updated; setDisplayClocks(updated);
     board.setComment(`[%clk ${clockTag(updated[side])}] [%emt ${clockTag(usedMs)}]`);
-    const record: MoveRecord = { color: side, san: candidate.san, from, to, promotion, clockMs: updated[side], usedMs, source, tacticalNote };
+    const record: MoveRecord = {
+      color: side, san: candidate.san, from, to, promotion, clockMs: updated[side], usedMs, source, tacticalNote,
+      ...(searchMs !== undefined ? { searchMs } : {}),
+      ...(engineBuild ? { engineBuild } : {}),
+    };
     recordsRef.current = [...recordsRef.current, record];
     setMoveRecords(recordsRef.current); setGamePly(recordsRef.current.length);
     lastTickRef.current = Date.now(); turnStartedRef.current = lastTickRef.current;
@@ -714,19 +712,28 @@ export default function App() {
       setThinking('Calculating tactical variations');
       let chosen: Move;
       let tacticalNote: string | undefined;
+      let searchMs: number | undefined;
+      let engineBuild: 'lite' | 'full' | undefined;
       try {
         // The clock decides how long a move may take, exactly as the tournament runner does; the single
         // ceiling is LONG_SEARCH_MS in tactics.ts. A deep bot used to be hard-capped at 5 s *here*, which
         // is why a 15+10 game searched like a 3+2 one no matter what the search budget said. Shallow bots
         // keep their short cap — they are meant to be fallible and fast.
         const clockBudget = Math.min(targetMs * .86, remaining * .2, remaining - 35);
-        const budget = Math.max(0, matchBot!.tuning.tacticalDepth >= 6 ? clockBudget : Math.min(2800, clockBudget));
+        const capped = matchBot!.tuning.tacticalDepth >= 6 || isV2Bot(matchBot!) ? clockBudget : Math.min(2800, clockBudget);
+        // A v2 move is one ranked pass and nothing else, so it never searches less than the builder's
+        // inspector does — a starved pass plays a different move, not a faster one.
+        const budget = isV2Bot(matchBot!)
+          ? Math.max(0, Math.min(Math.max(capped, V2_MIN_BUDGET_MS), remaining * .2, remaining - 35))
+          : Math.max(0, capped);
         const decision = await decideBotMove(board, matchBot!, undefined, engineRef.current, budget, previous, {
           remainingClockMs: remaining,
           shouldAbort: () => cancelled || token !== gameTokenRef.current || stateRef.current !== 'playing',
         });
         if (!decision.engineOk && !cancelled) showNotice('Engine unavailable. Playing via selective tactical search and motifs.', true);
         chosen = decision.move;
+        searchMs = decision.searchMs;
+        engineBuild = decision.engineBuild;
         tacticalNote = [
           decision.tactical?.summaryNote ?? decision.model?.note,
           decision.fallback ? `model v2 fell back: ${decision.fallback}` : '',
@@ -736,7 +743,7 @@ export default function App() {
       setThinking('Choosing a plan');
       const wait = Math.max(0, Math.min(targetMs - (Date.now() - started), clocksRef.current[board.turn()] - 250));
       if (wait > 0) await new Promise((resolve) => window.setTimeout(resolve, wait));
-      if (!cancelled && token === gameTokenRef.current && stateRef.current === 'playing' && board.fen() === fen) commitRef.current(chosen.from, chosen.to, chosen.promotion, 'motif', tacticalNote);
+      if (!cancelled && token === gameTokenRef.current && stateRef.current === 'playing' && board.fen() === fen) commitRef.current(chosen.from, chosen.to, chosen.promotion, 'motif', tacticalNote, searchMs, engineBuild);
     }
     playBotMove();
     return () => { cancelled = true; };
@@ -1683,7 +1690,7 @@ export default function App() {
                                   type="button"
                                   className={`move-cell ${currentPly === ply ? 'selected' : ''}`}
                                   onClick={() => setViewPly(ply === moveRecords.length ? null : ply)}
-                                  title={`Clock ${formatClock(record.clockMs)} / spent ${(record.usedMs / 1000).toFixed(1)}s / ${record.source}${record.tacticalNote ? ` / ${record.tacticalNote}` : ''}${evalNote}`}
+                                  title={`Clock ${formatClock(record.clockMs)} / spent ${(record.usedMs / 1000).toFixed(1)}s${record.searchMs !== undefined ? ` (${(record.searchMs / 1000).toFixed(1)}s search)` : ''} / ${record.source}${record.engineBuild ? ` on ${record.engineBuild}` : ''}${record.tacticalNote ? ` / ${record.tacticalNote}` : ''}${evalNote}`}
                                 >
                                   <span className="move-san-wrap">
                                     <strong>{record.san}</strong>

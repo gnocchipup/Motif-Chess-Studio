@@ -159,12 +159,16 @@ memory-bank/              # this documentation
   positions with 5 seeds, picks the minimum histogram distance to the player's severity table, then fits the miss rates
   at that floor and sweeps `blunderLevel`; `report.gateBeatsUngated` states honestly whether the gate beat the ungated
   model. `report.evaluationSet` says `'train'` when too few games existed to hold any out.
-- **Play.** `decideV2Move` = one ranked pass (`createPlayAnalyser` keeps a running budget: main pass 60 %, discovery
-  35 %, follow-ups the rest) → `planV2Candidates` (`rankCandidates` → repetition prior → `applyGate` → renormalised
-  survivors) → `sampleIndex` at `T = 0.5 + 1.5·randomness/100`. Note format:
-  `model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`, with `· 14 cand` inserted when the pool is wider than
-  the MultiPV list. `gateConfigFor` resolves slider-vs-model defaults, and the inspector reuses both helpers so a
-  report cannot describe a pipeline the bot does not run.
+- **Play.** `decideV2Move` = one ranked pass (`createPlayAnalyser`) → `planV2Candidates` (`rankCandidates` → repetition
+  prior → `applyGate` → renormalised survivors) → `sampleIndex` at `T = 0.5 + 1.5·randomness/100`. The **ranked pass
+  takes the whole budget**: on this path one search *is* the policy, so the two follow-ups run on fixed floors instead
+  (discovery scan 120 ms, off-list pricing 200 ms — a deliberate ~0.3 s overshoot) and `V2_MIN_BUDGET_MS = 2500` floors
+  a v2 decision in arena and live play, before the clock clamps and `/ speedScale`, because that is the builder
+  inspector's own pass length (before 2026-12-06 the main pass took 60 % — 600 ms of a 1000 ms "Thorough" cap). Note
+  format: `model v2 · 31% · SF #2 · 14 cand · d9 · gate 20 (−3, 1 missed) · −18% win`, where `d9` is the depth the
+  engine **actually** completed (`ScoredLine.depth` → `toModelLine`, never the requested depth). `gateConfigFor` resolves
+  slider-vs-model defaults, and the inspector reuses both helpers so a report cannot describe a pipeline the bot does
+  not run. A legacy bot is untouched: it still obeys Fast/Balanced/Thorough caps exactly.
 - **The pool is the fitted pool.** `analyseCandidates` prices up to `model.discover` moves found *outside* the MultiPV
   list in one batched `searchmoves` call, appended with `rank: 0` / `discovered: true`. That batch must reach the
   engine: `BrowserEngine.searchScored` gained `searchmoves?: string[]` (emitted only when non-empty, so every existing
@@ -194,7 +198,19 @@ memory-bank/              # this documentation
   wrapper that analyses the FEN through an `Analyser` with the model's own depth/multipv/motif settings. The builder
   drives it with `PostGameAnalyzer` (2.5 s slice) — never `BrowserEngine`, which keeps its score-blind role. Its
   sliders show the **effective** gate values (explicit slider, else `model.calibration`), because a `?? 0` default
-  displayed a fitted 50 % leak as 0 %.
+  displayed a fitted 50 % leak as 0 %. The report now also states what it *is*: the build that produced it
+  (`engineBuild` — Lite or Full), that it is a fixed reference pass (~2.5 s, so a game move may have searched less), and
+  that Lite and Full disagree by pawns on a sharp position, so a note is only comparable with a report from the same
+  build.
+- **Lite and Full can disagree, so the build is recorded.** `BrowserEngine.buildName` /
+  `getEngineBuildPreference()` expose which WASM is running, and it is recorded on every decision
+  (`BotDecision.engineBuild` → `GameMove.engineBuild` → `MoveRecord.engineBuild`) next to the real budget
+  (`searchMs`) and the game's event settings (`PlayedGame.searchCapMs` / `.speedScale`). On
+  `6k1/1p4p1/3B4/1KP5/P3rp2/8/1P3r2/2r2R1R w - - 0 34` (2026-12-06) Full ranks `Rxf2` first where Lite ranks
+  `Rxc1` first by 3.3 pawns at the same depth (d12 in ~100 ms each), and because a v2 model is "SF #1 in the player's
+  style" that alone would change the move — so a note is only comparable with a report from the same build. That
+  particular report turned out **not** to be a build difference (both runs were Lite); it exists because ruling the
+  hypothesis out must not cost a day of guessing.
 
 **Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
 `loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,

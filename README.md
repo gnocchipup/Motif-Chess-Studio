@@ -95,27 +95,45 @@ ungated bot, gated bot.
 **Calibration** still runs. At play time it makes **one** ranked engine pass (with the same depth, line count and
 discovery setting the data was built with — 10 MultiPV lines **plus up to four discovered moves outside that list,
 priced in one `searchmoves` batch**), turns the candidates into probabilities, applies the gate, and samples with a
-temperature. The move note reports the pool size when it is wider than the MultiPV list (`model v2 · 79% · SF #1 ·
-14 cand · gate 5`), which is the cheapest way to confirm the bot is seeing the same kind of pool it was fitted on.
-There is **no tactical search**: the player's distribution *is* the policy, and their mistakes are part of
-it. Three sliders adjust it — move randomness (temperature), the blunder floor, the leak, motif blindness and a
-repetition penalty (a memoryless model would shuffle in a drawn position; the player does not). Without Stockfish a v2
-bot falls back to the original motif path rather than pretending to have a model.
+temperature. The move note reports the pool size when it is wider than the MultiPV list and the depth the engine
+actually reached: `model v2 · 79% · SF #1 · 14 cand · d9 · gate 5`. There is **no tactical search**: the player's
+distribution *is* the policy, and their mistakes are part of it. Three sliders adjust it — move randomness
+(temperature), the blunder floor, the leak, motif blindness and a repetition penalty (a memoryless model would
+shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
+rather than pretending to have a model.
+
+**The ranked pass is the whole policy, so it is never starved.** On the v2 path one search decides the move, so the
+pass takes the entire budget the clock allows (the two cheap follow-ups — a depth-4 discovery scan and the off-list
+pricing — run on 120/200 ms floors instead of taking a share), and a v2 move is never given less than **2.5 s** of
+real search in a tournament or in Play. That floor is the builder inspector's own pass length, so a reviewed game and
+a report describe the same search; it is still clamped by the clock (`20 % of what is left`, `remaining − 35 s`) and
+divided by **Simulation speed**. A legacy bot is unchanged and still obeys a "Fast (200 ms)" or "Thorough (1000 ms)"
+cap exactly. Every committed move records how much search it actually bought (`searchMs`), the depth reached, and the
+engine build that decided it, so the review tooltip reads `Clock 10:05 / spent 0.7s (2.5s search) / motif on lite ·
+model v2 · …` instead of leaving the real budget to be guessed.
 
 **Opening book.** Bot builder v2 has its own book section (attach a library book, upload a `.bin`, or **Generate .bin** with a max ply and *Target only*), using the same Polyglot writer as the original builder. Saving a project with no book attached still builds one automatically, to ply `2 × skip − 3`, i.e. exactly the moves the model never saw, so the book and the model cannot overlap or leave a gap. Both paths record only the **sampled population's** moves, so a book never plays lines the model was not fitted on.
 
 **Inspecting a position.** The last section of Bot builder v2 is a troubleshooting bench: paste a **FEN**, and press **Inspect** (Copy FEN / Start are next to it; the little board flips). It runs the *same* pipeline the bot plays — one ranked Stockfish pass, the learned weights, the repetition prior and the realism gate — and reports it move by move:
 
 - every candidate's SAN, mover-POV evaluation, SF rank (or `discovered` for a move found outside the MultiPV list), and the win% it gives up;
-- its **model weight** (what the learned distribution wanted) and its **play weight** (what is left after the gate, renormalised over the survivors);
+- its **model weight** (what the learned distribution wanted) and its **play weight** — the chance the move is actually played, averaged over the gate's leak/blindness draws and the temperature draw, so *every* play-style slider moves it;
 - why it ended where it did, e.g. *"Model 31.0% → repeat ×0.80 = 24.8% · gives up 34.2% win, past the 20% floor → gated (8.4% chance it slips through)"*;
 - **motif pills** — each motif the move turns on with the weight it activates, dashed when the motif is only visible at the end of the engine's line (the blindness gate's input);
 - a **score-family breakdown** (`engine evaluation`, `move type`, `motifs after the move`, `motifs at the end of the PV`, `phase shift`, `mate progress`) showing how much each family pushed that candidate up or down, and
 - a summary of how the final weights were produced: how many candidates were inside the floor, how many the gate removed, the leak and blindness settings, any repetition discount, and the temperature.
 
-The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled. The report also states its own limits: it lists the engine pass it ran (`d12 × 10 lines + 4 discovered`), it **never sees book moves** (a book move is played without the model), and it has **no game history**, so the repetition prior is off — a move the game discounted for repeating is not discounted here.
+The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled. The report also states its own limits: it lists the engine pass it ran and the build (`d12 × 10 lines + 4 discovered` on Stockfish 19 lite), it **never sees book moves** (a book move is played without the model), and it has **no game history**, so the repetition prior is off — a move the game discounted for repeating is not discounted here.
 
-**When the game disagrees with the inspector**, hover the move in the game review. The tooltip names the path that produced it: `book` means an opening-book move (the model is not consulted), `model v2 · …` means the model really chose it, and a note containing **`model v2 fell back: …`** means the model could not run for that move (for example Stockfish was busy after a paused game) and the bot played the original motif pipeline instead — that path has no engine grading, so it can be far worse than anything the inspector shows. The reason is stored with the game, printed to the console, and survives a reload.
+**Lite and Full can disagree, so the review names the build.** The app ships the 1.7 MB single-threaded **Lite** build
+and can download the 94 MB **Full** one (Data & storage → engine build). Measured on
+`6k1/1p4p1/3B4/1KP5/P3rp2/8/1P3r2/2r2R1R w - - 0 34` (2026-12-06): both reach depth 12 in about 100 ms and **Full
+ranks `Rxf2` first where Lite ranks `Rxc1` first by 3.3 pawns**. Since the model trusts `SF #1`, a build difference
+alone would change the move — so the move note, the tooltip and the inspector all name the build they ran on, and a
+report is only comparable with a game move decided on the same one. (That particular report turned out **not** to be a
+build difference — both runs were Lite — but ruling it out is now a one-line check instead of a day of guessing.)
+
+**When the game disagrees with the inspector**, hover the move in the game review. The tooltip names the path that produced it — `book` means an opening-book move (the model is not consulted), `model v2 · …` means the model really chose it — and it names the **seconds of real search** and the **engine build** behind it (`… / spent 8.9s (2.5s search) / motif on full · model v2 · 82% · SF #1 · 14 cand · d12 · gate 15`). A note containing **`model v2 fell back: …`** means the model could not run for that move (for example Stockfish was busy after a paused game) and the bot played the original motif pipeline instead — that path has no engine grading, so it can be far worse than anything the inspector shows. The reason is stored with the game, printed to the console, and survives a reload. Three things can legitimately make a game move differ from a report: **a different engine build** (Lite vs Full), **a different depth** (the `d…` segment says what the game reached), and **game history** (the repetition prior, which a report does not have).
 
 **Library routing.** A bot saved by Bot builder v2 belongs in Bot builder v2: clicking it in **Bot library** opens that workshop with its frozen model, motif order and gate loaded (`model v2` is printed on the card). Bots without a v2 model still open in the original builder. The **Bot builder v2** nav item always starts a fresh, model-less workshop.
 

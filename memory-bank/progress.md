@@ -64,7 +64,10 @@
 | Playwright `tests/arena.mjs` (after the engine changes) | pass — real 2-bot tournaments with real Stockfish workers, ratings persist across a reload, saving keeps Elo, backup round-trip, no page errors |
 | Playwright `test-artifacts/polish-check.mjs` (pool parity) | pass — inspector on the 28.Qxh5 FEN now reports **14 candidates / 13 gated / 65 pills / 5 notes** (`d12 × 10 lines + 4 discovered`), and a live Play move through `BrowserEngine` reads `Clock 10:05 / spent 0.7s / motif / model v2 · 79% · SF #1 · 14 cand · gate 5 (−2)` |
 | `tests/modelv2.ts` (slider block) | pass — the reported play weights respond to every Play-style slider: leak 0 → below-floor move at 0 % / keep-chance 0, leak 60 → weight > 0 with `keepChance ≈ 0.6 ± 0.08`, weights stay a distribution, floor 0 gates a move floor 60 keeps, randomness 0 vs 100 sharpens/flattens, blindness alone (miss rate 0.5) can keep a move; `temperedSubset` matches a 4 000-draw frequency check and is what `sampleIndex` draws |
-| Playwright `test-artifacts/slider-check.mjs` | pass — seeded v2 bot, real Stockfish: baseline `Qxh5 100.0%`/13 gated → **leak 80 %** `Qxh5 96.7 · Bb4+ 2.9 · Rf4 0.2 …` ("9 below-floor moves can leak in") → **T 2.00** `Qxh5 80.2 · Bb4+ 10.8 …` → **T 0.50** `Qxh5 99.9 …` → **floor 60** 0 gated `Qxh5 95.8 …` |
+| `test-artifacts/rxf2-budget.ts` (scratch) | measured — the 2026-12-06 `Rxf2` FEN, depth 12 · multipv 10 · Hash 16, budget sweep 300/600/1000/2500 ms: **Full** (`single`) ranks `Rxf2` #1 (0.00) with Rh8+ second (−3.36); **Lite** (`lite-single`) ranks `Rxc1` #1 (+3.28) with Rxf2 second (+0.53); both reach d12 in ~100 ms and neither emits a single `upperbound`/`lowerbound` line |
+| `tests/modelv2.ts` (budget + telemetry block) | pass — the ranked pass takes the whole budget (2 500 ms in, 2 500 ms out) while the discovery scan gets 120 ms and off-list pricing 200 ms; `V2_MIN_BUDGET_MS` floors a v2 bot at a "Thorough (1000 ms)" event (a real `playGame` gives every move ≥ 2 500 ms) and a legacy bot still obeys a 200 ms cap; every move records `engineBuild`; `toModelLine` prefers the realised depth; the note carries `d8` and the decision records `searchMs` / `engineBuild` |
+| Playwright `test-artifacts/polish-check.mjs` (after the budget/telemetry change) | pass — live v2 move reads `Clock 10:05 / spent 0.7s (2.5s search) / motif on lite / model v2 · 11% · SF #2 · 14 cand · d8 · gate 5 (−2)`; inspector still 14 candidates / 13 gated / 65 pills with the build named in its first note |
+| Playwright `test-artifacts/slider-check.mjs` | pass — seeded v2 bot, real Stockfish: baseline `Qxh5 100.0%`/13 gated → **leak 80 %** `Qxh5 96.7 · Bb4+ 2.9 · Rf4 0.2 …` ("9 below-floor moves can leak in") → **T 2.00** `Qxh5 80.2 · Bb4+ 10.8 …` → **T 0.50** `Qxh5 99.9 …` → **floor 60** 0 gated `Qxh5 95.8 …` (re-run after the budget/telemetry change) |
 | `test-artifacts/inspect-sliders.ts` (scratch) | measured — engine-free fitted model: leak 0 / 10 / 50 % moves the gated move 0.0 → 0.2 → 0.9 %, randomness 0 / 55 / 100 moves the favourite 82.6 → 64.3 → 59.6 % |
 | `tests/layout.mjs` | still fails on this machine at the **pre-existing** Storage-overflow assertion (`1013 > 900 px`, it was `987 > 900` before this work). Measured separately: the sidebar's nav ends at 486 px in a 768 px viewport and the page fits exactly (`768/768`, `900/900`), so the extra nav row does not cut anything off |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
@@ -403,3 +406,34 @@ number did grow by one row's worth of slack.
     fitted 50 % leak as 0 %. Measured in the browser (`slider-check.mjs`): baseline `Qxh5 100.0 %` → leak 80 %
     `Qxh5 96.7 · Bb4+ 2.9 · Rf4 0.2` → T 2.00 `Qxh5 80.2 · Bb4+ 10.8` → floor 60 0 gated. Repetition penalty stays a
     no-op in a report by design (no game history ⇒ no repetition prior), which the first note already states.
+
+29. **The Rxf2 report: two hypotheses measured out, the budget and the build recorded anyway (2026-12-06, latest).**
+    Batman's tournament game on `6k1/1p4p1/3B4/1KP5/P3rp2/8/1P3r2/2r2R1R w - - 0 34` played `34.Rxf2` and its tooltip
+    said `model v2 · 82% · SF #1`, while the builder's inspector on the same FEN put `Rxc1` at 82 % and `Rxf2` at 1.3 %.
+    Measured, not guessed, and both first explanations died:
+    - **budget/depth** — the "Thorough (1000 ms)" cap gave the rank pass ~600 ms, but this is nearly a 5-piece ending:
+      d12 completes in ~100 ms and every budget from 300 to 4000 ms returns the same move;
+    - **different engine builds** — Full does rank `Rxf2` first where Lite ranks `Rxc1` first by 3.3 pawns (a real,
+      measured hazard, now documented and named in every note), but **the user was on Lite for both**, so it is not the
+      cause here.
+    Also checked: bound `upperbound`/`lowerbound` lines parking a wrong move at rank 1 — the analysis adapter rejects
+    them and the play adapter only guards the *trajectory*, a genuine asymmetry, but **zero** bound lines came out of
+    that search, so it is a suspicion with a probe behind it, not a confirmed bug. `SF #1` is `cands[0].rank` — "first
+    line the play adapter returned" — and a clean Lite search never returns `Rxf2` first, so the **play-time engine
+    output itself was anomalous**. Leading suspect: the pre-2026-12-06 worker-reuse class (`searchScored` wrote every
+    `info` line into whatever request was current, with no request id), which was fixed the day *after* this game
+    (`reclaimStale`, `engine.stop?.()` before release, recorded `fallback`).
+    Shipped because of it (the user's framing: "show the true performance of our bots in these bot vs bot tests"):
+    - the v2 ranked pass takes the **whole** budget (`createPlayAnalyser` gave it 60 %, i.e. 600 ms of a 1000 ms
+      "Thorough" cap) and the follow-ups run on 120/200 ms floors; `V2_MIN_BUDGET_MS = 2500` floors v2 decisions in
+      arena **and** live Play, before the clock clamps and `/ speedScale`, because that is the inspector's own pass
+      length;
+    - `ScoredLine.depth` carries the **realised** depth into `toModelLine`, so the note prints `d9` and the inspector's
+      `d12 × 10 lines` stops being the request;
+    - the budget and the build are recorded (`BotDecision.searchMs`/`.engineBuild` → `GameMove`, `PlayedGame.searchCapMs`
+      /`.speedScale`, `MoveRecord`), the review tooltip reads `spent 8.9s (2.5s search) / motif on lite`, and the
+      inspector names its build and says it is a fixed reference pass. `isV2Bot` moved into `bot.ts` so the UI, arena
+      and live play share one rule.
+    Verified: `tests/modelv2.ts` (whole-budget / floor / legacy-cap / `engineBuild` / realised-depth assertions),
+    `smoke`, `quality`, `features2`, `tsc --noEmit`, `vite build` 3 818.85 kB, `polish-check.mjs`
+    (`spent 0.7s (2.5s search) / motif on lite / … · d8 · …`) and `slider-check.mjs`.

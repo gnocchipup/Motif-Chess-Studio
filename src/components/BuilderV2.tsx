@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Chess } from 'chess.js';
 import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Sparkles, Upload } from 'lucide-react';
+import { getEngineBuildPreference } from '../lib/engine';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { botUsername } from '../lib/identity';
 import type { SeverityStats } from '../lib/modelV2/calibration';
@@ -460,6 +461,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         // The same extra candidates the bot asks its engine for at play time, so the report is the pool the
         // bot really sees (10 MultiPV lines + up to `model.discover` discovered ones).
         discover: model.discover,
+        // Named in the report: Lite and Full disagree about the best move in sharp positions, so a report is
+        // only comparable with a game move decided on the same build.
+        engineBuild: getEngineBuildPreference(),
       });
       setInspection(result);
       setInspectFen(fen);

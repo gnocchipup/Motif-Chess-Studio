@@ -217,6 +217,10 @@ export type MoveRecord = {
   usedMs: number;
   source: 'human' | 'book' | 'motif';
   tacticalNote?: string;
+  /** Real search budget this move got, in milliseconds (the simulated `usedMs` is think time, not search). */
+  searchMs?: number;
+  /** Which Stockfish build decided it: Lite and Full disagree about the best move in sharp positions. */
+  engineBuild?: 'lite' | 'full';
 };
 
 export const DEFAULT_TIME_CONTROL: TimeControl = {
@@ -264,6 +268,17 @@ export type GameMove = {
   usedMs: number;
   source: 'book' | 'motif' | 'engine' | 'human';
   tacticalNote?: string;
+  /**
+   * The real search budget this move was granted, in milliseconds. `usedMs` is the *simulated* think time that
+   * drains the clock, so it cannot answer "how much engine did this move buy" — which is exactly what the
+   * 2026-12-06 Rxf2 report needed (`spent 8.9s`, real budget 1000 ms).
+   */
+  searchMs?: number;
+  /**
+   * Which Stockfish build decided this move. Lite and Full disagree about the best move in sharp positions
+   * (2026-12-06: Full `Rxf2`, Lite `Rxc1` +3.28), so a note is only comparable with a report from the same one.
+   */
+  engineBuild?: 'lite' | 'full';
 };
 
 /** One loaded PGN/FEN position in the Study Lab; every game played from it accumulates here. */
@@ -287,6 +302,13 @@ export type PlayedGame = {
   moves: GameMove[];
   pgn: string;
   control: TimeControl;
+  /**
+   * The event's real-search settings, copied onto the game so a review can reconstruct what a move cost:
+   * `0` = follow the clock; otherwise the per-move cap in milliseconds. `speedScale` divides the real time.
+   * Before this a review had no way to tell a "Thorough (1000 ms)" game from a clock-following one.
+   */
+  searchCapMs?: number;
+  speedScale?: number;
   /**
    * Why a game had to be adjudicated as a technical result. Kept on the record so the failure survives a
    * page reload (the toast is transient and the console is cleared by one) and can be copied out.

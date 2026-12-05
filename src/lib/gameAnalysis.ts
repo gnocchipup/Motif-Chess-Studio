@@ -328,6 +328,8 @@ export type ScoredEngineLine = {
   whiteMate: number | null;
   pv?: string[];
   sh?: number[];
+  /** Depth the engine had actually completed for this line (not the requested depth). */
+  depth?: number;
 };
 
 type MultiEvalJob = {
@@ -476,12 +478,15 @@ export class PostGameAnalyzer {
       const best = line.split(' ')[1] || '';
       const ranked = [...job.lines.entries()].sort(([a], [b]) => a - b)
         .map(([, entry]) => ({
-          uci: entry.uci, whiteCp: entry.whiteCp, whiteMate: entry.whiteMate,
+          uci: entry.uci, whiteCp: entry.whiteCp, whiteMate: entry.whiteMate, depth: entry.depth,
           ...(entry.pv ? { pv: entry.pv } : {}),
           ...(job.traj ? { sh: extractShallow(job.traj, entry.uci) } : {}),
         }));
       if (UCI_MOVE.test(best) && !ranked.some((entry) => entry.uci === best)) {
-        ranked.unshift({ uci: best, whiteCp: job.lines.get(1)?.whiteCp ?? 0, whiteMate: job.lines.get(1)?.whiteMate ?? null });
+        ranked.unshift({
+          uci: best, whiteCp: job.lines.get(1)?.whiteCp ?? 0, whiteMate: job.lines.get(1)?.whiteMate ?? null,
+          depth: job.lines.get(1)?.depth ?? 0,
+        });
       }
       job.resolve({ depth: Math.max(0, ...[...job.lines.values()].map((entry) => entry.depth)), lines: ranked });
     }

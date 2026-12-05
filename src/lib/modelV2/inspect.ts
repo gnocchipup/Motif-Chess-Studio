@@ -121,6 +121,8 @@ export type V2Inspection = {
     /** Deepest line the engine reported, and how many MultiPV lines it produced. */
     engineDepth: number;
     engineLines: number;
+    /** Which Stockfish build produced this report (`lite` bundled / `full` CDN). */
+    engineBuild?: 'lite' | 'full';
   };
   /** Plain-language account of how the final weights were produced. */
   notes: string[];
@@ -138,6 +140,8 @@ export type V2InspectInput = {
   leakPercent?: number;
   blunderLevelPercent?: number;
   repeatPenaltyPercent?: number;
+  /** Which Stockfish answered, so the report can say what it is comparable with. */
+  engineBuild?: 'lite' | 'full';
 };
 
 export type V2InspectPositionInput = Omit<V2InspectInput, 'color' | 'cands'> & {
@@ -315,9 +319,11 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const engineDepth = Math.max(0, ...input.cands.map((cand) => cand.depth));
   const extras = input.cands.length - engineLines;
   const notes = [
-    `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
+    `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''} on Stockfish 19 ${input.engineBuild ?? 'unknown build'}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
     `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${leaked > 0 ? ` (${leaked} still reachable through leak or blindness)` : ''}.`,
     `The gate removes anything that gives up more than ${plan.config.floor}% win, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — the slider is 0, or this model has no miss rates in use)'}.`,
+    `This is a reference pass at depth ${engineDepth} from a fixed ~2.5 s search. A game move can search less — a Tournament "Fast/Balanced/Thorough" cap or a short clock gives the ranked pass fewer milliseconds — and the engine's top move (and with it this whole list) can change with them. The move note states the depth it actually reached (d…) and the review tooltip states the seconds and the build it bought.`,
+    'The **Lite** and **Full** Stockfish builds are not the same engine: on a sharp position they can disagree about the best move by pawns (measured 2026-12-06 on a 3-rook position — Full ranked Rxf2 first, Lite ranked Rxc1 first by 3.3), so compare a move note only with a report from the build the review tooltip names.',
     `The number after the arrow is the chance this move is actually played, so every Play-style slider moves it: it averages ${REPORT_GATE_DRAWS} seeded gate draws (Blunder floor, Leak, Motif blindness) with the temperature draw (Move randomness). The gated/kept verdict on each row is the modal one, from a single draw.`,
     ...(plan.repetitions.length
       ? [`${plan.repetitions.length} move${plan.repetitions.length === 1 ? '' : 's'} recreate an earlier position → ×${plan.repeatFactor.toFixed(2)} before the gate.`]
@@ -347,6 +353,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       repeatCount: plan.repetitions.length,
       engineDepth,
       engineLines,
+      ...(input.engineBuild ? { engineBuild: input.engineBuild } : {}),
     },
     notes,
   };

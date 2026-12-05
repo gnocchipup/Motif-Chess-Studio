@@ -35,6 +35,12 @@ export type ScoredLine = {
   whiteMate: number | null;
   pv: string[];
   sh?: number[];
+  /**
+   * The depth the engine had **actually completed** for this line when it answered — not the depth that was
+   * asked for. A capped or interrupted pass returns its last finished MultiPV set, and without this number a
+   * report cannot say whether two passes saw the same search.
+   */
+  depth?: number;
 };
 
 export type ScoredSearchResult = {
@@ -129,6 +135,14 @@ export class BrowserEngine {
   private generation = 0;
   private build: EngineBuild = 'lite';
   public status: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
+
+  /**
+   * Which Stockfish this instance is running. Recorded on every decision because the two builds are not the
+   * same player: on `6k1/1p4p1/3B4/1KP5/P3rp2/8/1P3r2/2r2R1R w - - 0 34` (2026-12-06) Full ranks `Rxf2` first
+   * and Lite ranks `Rxc1` first by 3.3 pawns, so a note from one build cannot be explained by a report from the
+   * other.
+   */
+  get buildName(): EngineBuild { return this.build; }
 
   constructor(private onStatus?: (status: BrowserEngine['status']) => void) {}
 
@@ -242,6 +256,8 @@ export class BrowserEngine {
           whiteCp: (mate === null ? (stored.cp ?? 0) : mate > 0 ? 10000 : -10000) * sign,
           whiteMate: mate === null ? null : mate * sign,
           pv: stored.pv ?? [stored.move],
+          // The realised depth, so a caller can tell a 600 ms pass from a 2.5 s one.
+          depth: stored.depth,
         };
         // The trajectory is only computed when the search recorded one: absent means "not measured",
         // which the model encodes as "not listed" rather than as a zero loss.

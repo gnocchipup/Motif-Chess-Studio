@@ -1,7 +1,8 @@
 import { Chess, type Move, type Square } from 'chess.js';
-import { decideBotMove, uci } from './bot';
+import { decideBotMove, isV2Bot, uci } from './bot';
 import type { BrowserEngine } from './engine';
 import type { EnginePool } from './enginePool';
+import { V2_MIN_BUDGET_MS } from './modelV2/play';
 import { getPositionFeatures } from './motifs';
 import { clockTag, timeControlTag } from './pgn';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs } from './timing';
@@ -247,15 +248,25 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
     let source: GameMove['source'];
     let used: number;
     let tacticalNote: string | undefined;
+    // The real search budget this decision got (the simulated `used` cannot answer that).
+    let searchMs: number | undefined;
+    // Which Stockfish answered, so a review can compare like with like.
+    let engineBuild: 'lite' | 'full' | undefined;
     // Simulation speed scales the REAL search time; the simulated clock still drains the full think time,
     // so a 2x/4x event finishes faster in wall-clock while keeping the time-control feel. Explicit caps
     // (Fast/Balanced/Thorough) are already small and are left as-is.
     const speedScale = Math.max(1, o.speedScale ?? 1);
-    const moveBudget = (target: number) => (o.searchCapMs > 0 ? Math.min(o.searchCapMs, target * .86) : (target * .86) / speedScale);
+    const moveBudget = (target: number, floorMs = 0) => {
+      const base = o.searchCapMs > 0 ? Math.min(o.searchCapMs, target * .86) : (target * .86) / speedScale;
+      // A v2 move *is* one ranked pass, so a starved pass makes the bot weaker rather than faster. The floor
+      // is the builder inspector's own pass length, divided by Simulation speed so a fast event stays fast.
+      return Math.max(base, floorMs / speedScale);
+    };
     try {
       if (player.kind === 'bot') {
         const target = thinkTimeMs(features, clocks[side], movesLeft, player.bot.tuning, moves.length);
-        const budget = Math.max(0, Math.min(moveBudget(target), clocks[side] * .2, clocks[side] - 35));
+        const floorMs = isV2Bot(player.bot) ? V2_MIN_BUDGET_MS : 0;
+        const budget = Math.max(0, Math.min(moveBudget(target, floorMs), clocks[side] * .2, clocks[side] - 35));
         const book = o.books.find((item) => item.id === player.bot.bookId);
         // Arm the watchdog before the decision, not only when its search starts: a book lookup, a cold
         // engine worker and the search itself are one continuous "no move yet" gap for the runner.
@@ -267,6 +278,8 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
         });
         chosen = decision.move;
         source = decision.source;
+        searchMs = decision.searchMs;
+        engineBuild = decision.engineBuild;
         // A v2 bot that had to fall back says so in the move's note: the builder's inspector reports what the
         // model *would* play, so a silent fallback would look like the inspector being wrong.
         tacticalNote = [
@@ -278,7 +291,8 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
         const target = thinkTimeMs(features, clocks[side], movesLeft, SF_TUNING, moves.length);
         let ranking: string[] = [];
         o.onActivity?.();
-        try { ranking = await o.engine.search(board.fen(), player.depth, 1, Math.max(150, Math.round(moveBudget(target)))); }
+        searchMs = Math.round(Math.max(150, Math.round(moveBudget(target))));
+        try { ranking = await o.engine.search(board.fen(), player.depth, 1, searchMs); }
         catch { if (o.isStopped()) return null; }
         chosen = legal.find((move) => uci(move) === ranking[0]) ?? legal[Math.floor(Math.random() * legal.length)];
         source = 'engine';
@@ -298,7 +312,12 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
     board.move({ from: chosen.from, to: chosen.to, ...(chosen.promotion ? { promotion: chosen.promotion } : {}) });
     clocks = finishMove({ ...clocks, [side]: clocks[side] - used }, side, o.control);
     board.setComment(`[%clk ${clockTag(clocks[side])}] [%emt ${clockTag(used)}]`);
-    moves.push({ color: side, san: chosen.san, from: chosen.from, to: chosen.to, promotion: chosen.promotion, clockMs: clocks[side], usedMs: used, source, tacticalNote });
+    moves.push({
+      color: side, san: chosen.san, from: chosen.from, to: chosen.to, promotion: chosen.promotion,
+      clockMs: clocks[side], usedMs: used, source, tacticalNote,
+      ...(searchMs !== undefined ? { searchMs } : {}),
+      ...(engineBuild ? { engineBuild } : {}),
+    });
     o.onMove?.(moves.length, moves[moves.length - 1]);
     pressure[side] = pressureOf(board, side);
     lastUsed = used;
@@ -316,5 +335,6 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
     whiteId: o.white.kind === 'bot' ? o.white.bot.id : undefined,
     blackId: o.black.kind === 'bot' ? o.black.bot.id : undefined,
     result, termination, startFen, moves, pgn: board.pgn({ maxWidth: 100 }), control: o.control,
+    searchCapMs: o.searchCapMs, speedScale: Math.max(1, o.speedScale ?? 1),
   };
 }

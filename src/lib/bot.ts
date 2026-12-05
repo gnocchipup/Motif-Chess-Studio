@@ -38,7 +38,24 @@ export type BotDecision = {
    * reports what the model *would* play, while the game played something a score-blind path chose).
    */
   fallback?: string;
+  /**
+   * The real search budget the decision was granted, in milliseconds — after the event's cap, Simulation speed
+   * and the clock clamps. The simulated `[%emt]` a game records is a *think-time* number, so without this a
+   * review cannot say how much searching a move actually bought (the 2026-12-06 Rxf2 report: `spent 8.9s`,
+   * real budget 1000 ms).
+   */
+  searchMs?: number;
+  /**
+   * Which Stockfish build answered — `lite` (bundled) or `full` (the 94 MB CDN build). The two disagree about
+   * the best move in sharp positions, so a move note is only comparable with a report from the same build.
+   */
+  engineBuild?: 'lite' | 'full';
 };
+
+/** A bot whose whole policy is the learned v2 model (flag **and** a validated model). */
+export function isV2Bot(bot: BotProfile): boolean {
+  return bot.tuning.policy === 'v2' && !!bot.modelV2;
+}
 
 export type DecideOptions = {
   remainingClockMs?: number;
@@ -168,7 +185,13 @@ export async function decideBotMove(
       v2Fallback = outcome;
     } else {
       const chosen = legal.find((move) => uci(move) === outcome.uci);
-      if (chosen) return { move: chosen, source: 'motif', engineOk: true, model: outcome };
+      if (chosen) {
+        return {
+          move: chosen, source: 'motif', engineOk: true, model: outcome,
+          searchMs: Math.round(Math.max(150, total)),
+          ...(engine.buildName ? { engineBuild: engine.buildName } : {}),
+        };
+      }
       v2Fallback = `the model chose ${outcome.uci}, which is not legal here`;
     }
     // `console.info` (not `warn`): a suite that deliberately exercises the fallback must not make the process
@@ -249,5 +272,7 @@ export async function decideBotMove(
   return {
     move: tactical.chosen, source: 'motif', engineOk, tactical,
     ...(v2Fallback ? { fallback: v2Fallback } : {}),
+    searchMs: Math.round(Math.max(0, total)),
+    ...(engine?.buildName ? { engineBuild: engine.buildName } : {}),
   };
 }

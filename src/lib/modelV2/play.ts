@@ -31,7 +31,10 @@ export type V2DecideInput = {
   color: 'w' | 'b';
   model: V2Model;
   engine: V2Engine;
-  /** Wall-clock budget for the whole engine pass, in milliseconds. */
+  /**
+   * Wall-clock budget for the ranked pass, in milliseconds. The pass *is* the policy on this path, so it gets
+   * all of it; the two cheap follow-ups (discovery scan, off-list pricing) run on small floors instead.
+   */
   budgetMs: number;
   /** Milliseconds left on the mover's clock, used by the gate's time-pressure multiplier. */
   remainingClockMs?: number;
@@ -68,21 +71,47 @@ export type V2Decision = {
 
 /** Convert one engine line to the model's convention: mover-POV centipawns, mates at ±(3000 − 10n). */
 export function toModelLine(line: ScoredLine, turn: 'w' | 'b', depth: number): V2EngineLine {
+  // `depth` is the realised depth the engine reported for this line; the argument is only the request, and a
+  // fake engine in a test may not report one.
+  const realised = typeof line.depth === 'number' && line.depth > 0 ? line.depth : depth;
   const sign = turn === 'w' ? 1 : -1;
   if (line.whiteMate !== null) {
     const moverMate = line.whiteMate * sign;
     const cp = moverMate > 0
       ? 3000 - Math.min(99, moverMate) * 10
       : -3000 + Math.min(99, Math.abs(moverMate)) * 10;
-    return { uci: line.uci, cp, mate: moverMate, depth, pv: line.pv, ...(line.sh ? { sh: line.sh } : {}) };
+    return { uci: line.uci, cp, mate: moverMate, depth: realised, pv: line.pv, ...(line.sh ? { sh: line.sh } : {}) };
   }
-  return { uci: line.uci, cp: line.whiteCp * sign, depth, pv: line.pv, ...(line.sh ? { sh: line.sh } : {}) };
+  return { uci: line.uci, cp: line.whiteCp * sign, depth: realised, pv: line.pv, ...(line.sh ? { sh: line.sh } : {}) };
 }
 
 /**
- * Wrap the live engine so it speaks the model's units, and keep a running budget: the main pass gets most of
- * the move, the follow-up calls (discovery scan, `searchmoves` batch) share what is left. Every call is
- * floored at a usable minimum so a slow machine degrades to a shallower pass instead of no move.
+ * Smallest real budget a v2 decision should run on, in milliseconds.
+ *
+ * A v2 move costs exactly **one ranked pass** — no tactical search, nothing else — so a starved pass does not
+ * make the bot faster, it makes it a worse bot: a shallower MultiPV list reorders the candidates the model
+ * trusts, and this model is essentially "Stockfish #1 in the player's style" (its held-out agreement and the
+ * SF-top-1 baseline are the same number). Reported 2026-12-06: a tournament bot played `Rxf2` at 82 % because a
+ * 1000 ms "Thorough" cap handed the rank pass only 600 ms and Stockfish led with `Rxf2` there, while the
+ * builder's inspector (2.5 s) led with `Rxc1` on the same position. This floor is the inspector's own pass
+ * length, so a floored tournament move searches exactly the pass the report describes.
+ *
+ * Callers apply it *before* their clock clamps (`remaining·.2`, `remaining − 35`) and divide it by Simulation
+ * speed, so a real time scramble and a deliberately fast event still win.
+ */
+export const V2_MIN_BUDGET_MS = 2500;
+/** Floor for the depth-4 discovery scan: enough for 24 lines at depth 4, and no more. */
+const SCAN_FLOOR_MS = 120;
+/** Floor for the batched `searchmoves` call that prices the discovered extras. */
+const PRICING_FLOOR_MS = 200;
+
+/**
+ * Wrap the live engine so it speaks the model's units, and keep a running budget.
+ *
+ * The **main ranked pass takes everything that is left** (it is the policy; any share it does not spend is depth
+ * the bot never gets), while the discovery scan and the off-list pricing run on small fixed floors. That is a
+ * deliberate ~0.3 s overshoot of the budget, and the move note reports the budget it was given so the cost is
+ * visible rather than implied.
  */
 export function createPlayAnalyser(engine: V2Engine, budgetMs: number, onActivity?: () => void, shouldAbort?: () => boolean) {
   let remaining = Math.max(150, budgetMs);
@@ -94,8 +123,11 @@ export function createPlayAnalyser(engine: V2Engine, budgetMs: number, onActivit
       if (shouldAbort?.()) throw new Error('Search cancelled.');
       onActivity?.();
       const started = performance.now();
-      const share = options.searchmoves?.length ? 0.35 : options.trajDepths?.length ? 0.6 : 0.25;
-      const slice = Math.max(120, Math.min(remaining, Math.max(150, budgetMs * share)));
+      const isMain = !!options.trajDepths?.length;
+      const isPricing = !!options.searchmoves?.length;
+      const slice = isMain
+        ? Math.max(120, remaining)
+        : isPricing ? PRICING_FLOOR_MS : SCAN_FLOOR_MS;
       const result = await engine.searchScored(fen, options.depth, options.multipv, slice, {
         wantPv: options.wantPv ?? true,
         ...(options.trajDepths?.length ? { trajDepths: options.trajDepths } : {}),
@@ -272,12 +304,16 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
   const blind = gate.missed.filter((decision) => decision.reason === 'blind').length;
   const chosenLoss = gate.bad.find((decision) => decision.index === chosenIndex)?.loss ?? 0;
   const band = bandOf(chosenLoss);
+  // The search that produced the ranking, not the one that was asked for: two passes that disagree about the
+  // best move are usually two different depths, and without this the note could not say so.
+  const realisedDepth = Math.max(0, ...cands.map((cand) => cand.depth));
   const note = [
     'model v2',
     `${(weighted[chosenIndex] * 100).toFixed(0)}%`,
     rankLabel,
     // Only when the pool grew beyond the MultiPV list: proof that the discovered extras were actually priced.
     ...(cands.length > model.multipv ? [`${cands.length} cand`] : []),
+    ...(realisedDepth > 0 ? [`d${realisedDepth}`] : []),
     `gate ${floor}${gate.removed.length ? ` (−${gate.removed.length}${blind ? `, ${blind} missed` : ''})` : ''}`,
     ...(repetitions.includes(chosenIndex) ? [`repeat ×${repeatFactor.toFixed(2)}`] : []),
     ...(band !== 'top' ? [`−${chosenLoss.toFixed(0)}% win`] : []),
