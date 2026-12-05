@@ -106,15 +106,19 @@ rather than pretending to have a model.
 floor** (in win%, the same units as the blunder floor) **and** whose engine line ends down material is a *material error*,
 and the three small **band** sliders then decide how often it is blocked — by the ply at which its material deficit first
 appears: **100%** if it shows on or before ply 4 (a human sees that), **80%** by ply 8, **60%** by ply 12, and the
-remainder is the chance it is played anyway. The floor is compared with **the move's own win% loss**, not with what the
-material is worth from an even board: in a lost position a six-pawn line is worth ~33 win% from parity, so the other rule
-gated `h5`/`Qc7` (−6% win) at a 12% floor. The deficit is *root parity minus parity at the end of the line* (mover-POV;
+remainder is the chance it is played anyway. **Every floor — and every `−x% win` in the report — is relative to the best
+line's own win%** (`win%(best) − win%(move)`), never absolute win%: with the best line at 45% win, a 20% floor gates
+anything under 25%, a move that gives up exactly the floor is still inside it, and the summary prints
+`BEST 45.3% win (the base)` so the numbers can be read without guessing. The floor is compared with **the move's own win%
+loss**, not with what the material is worth from an even board: in a lost position a six-pawn line is worth ~33 win% from
+parity, so the other rule gated `h5`/`Qc7` (−6% win) at a 12% floor. The deficit is *root parity minus parity at the end of the line* (mover-POV;
 1 pawn = 100), so a line that dips and gives the material back before its end is not an error at all, and the band comes
 from the ply where it first goes below the root. The gate does **not** wait for the blunder floor — a −6% move that ends
 two pawns down is a material error even with a 30% fitted floor — and two rules keep it honest: the engine's own **first
-choice** is never material-gated (a sound sacrifice it rates best must survive, and the bot must have a move), and for a
-material error the **band is the only route** back into play, because a material bill that shows up at ply 4 is not a
-calculation miss (motif blindness cannot rescue it). The floor is **off at 0**, which leaves the gate exactly as it was.
+choice** can never be a material error (every loss is measured against it, so its loss is 0 and no positive floor reaches
+it — a sound sacrifice it rates best survives, and the bot always has a move), and for a material error the **band is the
+only route** back into play, because a material bill that shows up at ply 4 is not a calculation miss (motif blindness
+cannot rescue it). The floor is **off at 0**, which leaves the gate exactly as it was.
 The inspector reports the whole story per candidate: `mat −2.00 p4 · 100% blocked` (or `· under floor`),
 `root 0.00 · p4 −2.00 · p8 −2.00 · p12 −2.00 · ends −2.00` in the tooltip, a `Material errors (n blocked)` cell beside
 `Blunder gated`, a `MATERIAL GATED` verdict so the two gates are never confused, and one note that states the floor and

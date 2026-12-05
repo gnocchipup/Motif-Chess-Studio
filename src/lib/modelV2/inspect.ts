@@ -13,7 +13,7 @@
  */
 import { Chess } from 'chess.js';
 import { hiddenMotifIndices } from './blindness';
-import { lossesFor } from './calibration';
+import { lossesFor, winPercentOf } from './calibration';
 import { buildRows } from './features';
 import { layoutOfModel } from './fit';
 import { applyGate } from './gate';
@@ -73,8 +73,6 @@ export type V2CandidateMaterial = {
   band: number | null;
   /** True when the deficit cleared the material floor, so the band decides. */
   error: boolean;
-  /** True for the engine's own first choice, which the material gate never removes (a sound sacrifice). */
-  exempt: boolean;
   /** Chance the band blocks it (0..1); null when it is not a material error. */
   gate: number | null;
   /** `root 0.00 · p4 −1.00 · p8 −1.00 · p12 −1.00 · ends −1.00` */
@@ -149,6 +147,8 @@ export type V2Inspection = {
     materialFloor: number;
     materialErrors: number;
     materialGated: number;
+    /** Win% of the best line (mover POV) — the base every floor and every loss is measured against. */
+    baseWin: number;
     temperature: number;
     /** Gate draws the play weights average over. */
     draws: number;
@@ -281,6 +281,9 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     rng: () => 1,
   });
   const losses = lossesFor(input.cands);
+  // Every floor and every `−x% win` in this report is relative to this number: the win% of the engine's own
+  // first line. It is stated in the notes so a reader never has to guess what the floors are percentages *of*.
+  const baseWin = winPercentOf(input.cands[0]?.cp ?? 0);
   const analysed = contributionsOf(model, layout, input);
   const zPhase = phaseValue(input.fen);
   const bad = new Map(plan.gate.bad.map((decision) => [decision.index, decision]));
@@ -341,12 +344,11 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       winLoss: profile.winLoss,
       band: profile.band,
       error: !!reading,
-      exempt: index === 0,
       gate: reading ? reading.gate : null,
       label: materialLabel(profile),
     } : undefined;
     const materialNote = reading && profile
-      ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below the root at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these${index === 0 ? ' (the engine\'s first choice is never material-gated)' : ''}.`
+      ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below the root at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these.`
       : '';
     const gateText = kept
       ? `inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}`
@@ -402,7 +404,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const notes = [
     `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''} on Stockfish 19 ${input.engineBuild ?? 'unknown build'}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
     `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${materialGated > 0 ? ` (${materialGated} by the material band)` : ''}${leaked > 0 ? `, ${leaked} still reachable through leak or blindness` : ''}.`,
-    `The gate removes anything that gives up more than ${plan.config.floor}% win, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — the slider is 0, or this model has no miss rates in use)'}.`,
+    `Every loss here is measured against the best line, whose win% is ${baseWin.toFixed(1)} — so a ${plan.config.floor}% floor gates anything under ${(baseWin - plan.config.floor).toFixed(1)}% win${plan.config.material ? `, and the ${plan.config.material.floor}% material floor only reaches moves worse than ${(baseWin - plan.config.material.floor).toFixed(1)}% that also end down material` : ''}. The gate removes what gives up more than the floor, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — the slider is 0, or this model has no miss rates in use)'}.`,
     `This is a reference pass at depth ${engineDepth} from a fixed ~2.5 s search. A game move can search less — a Tournament "Fast/Balanced/Thorough" cap or a short clock gives the ranked pass fewer milliseconds — and the engine's ranking changes with it, so a move the bot actually played may sit outside this list altogether (measured: 16...Kd7 was rank 16 at depth 12 and rank 9 at depth 8). The move note states the depth it actually reached (d…) and the review tooltip states the seconds and the build it bought.`,
     'The **Lite** and **Full** Stockfish builds are not the same engine: on a sharp position they can disagree about the best move by pawns (measured 2026-12-06 on a 3-rook position — Full ranked Rxf2 first, Lite ranked Rxc1 first by 3.3), so compare a move note only with a report from the build the review tooltip names.',
     `The number after the arrow is the chance this move is actually played, so every Play-style slider moves it: it averages ${REPORT_GATE_DRAWS} seeded gate draws (Blunder floor, Leak, Motif blindness) with the temperature draw (Move randomness). The gated/kept verdict on each row is the modal one, from a single draw.`,
@@ -435,6 +437,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       materialFloor: plan.config.material?.floor ?? 0,
       materialErrors,
       materialGated,
+      baseWin,
       temperature,
       draws: REPORT_GATE_DRAWS,
       repeatDiscount: plan.repeatFactor,

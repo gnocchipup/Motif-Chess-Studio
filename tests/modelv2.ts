@@ -15,7 +15,7 @@ import { normalizeV2Model, type V2Model } from '../src/lib/modelV2/persisted';
 import {
   contextMultiplier, effectiveMissRate, fitMissRates, hiddenMotifIndices, keepProbability, missRateFor, shrinkRate,
 } from '../src/lib/modelV2/blindness';
-import { DEFAULT_V2_CALIBRATION, histDistance, lossOf, lossesFor, severity } from '../src/lib/modelV2/calibration';
+import { DEFAULT_V2_CALIBRATION, histDistance, lossOf, lossesFor, severity, winPercentOf } from '../src/lib/modelV2/calibration';
 import { buildDataset, buildRows, winChance } from '../src/lib/modelV2/features';
 import { applyGate, resolveGateConfig } from '../src/lib/modelV2/gate';
 import {
@@ -98,6 +98,25 @@ assert.equal(lossOf(0, 0), 0);
 assert.ok(Math.abs(lossOf(0, -100) - (winChance(0) - winChance(-100)) * 50) < 1e-9);
 assert.ok(lossOf(0, -100) > 8 && lossOf(0, -100) < 10, '100 cp near equality is about 9 win% of the Lichess curve');
 assert.equal(lossOf(0, 50), 0, 'a better-than-best score never counts as a loss');
+
+// ---- every floor is relative to the best line's win%, never absolute win% -------------------------
+{
+  // The reported example: best line 45 % win, a 20 % floor, so anything under 25 % win is gated.
+  const bestCp = -54.5;   // ~45.0 % win for the mover
+  const edgeCp = -298.3;  // ~25.0 % win
+  assert.ok(Math.abs(winPercentOf(bestCp) - 45) < 0.2, `the best line is ~45 % win (${winPercentOf(bestCp).toFixed(1)})`);
+  assert.ok(Math.abs(winPercentOf(edgeCp) - 25) < 0.2, `the edge is ~25 % win (${winPercentOf(edgeCp).toFixed(1)})`);
+  const edgePair = [cand('a1a2', bestCp, 1), cand('b1b2', edgeCp, 2)];
+  const edgeLoss = lossesFor(edgePair)[1];
+  assert.ok(Math.abs(edgeLoss - 20) < 0.2, `so its loss is ~20 win% (${edgeLoss.toFixed(1)})`);
+  const strict = { leak: 0, blunderLevel: 0, missMode: 'max' as const };
+  // Both gates share the same inclusive boundary: the floor is the most a move may give up.
+  assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss }, {}, {}, mulberry32(1)).kept.length, 2, 'exactly at the floor is inside it');
+  assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss - 0.01 }, {}, {}, mulberry32(1)).kept.length, 1, 'a hair worse and the floor gates it');
+  const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, deficit: 100, winLoss: 9.5, band: 4 as const };
+  assert.equal(materialError(materialProfileAt, { floor: edgeLoss, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss), null, 'exactly at the floor is not a material error');
+  assert.equal(materialError(materialProfileAt, { floor: edgeLoss - 0.01, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss)?.band, 4, 'a hair worse is');
+}
 
 // ---- sparse rows: phase mirroring, progress, out-of-MPV, trajectory ------------------------------
 const root = { fen: MID_FEN, color: 'w' as const, prevUci: '', prevHeroUci: '' };
@@ -315,8 +334,10 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
     1,
     'and at a 1 % floor the same line is blocked',
   );
-  // The engine's own first choice is exempt: a sound sacrifice it rates best must never be material-gated.
+  // The engine's own first line needs no exemption: every loss is measured against it, so its loss is 0 and no
+  // positive floor can reach it — a sound sacrifice it rates best always survives, and the bot always has a move.
   const sacrifice = [profileAt(4), null];
+  assert.equal(materialError(sacrifice[0], { floor: 5, gate: { 4: 1, 8: 1, 12: 1 } }, 0), null, 'loss 0 is never a material error');
   assert.equal(
     applyGate(pair, cfgFor({ 4: 1, 8: 1, 12: 1 }), {}, {}, mulberry32(10), sacrifice).kept.includes(0), true,
     'the best candidate survives even when its own line ends down material',
@@ -756,7 +777,6 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(materialOn.summary.materialFloor, 5);
   assert.equal(materialOn.summary.materialErrors, 1, 'one line ends down material by more than the floor');
   assert.equal(materialOn.candidates[1].material?.gate, 1, 'band 4 blocks it outright');
-  assert.equal(materialOn.candidates[1].material?.exempt, false);
   assert.equal(materialOn.candidates[1].verdict, 'gated');
   assert.equal(materialOn.candidates[1].playWeight, 0, 'a ply-4 material error at 100 % is never played');
   assert.equal(materialOn.summary.materialGated, 1);
@@ -769,21 +789,20 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.ok(insideFloor.candidates[1].loss <= 60, 'the move is inside the win% floor here');
   assert.equal(insideFloor.candidates[1].playWeight, 0, 'and the material band still blocks it');
   assert.match(insideFloor.candidates[1].explain, /material band blocks it every time/);
-  // The engine's own first choice may end down material and is still never material-gated: a best move's win%
-  // loss is 0 by definition, so the floor cannot reach it — and the gate skips index 0 on top of that, which is
-  // what keeps a sound sacrifice (and "the bot always has a move") safe from any future change to the loss scale.
-  const exemptCands: V2Cand[] = [
+  // The best line can end down material and is still never a material error: every loss is measured against it,
+  // so its own loss is 0 and no positive floor can reach it (which is also what keeps a sound sacrifice alive).
+  const bestCands: V2Cand[] = [
     cand('a1a7', 0, 1, 0, 0, { pv: ['a1a7', 'a8a7'], san: 'Ra7' }),
     cand('a1a2', -300, 2, 0, 0, { pv: ['a1a2'], san: 'Ra2' }),
   ];
-  const exempt = inspectCandidates({
-    fen: libFen, color: 'w', model: inspected!, cands: exemptCands, randomness: 55, materialFloorPercent: 5, materialGate4: 100,
+  const bestReport = inspectCandidates({
+    fen: libFen, color: 'w', model: inspected!, cands: bestCands, randomness: 55, materialFloorPercent: 5, materialGate4: 100,
   });
-  assert.equal(exempt.candidates[0].material?.deficit, 5, 'the best line does end a rook down');
-  assert.equal(exempt.candidates[0].material?.error, false, 'but a best move is never a material error');
-  assert.equal(exempt.candidates[0].material?.exempt, true);
-  assert.equal(exempt.candidates[0].kept, true, 'and it is never material-gated');
-  assert.ok(exempt.candidates[0].playWeight > 0);
+  assert.equal(bestReport.summary.baseWin, winPercentOf(0), 'the base is the best line\'s own win%');
+  assert.equal(bestReport.candidates[0].material?.deficit, 5, 'the best line does end a rook down');
+  assert.equal(bestReport.candidates[0].material?.error, false, 'but a best move is never a material error');
+  assert.equal(bestReport.candidates[0].kept, true, 'and it is never material-gated');
+  assert.ok(bestReport.candidates[0].playWeight > 0);
   const materialLeaky = libWith({ materialFloorPercent: 5, materialGate4: 0 });
   assert.ok(materialLeaky.candidates[1].playWeight > 0.02, 'band 4 at 0 % lets the same move through');
   assert.ok(materialLeaky.candidates[0].playWeight < materialOn.candidates[0].playWeight, 'and it takes weight from the good move');

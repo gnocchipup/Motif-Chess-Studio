@@ -1,6 +1,34 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — the material floor is the move's win% error)
+## Current focus (2026-12-06, latest — the floors are relative to the best line, and the exemption is gone)
+
+**The clarification.** All win% floors are measured against the **best line's own win%**: `loss = win%(cands[0]) −
+win%(move)`, one `lossesFor()` array feeding both gates — so best 45 % win with a 20 % floor gates anything under 25 %.
+That was already true; what was wrong was the *material* floor's base (fixed in the previous entry) and three bits of
+untidiness around it. Four changes, all planned with the user first:
+
+1. **The `index !== 0` exemption is deleted** (`gate.ts`). It was unreachable: the best line's loss is 0 by construction,
+   so no positive floor can reach it. `V2CandidateMaterial.exempt`, the `· best line, exempt` chip and the tooltip clause
+   are gone with it. What guarantees a movable bot now is stated where it happens: the best line gives up nothing, plus the
+   existing "kept is never empty" restore.
+2. **The boundary is one rule.** `materialError` now returns `null` when `loss <= floor`, matching the blunder gate's
+   inclusive `loss <= floor → kept`. Before, a move giving up exactly the floor was *inside* one gate and *outside* the
+   other.
+3. **The base is printed.** The inspector summary gained `baseWin` (win% of `cands[0]`, mover POV) and a stat cell
+   `BEST 45.3% win (the base)`; the gate note now reads *"Every loss here is measured against the best line, whose win% is
+   45.3 — so a 20% floor gates anything under 25.3% win, and the 12% material floor only reaches moves worse than 33.3%
+   that also end down material."* That sentence is the whole answer to "12% of what?", which cost us two round trips.
+4. **Tests pin the semantics numerically**: `winPercentOf(-54.5) ≈ 45`, `winPercentOf(-298.3) ≈ 25`, loss ≈ 20, so a floor
+   of *exactly* that loss keeps the move in both gates and a floor 0.01 lower gates it; the best line can end a rook down
+   and still reports `error: false`, `kept: true` with a non-zero play weight.
+
+**Verified.** `tsc` clean, `vite build` 3 830.38 kB, `modelv2` passes (the new base/boundary block included),
+`test-artifacts/reported-fen-check.mjs` and `material-check.mjs` pass on the rebuilt bundle. The reported FEN now prints
+`16.6% · BEST LINE WIN (THE BASE)` — which is the clearest possible explanation of that report: with the best line at
+16.6 % win, a 30 % blunder floor can never gate anything there (no move can lose 30 of 16.6), and a 12 % material floor
+only reaches moves under **4.6 %** win, so nothing qualified. `Rxb4` still shows `100.0 % blocked` at a 5 % floor.
+
+## Earlier focus (2026-12-06 — the material floor is the move's win% error)
 
 **The report.** With the **Material error floor at 12 %**, `h5` and `Qc7` were material-gated in the 16.Nd6 position even
 though their win% drop was ~6 %, below the floor. Correct — and my fault: I compared the floor with `profile.winLoss`,

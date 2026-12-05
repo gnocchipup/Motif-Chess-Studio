@@ -126,9 +126,10 @@ export function materialProfile(fen: string, pv: string[], color: Color): Materi
 
 /**
  * The gate's view of one profile: is this a material error, and what chance does its band give it of being
- * blocked? `loss` is the move's own win% error — the floor is compared with *that*, not with the material
- * deficit's notional worth, so a 12 % floor cannot gate a move that only gives up 6 % win in a lost position.
- * `null` when the material gate is off, the line is not down material, or the move is under the floor.
+ * blocked? `loss` is the move's own win% error against the best line — the floor is compared with *that*, not
+ * with the material deficit's notional worth, so a 12 % floor cannot gate a move that only gives up 6 % win in
+ * a lost position. `null` when the material gate is off, the line is not down material, or the move gives up no
+ * more than the floor (the same inclusive boundary the blunder floor uses: the floor is the most it may give up).
  */
 export function materialError(
   profile: MaterialProfile | null | undefined,
@@ -137,7 +138,7 @@ export function materialError(
 ): { band: MaterialBand; deficit: number; winLoss: number; gate: number; leak: number } | null {
   if (!profile || !cfg || cfg.floor <= 0) return null;
   if (profile.band === null || profile.deficit <= 0) return null;
-  if (loss < cfg.floor) return null;
+  if (loss <= cfg.floor) return null;
   const gate = Math.min(1, Math.max(0, cfg.gate[profile.band] ?? 0));
   return { band: profile.band, deficit: profile.deficit, winLoss: profile.winLoss, gate, leak: 1 - gate };
 }

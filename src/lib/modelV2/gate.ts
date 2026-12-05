@@ -96,10 +96,11 @@ export function applyGate(
   for (let index = 0; index < cands.length; index++) {
     // The material gate is its own dimension: it does not wait for the win% floor, because a line that ends
     // two pawns down is a material error even when the engine thinks the position was already lost anyway.
-    // The engine's own first choice is exempt — a sound sacrifice it rates best must survive, and the bot must
-    // always have something to play.
+    // No candidate needs exempting from it: every loss here is measured against `cands[0]`, so the engine's own
+    // first line has loss 0 and can never clear a positive floor — a sound sacrifice it rates best always
+    // survives, which is also what guarantees the bot still has a move.
     const banded = materialError(material?.[index], cfg.material, losses[index]);
-    const materialApplies = banded !== null && index !== 0;
+    const materialApplies = banded !== null;
     if (losses[index] <= cfg.floor && !materialApplies) {
       kept.push(index);
       continue;
