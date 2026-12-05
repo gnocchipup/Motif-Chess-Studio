@@ -21,6 +21,11 @@
   512 seeded gate draws and the temperature draw, so Leak / Blunder floor / Motif blindness / Move randomness all move
   it — with the modal gate verdict and its keep chance, motif pills incl. hidden ones, and a `w · x` score-family
   breakdown with a plain-language summary), and **library routing** so a v2 bot's card opens v2 rather than v1.
+  The inspector also reports the **opening book's own moves and weights** for the pasted FEN
+  (`Opening book plays here: c5 ×38 (95.0%) · e5 ×2 (5.0%)`) because the book, not the model, decides those
+  moves — `bookOptions()` in `polyglot.ts` is the shared lookup behind both it and `bookMove`. The save-time
+  auto-book covers `2 × skip − 2` plies, i.e. every ply the model never sampled (a Black hero's move 11
+  included), and both book paths record only the sampled population's moves.
 - **Move quality:** a scored Stockfish MultiPV pass (depth 12, 10 lines) measures the target player's
   Lichess win%-loss bands (`top` / `−5` / `−10` / `−15` / `blunder`), the mean loss, exact-top rate,
   outside-list rate, a per-phase breakdown and the rank → win%-loss curve; the bot samples that mix at

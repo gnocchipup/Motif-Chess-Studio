@@ -162,6 +162,7 @@ a { color: inherit; text-decoration: none; }
 .select-wrap select:focus, .form-field input:focus, .form-field select:focus, .stage-fields input:focus { border-color: var(--gold); }
 .select-wrap select { font-weight: 600; }
 .field-caption { overflow: hidden; margin: 5px 0 0; color: #899b8b; font-size: 10px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.field-caption.wrap { white-space: normal; text-overflow: clip; }
 .color-switch { display: flex; height: 35px; border: 1px solid #425145; }
 .color-switch button { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1; padding: 0 6px; border: 0; background: transparent; color: #a3b0a0; font-size: 11px; font-weight: 700; }
 .color-switch button + button { border-left: 1px solid #425145; }
@@ -292,6 +293,10 @@ a { color: inherit; text-decoration: none; }
 .checkbox-field input { accent-color: var(--gold); }
 .text-action:disabled { opacity: .4; }
 .attached-note { display: flex; align-items: center; gap: 7px; margin: 13px 0 0; color: #b9c9b1; font-size: 11px; }
+.attached-note.warn { align-items: flex-start; color: #d9c08a; font-size: 10.5px; line-height: 1.55; }
+.attached-note.warn span { min-width: 0; }
+.attached-note.warn svg { flex: none; margin-top: 1px; color: var(--gold); }
+.attached-note.warn strong { color: #f3ecd2; font-weight: 700; }
 .slider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 35px; }
 .slider-control { min-width: 0; }
 .slider-title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -966,6 +971,10 @@ a { color: inherit; text-decoration: none; }
 .inspect-summary p { display: flex; gap: 8px; margin: 0 0 6px; color: #9fb09b; font-size: 10px; line-height: 1.55; }
 .inspect-summary p:last-child { margin-bottom: 0; }
 .inspect-summary svg { flex: none; margin-top: 2px; color: var(--gold); }
+/* The attached book outranks the model in its own positions, so the report says so before it reports. */
+.inspect-book { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding: 10px 12px; border: 1px solid #5b5230; background: #221f14; color: #c6c2a4; font-size: 10.5px; line-height: 1.55; }
+.inspect-book svg { flex: none; margin-top: 2px; color: var(--gold); }
+.inspect-book strong { color: #f3ecd2; font-weight: 700; }
 /* A third toolbar control in the review (flip, FEN, PGN) must never squeeze the arrows. */
 .review-controls { flex-wrap: wrap; }
 @media (max-width: 870px) {

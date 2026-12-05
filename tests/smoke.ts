@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { hashFen, createBook, bookMove, inspectBook } from '../src/lib/polyglot';
+import { hashFen, createBook, bookMove, bookOptions, inspectBook } from '../src/lib/polyglot';
 import { parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN } from '../src/lib/pgn';
 import { initialClocks, finishMove, validateTimeControl } from '../src/lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_USER } from '../src/lib/types';
@@ -88,6 +88,53 @@ async function main() {
   assert.equal(winnerBook.entryCount, 3);
   assert.equal(winnerBook.source, 'PGN / Winners');
   assert.equal(sampleSelectorLabel({ mode: 'all' }), 'All players');
+
+  // ---- a "Target only" book holds the target's moves and nothing the opponents played ------------
+  // The report that prompted this: a 1...c5 player's bot answered 1. e4 with ...e5. A per-player book
+  // cannot do that unless the opponents' moves were recorded too, so this pins the population down.
+  const repertoirePgn = `[White "Rival"]\n[Black "Hero"]\n[Result "0-1"]\n\n1. e4 c5 2. Nf3 d6 *\n\n[White "Hero"]\n[Black "Rival2"]\n[Result "1-0"]\n\n1. d4 d5 2. c4 e6 *`;
+  const repertoireGames = (await parsePgnCollection(repertoirePgn)).games;
+  const heroBook = createBook(repertoireGames, 'Hero repertoire', 8, { mode: 'player', name: 'Hero' });
+  const afterE4Board = new Chess();
+  afterE4Board.move('e4');
+  assert.deepEqual(
+    bookOptions(heroBook, afterE4Board.fen(), afterE4Board.moves({ verbose: true })).map((option) => [option.move.san, option.weight]),
+    [['c5', 1]],
+    'after 1. e4 the book offers only the hero\'s own reply, never the rivals\' 1. e4 repertoire',
+  );
+  const openingBoard = new Chess();
+  assert.deepEqual(
+    bookOptions(heroBook, openingBoard.fen(), openingBoard.moves({ verbose: true })).map((option) => option.move.san),
+    ['d4'],
+    'the start position holds the hero\'s own first move only',
+  );
+  const afterD4D5Board = new Chess();
+  afterD4D5Board.move('d4');
+  afterD4D5Board.move('d5');
+  assert.deepEqual(
+    bookOptions(heroBook, afterD4D5Board.fen(), afterD4D5Board.moves({ verbose: true })).map((option) => [option.move.san, option.weight]),
+    [['c4', 1]],
+    'the hero\'s second white move is the only entry, so a book cannot blend two players into one line',
+  );
+  assert.equal(bookOptions(heroBook, afterD4D5Board.fen(), []).length, 0, 'a stored move that is not legal here is dropped');
+  // Both a weighted draw and the option list come from the same entries.
+  assert.equal(bookMove(heroBook, afterE4Board.fen(), afterE4Board.moves({ verbose: true }))?.san, 'c5');
+
+  // ---- the book always begins at ply 1: `skip` is a training window, never a book offset -----------
+  // A Black hero owns no ply-1 move, so the start position stays theirs only through their White games...
+  assert.equal(
+    bookOptions(heroBook, openingBoard.fen(), openingBoard.moves({ verbose: true })).length, 1,
+    'the start position is in the book even though the model skipped this window',
+  );
+  // ...and with a Black-only collection the very first position of the game is simply not theirs, while
+  // their ply-2 reply still is: nothing was trimmed from the front of the game.
+  const blackOnlyBook = createBook([repertoireGames[0]], 'Black repertoire', 22, { mode: 'player', name: 'Hero' });
+  assert.equal(bookOptions(blackOnlyBook, openingBoard.fen(), openingBoard.moves({ verbose: true })).length, 0, 'a Black hero has no ply-1 move to record');
+  assert.deepEqual(
+    bookOptions(blackOnlyBook, afterE4Board.fen(), afterE4Board.moves({ verbose: true })).map((option) => [option.move.san, option.weight]),
+    [['c5', 1]],
+    'the Black hero\'s first move (ply 2) is recorded, so the book starts at ply 1 rather than at the model\'s skip',
+  );
 
   // Qd1-h5 into ...g6? Use a clear hang: queen to a square attacked by a pawn.
   const hangBoard = new Chess('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2');

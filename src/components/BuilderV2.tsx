@@ -24,7 +24,7 @@ import { toModelLine } from '../lib/modelV2/play';
 import type { V2Model } from '../lib/modelV2/persisted';
 import type { V2Analyzed } from '../lib/modelV2/types';
 import { downloadFile, fetchChessComGames, fetchLichessGames, parsePgnCollection, sampleSelectorLabel, type SampleMode, type SampleSelector } from '../lib/pgn';
-import { createBook, inspectBook } from '../lib/polyglot';
+import { bookOptions, createBook, inspectBook } from '../lib/polyglot';
 import { normalizeBot, saveBook, saveBot } from '../lib/storage';
 import { DEFAULT_TUNING, type BotProfile, type BookRecord, type ParsedGame } from '../lib/types';
 import { Header, SectionHeading } from './ui';
@@ -197,7 +197,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const [busy, setBusy] = useState('');
   const [stage, setStage] = useState('');
   const [progress, setProgress] = useState(0);
-  const [maxBookPly, setMaxBookPly] = useState(21);
+  // Matches the save-time auto-book at the default SKIP MOVES of 12 (2 × 12 − 2), so a hand-generated book
+  // and the automatic one cover the same window rather than leaving one Black ply to the model.
+  const [maxBookPly, setMaxBookPly] = useState(22);
   const [targetOnly, setTargetOnly] = useState(true);
   const [bookBusy, setBookBusy] = useState(false);
   const [inspectFen, setInspectFen] = useState(START_FEN);
@@ -498,7 +500,10 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
       if (!bot.bookId && parsedGames?.length) {
         try {
           // Same population as the model: a book of everyone's moves would play lines this bot never learned.
-          const bookPly = Math.max(2, Math.min(80, skipMoves * 2 - 3));
+          // The model samples from full move `skip`, i.e. ply 2×skip−2 is its last unsampled ply — a Black
+          // hero's move 11 sits on ply 22, so a `−3` book left that one decision with neither a book move
+          // nor a fitted position behind it.
+          const bookPly = Math.max(2, Math.min(80, skipMoves * 2 - 2));
           const created = createBook(parsedGames, `${bot.name || 'Opening'} · opening`, bookPly, selector);
           await saveBook(created);
           book = created;
@@ -509,7 +514,12 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
       await saveBot(normalized);
       setDraft(normalized);
       onWorkspaceChanged(normalized, book);
-      notify(`Saved ${botUsername(normalized)}.`);
+      // A v2 bot with no book has no repertoire at all: the model never learned the first `skipMoves` moves, so
+      // the book is the whole difference between "my opening" and "Stockfish's top choice". Silence here was
+      // exactly how a saved bot came to answer 1. e4 with the engine's ...e5 instead of the player's ...c5.
+      notify(normalized.bookId
+        ? `Saved ${botUsername(normalized)}.`
+        : `Saved ${botUsername(normalized)}. No opening book: every move comes from the model, which never learned the first ${skipMoves} moves.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not save this bot.', true);
     } finally { markBusy(''); }
@@ -517,6 +527,23 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
 
   const report = model?.report;
   const attachedBook = books.find((book) => book.id === draft.bookId);
+  /**
+   * A book records the population it was built from in `source`: `PGN / <player>`, `PGN / All players`,
+   * `PGN collection` (Target only off) or `Uploaded .bin`. A book of everyone's moves plays everyone's
+   * moves, which reads exactly like "my repertoire was ignored" — so say it before the game, not after.
+   */
+  const mixedBook = attachedBook && /(All players|collection)/i.test(attachedBook.source) ? attachedBook.source : '';
+  /**
+   * What the attached book would play in the inspected position. A book move is played instantly and
+   * never scored by the model, so when this is non-empty the report below is not what decides the
+   * move — which is also the fastest way to check that a book holds the target's own repertoire.
+   */
+  const bookHere = (() => {
+    if (!attachedBook || !inspectBoard) return [];
+    try { return bookOptions(attachedBook, inspectBoard.fen(), inspectBoard.moves({ verbose: true })); }
+    catch { return []; }
+  })();
+  const bookHereWeight = bookHere.reduce((sum, choice) => sum + choice.weight, 0);
   const topWeight = Math.max(0.01, ...(report?.topMotifs ?? []).map((entry) => Math.abs(entry.weight)));
 
   function downloadModel() {
@@ -585,7 +612,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
               <label className="form-field sample-field"><span>POSITIONS</span><input type="number" min="10" max="400" value={sampleCount} onChange={(event) => setSampleCount(Number(event.target.value))} /></label>
               <label className="form-field sample-field"><span>SKIP MOVES</span><input type="number" min="0" max="30" value={skipMoves} onChange={(event) => setSkipMoves(Number(event.target.value))} /></label>
             </div>
-            <p className="field-caption">The first {skipMoves} moves are the opening book's job, so they are never sampled — a book move is not a decision. A quarter of the games is held out and never trained on, so the agreement below is honest.</p>
+            <p className="field-caption wrap">The first {skipMoves} moves are the opening book's job, so they are never sampled — a book move is not a decision. That trimmed window is a <strong>training</strong> window only: the book itself is always generated from <strong>ply 1</strong>. A quarter of the games is held out and never trained on, so the agreement below is honest.</p>
             {openedFrom && <p className="field-caption">Opened from your library: {openedFrom}. The frozen model, its motif order and its gate are loaded as saved — add a PGN above only if you want to rebuild it.</p>}
           </section>
 
@@ -718,9 +745,15 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 </button>
               </div>
             </div>
-            {attachedBook && <p className="attached-note"><Check size={15} /> Attached: {attachedBook.name} · {attachedBook.entryCount} moves</p>}
-            <p className="field-caption">
-              The model only decides moves after move {skipMoves}. Saving without a book builds one to ply {Math.max(2, Math.min(80, skipMoves * 2 - 3))} from the same sampled population, so the two never overlap or leave a gap.
+            {attachedBook && <p className="attached-note"><Check size={15} /> Attached: {attachedBook.name} · {attachedBook.entryCount.toLocaleString()} moves · built from {attachedBook.source}</p>}
+            {mixedBook && (
+              <p className="attached-note warn">
+                <Info size={15} />
+                <span>That book was built from <strong>{mixedBook}</strong>, so the opponents' moves are in it too: it plays the collection's opening, not one player's. Regenerate it with <strong>Target only</strong> ticked.</span>
+              </p>
+            )}
+            <p className="field-caption wrap">
+              A book always starts at <strong>ply 1</strong> — SKIP MOVES never trims its beginning, it only decides where the book ends and the model takes over. The model decides from move {skipMoves}, so saving without a book builds one from ply 1 to ply {Math.max(2, Math.min(80, skipMoves * 2 - 2))} out of the same sampled population: no overlap, no gap.
             </p>
           </section>
 
@@ -776,6 +809,18 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
             {!inspectBoard && <p className="field-caption">That FEN cannot be read yet — paste a complete position.</p>}
             {!model && <p className="field-caption">The inspector uses this workshop's model: build one above, or open a v2 bot from the library.</p>}
             {!engineReady && <p className="field-caption">Stockfish is not ready: the inspector needs its ranked lines.</p>}
+            {bookHere.length > 0 && (
+              <p className="inspect-book">
+                <Info size={13} />
+                <span>
+                  <strong>Opening book plays here</strong> ({attachedBook?.name}): {bookHere
+                    .slice()
+                    .sort((a, b) => b.weight - a.weight)
+                    .map((choice) => `${choice.move.san} ×${choice.weight}${bookHere.length > 1 ? ` (${pct(choice.weight / bookHereWeight)})` : ''}`)
+                    .join(' · ')}. The book decides this move — the model below only plays once the book runs out.
+                </span>
+              </p>
+            )}
             <div className="inspect-grid">
               <div className="inspect-board">
                 <div className="inspect-board-head">

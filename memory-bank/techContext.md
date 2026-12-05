@@ -35,7 +35,12 @@ BinProp v2 model against real Stockfish under Node and prints agreement / CV / g
 with a frozen v2 bot + a legacy bot), `polish-check.mjs` (Playwright: library routing, the v2 book
 section, the position inspector on the 28.Qxh5 FEN, and the game review's Copy FEN / `f`) and
 `qxb7-check.mjs` + `qxb7-game.pgn` (replays a reported game, locates an inspected FEN and prints the
-Stockfish MultiPV table for it).
+Stockfish MultiPV table for it), `book-v2-check.ts` (the opening book against a 38×…c5 / 2×…e5 fixture:
+which moves the .bin holds, 20 000 `bookMove` draws, and what *Target only* off would add), and
+`seed-book-backup.ts` + `book-note-check.mjs` (Playwright: import a backup whose v2 bots carry a
+target-only book and a Target-only-off one, then read section 06's `built from PGN / …` line, the amber
+mixed-population warning, and the inspector's `Opening book plays here` line for the start position,
+after 1. e4 and after 1. d4).
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.

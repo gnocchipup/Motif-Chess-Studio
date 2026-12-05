@@ -87,8 +87,14 @@ export function inspectBook(data: ArrayBuffer): { entryCount: number; positionCo
   return { entryCount: data.byteLength / 16, positionCount };
 }
 
-export function bookMove(book: BookRecord, fen: string, legal: Move[]): Move | null {
-  if (!book.data.byteLength) return null;
+/**
+ * Every move the book holds for this position, with its weight (the number of times the sampled
+ * population played it). Empty when the book does not cover the position. The book is the whole
+ * record of a player's opening, so this is also what the builder's inspector shows: a book move is
+ * played instantly and never scored, and the model must not take the credit for it.
+ */
+export function bookOptions(book: BookRecord, fen: string, legal: Move[]): { move: Move; weight: number }[] {
+  if (!book.data.byteLength) return [];
   const view = new DataView(book.data);
   const key = hashFen(fen);
   let low = 0;
@@ -104,6 +110,11 @@ export function bookMove(book: BookRecord, fen: string, legal: Move[]): Move | n
     const move = legal.find((candidate) => candidate.from === decoded.from && candidate.to === decoded.to && (candidate.promotion || '') === (decoded.promotion || ''));
     if (move) choices.push({ move, weight: Math.max(1, view.getUint16(index * 16 + 10, false)) });
   }
+  return choices;
+}
+
+export function bookMove(book: BookRecord, fen: string, legal: Move[]): Move | null {
+  const choices = bookOptions(book, fen, legal);
   if (!choices.length) return null;
   let draw = Math.random() * choices.reduce((sum, choice) => sum + choice.weight, 0);
   for (const choice of choices) {

@@ -1,6 +1,60 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — the Rxf2 report: Lite and Full are different players)
+## Current focus (2026-12-06, latest — "does the v2 book really play the target's moves?")
+
+**The report.** The `gnocchipup` v2 bot answered `1. e4` with `1...e5`, while the player's own repertoire is `...c5`
+(and `...e5` "very rarely"). Question: does the Bot builder v2 opening book follow the target player's moves?
+
+**Verdict: the writer was already honest; the bot played e5 because it found no book move at all.** `createBook` computes
+`sampleColours` per game from the same `SampleSelector` the model uses, so with *Target only* on it records only the
+target's own plies (`chess.move` still advances for the opponent, it just records nothing); each entry's Polyglot weight is
+the number of times the sampled population played the move, and `bookMove` draws proportionally. Pinned by
+`test-artifacts/book-v2-check.ts` (fixture: 38 `...c5` / 2 `...e5` / 10 white games): after `1. e4` the .bin holds exactly
+`c5@38, e5@2`, 20 000 draws come out 95.0 % / 5.0 %, and the rivals' `1.d4` / `...e5` never appear (with *Target only*
+off they do — `...e5@12` — which is the only way this symptom is a book fault). Because a v2 model samples from full move
+`skip` (12 by default), **the opening is 100 % book**: an e5 on move 1 therefore means `bookMove` returned null, i.e. no
+attached book, a book that does not cover that position (e.g. the collection has no games where the hero had Black), or a
+book built from `null`/another source. A genuine 2-in-40 draw is the last possibility, not the first.
+
+**What shipped so the question is answerable in the app.**
+1. **`bookOptions(book, fen, legal)`** in `polyglot.ts` — the entry lookup, now the single source of truth (`bookMove`
+   draws over its list; no behaviour change).
+2. **The inspector says who decides.** Section 08 prints `Opening book plays here (gnocchipup · opening): c5 ×38 (95.0%) ·
+   e5 ×2 (5.0%). The book decides this move — the model below only plays once the book runs out.` whenever the attached
+   book covers the pasted FEN (`.inspect-book`, gold-tinted, engine-free). It renders nothing when the book is silent, so
+   the model report stands alone. This is the direct proof for any position, and it exposes a *foreign* book (imported
+   `.bin`, or one built with Target only off) immediately.
+3. **The one-ply gap is closed.** The save-time auto-book was `2 × skip − 3` = ply 21, i.e. through White's 11th move —
+   leaving a **Black** hero's 11th move (ply 22) in neither the book nor the model's sample (it samples `moveNo ≥ skip`).
+   It is now `2 × skip − 2` (ply 22), which changes nothing for a White hero and closes the gap for a Black one — the side
+   a `...c5` player is on. Caption, README and the v2 notes all state `2 × skip − 2`.
+
+**Evidence.** `tests/smoke.ts` gained the population assertions (`bookOptions` after `1.e4` = the hero's reply only; the
+start position = the hero's own first move; an illegal stored move is dropped). `test-artifacts/seed-book-backup.ts` +
+`test-artifacts/book-note-check.mjs` (Playwright, screenshot `test-artifacts/book-note-after-e4.png`) read the note back out
+of the built bundle: `c5 ×38 (95.0%) · e5 ×2 (5.0%)`, `e4 ×10` at the start, and **no** note after `1. d4`. `tsc --noEmit`
+clean, `vite build` 3 819.74 kB, `smoke`, `modelv2`, `features2` pass.
+
+**Note for the next report of this shape:** ask for the bot's `bookId`/attached book first. A v2 bot with no book plays the
+model from move one, which is exactly the "it doesn't know my opening" symptom — the book is what knows it.
+
+**A book with 2 078 moves can still be the wrong book.** The follow-up report showed `Attached: GnocchiPup · opening · 2078 moves`,
+i.e. a book *is* attached — so the remaining question is provenance, not machinery. Section 06's attached line now names the
+population (`… · built from PGN / gnocchipup`) and warns in amber when the book's `source` is `PGN / All players` or
+`PGN collection` (Target only off), because that book answers `1. e4` with the *collection's* `...e5`. For a game that is
+already played, the decisive field diagnostic is the move tooltip: `… / book` means the book itself drew the move (so its
+weights are the problem — mixed population), `… / motif` means no entry matched that position (so the book, or that
+game's line, never covered it).
+
+**"But `skip` is 12 — does the book start at ply 12 too?"** No, and it never did: `createBook` walks `game.moves.slice(0,
+maxPly)` from the first ply, and `skip` is not even one of its parameters. `skip` is a **training** window; the only thing
+it touches in the book is the *end* of the save-time auto-book (`2 × skip − 2`). Both book captions now say this out loud
+(and they are `field-caption wrap` — the base `.field-caption` is `nowrap`+ellipsis, so the older, longer copy was being
+cut off mid-sentence, which is a good part of why this question came up). `tests/smoke.ts` pins it: a Black-only collection
+has **no** ply-1 entry (that position is the opponent's) yet their ply-2 reply is recorded, so nothing was trimmed from the
+front of the game.
+
+## Earlier focus (2026-12-06 — the Rxf2 report: Lite and Full are different players)
 
 **The report.** Batman's tournament game (`mbot_batman_chess` vs `mbot_gnocchipup`, 300+3, "Thorough" think time, 1×)
 on `6k1/1p4p1/3B4/1KP5/P3rp2/8/1P3r2/2r2R1R w - - 0 34` played **34.Rxf2**, and the review tooltip said
