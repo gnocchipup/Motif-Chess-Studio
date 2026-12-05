@@ -1,6 +1,44 @@
 # Active Context
 
-## Current focus (2026-12-06, later — the 25…b5 report: a silent v2 fallback)
+## Current focus (2026-12-06, later still — the candidate pool: 10 → 14, train/serve parity)
+
+**The question.** "Why only 10 candidates in the inspector? I expected 14 — we trained for off-list moves and added
+4." The answer had two halves, and the second was a bug:
+
+1. the inspector passed `discover: 0` (my speed choice), so it only ran the MultiPV pass;
+2. **live play also only ever saw ~10.** `analyseCandidates` did build the 4 extras (a depth-4 / 20-wide scan plus a
+   heuristic top-up) and asked for them to be priced in one `searchmoves` batch — but `createPlayAnalyser` forwarded
+   only `wantPv`/`trajDepths`, and `BrowserEngine.searchScored` had no `searchmoves` option at all. That call therefore
+   ran a *plain* 4-wide MultiPV search and its lines were filtered to the very extras that had just been chosen
+   *because* they were outside the top 10. Result: the extras were dropped, **≈40 % of each v2 move's budget (25 %
+   shallow scan + 15 % pricing) bought nothing**, the `out of MultiPV` column and any learned off-list preference were
+   dead at play time, and the model played from a narrower pool than it was fitted on (10 instead of 10 + ≤4, and
+   training even saw 15 while the hero's off-list move was in the set).
+
+**The fix (user decision: "our goal is to mimic humans as feasible as possible" ⇒ full parity).**
+- `engine.ts`: `searchScored` accepts `searchmoves?: string[]` and emits `go depth N movetime M searchmoves …` when the
+  filtered list is non-empty (empty ⇒ the command is byte-identical to before, so v1 is untouched).
+- `play.ts`: `createPlayAnalyser` forwards the batch; `V2Engine`'s type gained the option (fakes in tests ignore it).
+  `decideV2Move`'s note now reports the pool when it is wider than the MultiPV list: `model v2 · 79% · SF #1 · 14 cand
+  · gate 5 (−2)`, which is the cheapest live confirmation that parity holds.
+- `inspect.ts`: the report carries `discovered` per candidate; the row prints `discovered` instead of `off-list` for
+  those, and the scope note already lists `+ N discovered`.
+- `BuilderV2.inspectNow` passes `discover: model.discover`, so the report is the pool play builds; section 08's detail
+  says how many extras the model asks for and that a report takes a few seconds (three engine calls now).
+
+**Measured (this machine, `test-artifacts/polish-check.mjs`, seeded model `depth 8 · multipv 10 · discover 4`).**
+Inspector on the 28.Qxh5 FEN: **14 candidates** (was 10), 13 gated at the seeded 5 % floor, 65 pills, 5 notes
+(`d12 × 10 lines + 4 discovered`). A real Play-tab move through `BrowserEngine`: `Clock 10:05 / spent 0.7s / motif /
+model v2 · 79% · SF #1 · 14 cand · gate 5 (−2)` — 14 priced candidates, two gated, and the model's confidence moved
+from the ~91 % single-list figure to 79 % because the softmax now includes the extras it was trained with.
+
+Tests: `tests/modelv2.ts` grew a pool block — a recording analyser proves `analyseCandidates` makes exactly three calls
+(MultiPV, shallow scan, batched `searchmoves`), appends the extras as `rank: 0` / `discovered: true`, and
+`createPlayAnalyser` forwards `searchmoves` (and sends none on a plain pass). Suites: `modelv2`, `smoke`, `quality`,
+`features2`, `tests/arena.mjs` (real tournaments, no page errors) all pass; `tsc --noEmit` clean; `vite build`
+3 815.02 kB.
+
+## Earlier focus (2026-12-06, later — the 25…b5 report: a silent v2 fallback)
 
 **The report.** Position `4r1k1/1B1q2p1/pp3rPp/4bp2/2Pp4/3P4/PPN5/R1BQ1RK1 b - - 0 25` (game
 `mbot_hikaru_v2` vs `mbot_gnocchipup`, 1-0): the builder's inspector said **Qxb7 at 100%**, but the game played

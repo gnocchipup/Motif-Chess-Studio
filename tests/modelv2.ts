@@ -26,6 +26,8 @@ import {
 import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
 import { evalLabelOf, inspectCandidates } from '../src/lib/modelV2/inspect';
+import { createPlayAnalyser } from '../src/lib/modelV2/play';
+import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperatureOf } from '../src/lib/modelV2/sampling';
 import { simulateMoves, type SimPosition } from '../src/lib/modelV2/simulate';
@@ -517,6 +519,48 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(evalLabelOf({ cp: 0 }), '0.00');
   assert.equal(evalLabelOf({ cp: 2950, mate: 5 }), '#5');
   assert.equal(evalLabelOf({ cp: -2950, mate: -5 }), '-#5');
+}
+
+// ---- the candidate pool: what the model was fitted on is what it plays from ------------------------
+{
+  // Training prices the MultiPV list **plus** the moves discovered outside it. Play can only match that if
+  // the batch reaches the engine, so both halves of the contract are asserted here.
+  const calls: { depth: number; multipv: number; searchmoves?: string[] }[] = [];
+  const line = (uci: string, cp: number, depth: number) => ({ uci, cp, depth, pv: [uci] });
+  const recordingAnalyser = {
+    analyse: async (_fen: string, options: { depth: number; multipv: number; searchmoves?: string[] }) => {
+      calls.push({ depth: options.depth, multipv: options.multipv, ...(options.searchmoves ? { searchmoves: options.searchmoves } : {}) });
+      if (options.searchmoves?.length) return options.searchmoves.map((uci, index) => line(uci, -20 - index, options.depth));
+      // A wider-than-MultiPV list is the shallow scan; the narrow one is the main pass.
+      if (options.multipv > 3) {
+        return [line('a1b1', 10, options.depth), line('c3b5', 5, options.depth), line('d3h7', 0, options.depth),
+          line('h2h4', -10, options.depth), line('g2g3', -15, options.depth)];
+      }
+      return [line('a1b1', 10, options.depth), line('c3b5', 5, options.depth), line('d3h7', 0, options.depth)];
+    },
+  };
+  const discoveredPool = await analyseCandidates(MID_FEN, 'w', recordingAnalyser, { depth: 10, multipv: 3, needB: false, discover: 2 });
+  assert.equal(calls.length, 3, 'a discovered pool costs three engine calls (MultiPV, shallow scan, batch)');
+  assert.equal(calls[0].multipv, 3);
+  assert.ok(calls[1].depth <= 4, 'the extra scan is shallow');
+  assert.deepEqual(calls[2].searchmoves, ['h2h4', 'g2g3'], 'and the extras are priced in one batched searchmoves call');
+  assert.equal(discoveredPool.cands.length, 5, 'the pool is the MultiPV list plus the discovered extras');
+  assert.equal(discoveredPool.cands.filter((cand) => cand.rank === 0 && cand.discovered).length, 2);
+  assert.equal(discoveredPool.cands.find((cand) => cand.uci === 'h2h4')?.discovered, true);
+
+  // The play adapter must forward that batch, or the extras are dropped and the bot sees only the MultiPV list.
+  const recorded: { searchmoves?: string[] }[] = [];
+  const fakeEngine = {
+    searchScored: async (_fen: string, _depth: number, _multipv: number, _ms: number, options?: { searchmoves?: string[] }) => {
+      recorded.push({ ...(options?.searchmoves ? { searchmoves: options.searchmoves } : {}) });
+      return { best: 'a1b1', lines: [{ uci: 'a1b1', rank: 0, whiteCp: 0, whiteMate: null, pv: ['a1b1'] }], complete: true };
+    },
+  };
+  const playAnalyser = createPlayAnalyser(fakeEngine as never, 600);
+  await playAnalyser.analyse(MID_FEN, { depth: 10, multipv: 2, searchmoves: ['h2h4', 'g2g3'] });
+  assert.deepEqual(recorded[0].searchmoves, ['h2h4', 'g2g3'], 'createPlayAnalyser passes searchmoves through to the engine');
+  await playAnalyser.analyse(MID_FEN, { depth: 10, multipv: 2 });
+  assert.equal(recorded[1].searchmoves, undefined, 'a plain pass sends no searchmoves at all');
 }
 
 console.log(`model v2 · layout F=${LAYOUT.F} (${LAYOUT.baseF} base + ${LAYOUT.offProgress - LAYOUT.baseF} slopes) · all checks passed`);

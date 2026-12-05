@@ -93,8 +93,11 @@ ungated bot, gated bot.
 
 **Playing it.** A v2 bot is still a normal bot — library, Play, tournaments, ratings and backups all work, and
 **Calibration** still runs. At play time it makes **one** ranked engine pass (with the same depth, line count and
-discovery setting the data was built with), turns the lines into probabilities, applies the gate, and samples with a
-temperature. There is **no tactical search**: the player's distribution *is* the policy, and their mistakes are part of
+discovery setting the data was built with — 10 MultiPV lines **plus up to four discovered moves outside that list,
+priced in one `searchmoves` batch**), turns the candidates into probabilities, applies the gate, and samples with a
+temperature. The move note reports the pool size when it is wider than the MultiPV list (`model v2 · 79% · SF #1 ·
+14 cand · gate 5`), which is the cheapest way to confirm the bot is seeing the same kind of pool it was fitted on.
+There is **no tactical search**: the player's distribution *is* the policy, and their mistakes are part of
 it. Three sliders adjust it — move randomness (temperature), the blunder floor, the leak, motif blindness and a
 repetition penalty (a memoryless model would shuffle in a drawn position; the player does not). Without Stockfish a v2
 bot falls back to the original motif path rather than pretending to have a model.
@@ -103,14 +106,14 @@ bot falls back to the original motif path rather than pretending to have a model
 
 **Inspecting a position.** The last section of Bot builder v2 is a troubleshooting bench: paste a **FEN**, and press **Inspect** (Copy FEN / Start are next to it; the little board flips). It runs the *same* pipeline the bot plays — one ranked Stockfish pass, the learned weights, the repetition prior and the realism gate — and reports it move by move:
 
-- every candidate's SAN, mover-POV evaluation, SF rank, and the win% it gives up;
+- every candidate's SAN, mover-POV evaluation, SF rank (or `discovered` for a move found outside the MultiPV list), and the win% it gives up;
 - its **model weight** (what the learned distribution wanted) and its **play weight** (what is left after the gate, renormalised over the survivors);
 - why it ended where it did, e.g. *"Model 31.0% → repeat ×0.80 = 24.8% · gives up 34.2% win, past the 20% floor → gated (8.4% chance it slips through)"*;
 - **motif pills** — each motif the move turns on with the weight it activates, dashed when the motif is only visible at the end of the engine's line (the blindness gate's input);
 - a **score-family breakdown** (`engine evaluation`, `move type`, `motifs after the move`, `motifs at the end of the PV`, `phase shift`, `mate progress`) showing how much each family pushed that candidate up or down, and
 - a summary of how the final weights were produced: how many candidates were inside the floor, how many the gate removed, the leak and blindness settings, any repetition discount, and the temperature.
 
-The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled. The report also states its own limits: it lists the engine pass it ran (`d12 × 10 lines`), it **never sees book moves** (a book move is played without the model), and it has **no game history**, so the repetition prior is off — a move the game discounted for repeating is not discounted here.
+The gate is evaluated deterministically (a fixed draw that never leaks) so a report is reproducible; the "slip through" chance is printed instead of being rolled. The report also states its own limits: it lists the engine pass it ran (`d12 × 10 lines + 4 discovered`), it **never sees book moves** (a book move is played without the model), and it has **no game history**, so the repetition prior is off — a move the game discounted for repeating is not discounted here.
 
 **When the game disagrees with the inspector**, hover the move in the game review. The tooltip names the path that produced it: `book` means an opening-book move (the model is not consulted), `model v2 · …` means the model really chose it, and a note containing **`model v2 fell back: …`** means the model could not run for that move (for example Stockfish was busy after a paused game) and the bot played the original motif pipeline instead — that path has no engine grading, so it can be far worse than anything the inspector shows. The reason is stored with the game, printed to the console, and survives a reload.
 

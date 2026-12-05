@@ -162,8 +162,15 @@ memory-bank/              # this documentation
 - **Play.** `decideV2Move` = one ranked pass (`createPlayAnalyser` keeps a running budget: main pass 60 %, discovery
   35 %, follow-ups the rest) → `planV2Candidates` (`rankCandidates` → repetition prior → `applyGate` → renormalised
   survivors) → `sampleIndex` at `T = 0.5 + 1.5·randomness/100`. Note format:
-  `model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`. `gateConfigFor` resolves slider-vs-model defaults, and
-  the inspector reuses both helpers so a report cannot describe a pipeline the bot does not run.
+  `model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`, with `· 14 cand` inserted when the pool is wider than
+  the MultiPV list. `gateConfigFor` resolves slider-vs-model defaults, and the inspector reuses both helpers so a
+  report cannot describe a pipeline the bot does not run.
+- **The pool is the fitted pool.** `analyseCandidates` prices up to `model.discover` moves found *outside* the MultiPV
+  list in one batched `searchmoves` call, appended with `rank: 0` / `discovered: true`. That batch must reach the
+  engine: `BrowserEngine.searchScored` gained `searchmoves?: string[]` (emitted only when non-empty, so every existing
+  caller is byte-identical) and `createPlayAnalyser` forwards it. Without it the extras were unpriceable and dropped,
+  and a v2 bot played 10 candidates where the model was fitted on 10 + ≤4 (training even sees 15 with the hero line).
+  The inspector passes `discover: model.discover` for the same reason, and labels those rows `discovered`.
 - **A fallback is never silent.** `decideBotMove` retries the v2 pass once at half budget (a shared engine worker can
   be reclaimed by `BrowserEngine` mid-flight) and, if it still cannot decide, records `BotDecision.fallback`; the
   runner and live play put that in the move note as `model v2 fell back: …`. A v2 bot that plays the v1 path must be

@@ -275,10 +275,15 @@ export class BrowserEngine {
    * the candidate list, the scores grade how much each move costs (and let the root skip moves that are
    * already lost). A watchdog that fires with lines collected resolves them as `complete: false` instead
    * of throwing a whole pass away — the ranking is still worth more than nothing.
+   *
+   * `searchmoves` restricts the root to a batch of moves, which is how the v2 policy prices the candidates it
+   * discovered *outside* the MultiPV list. Without it that call could only re-rank the same top-N the main
+   * pass already had, so the extras were silently dropped — a v2 bot then played from a narrower pool than
+   * the model was fitted on (10 lines instead of 10 + up to 4 discovered).
    */
   async searchScored(
     fen: string, depth: number, multipv: number, maxTimeMs: number,
-    options: { wantPv?: boolean; trajDepths?: number[] } = {},
+    options: { wantPv?: boolean; trajDepths?: number[]; searchmoves?: string[] } = {},
   ): Promise<ScoredSearchResult> {
     this.reclaimStale();
     await this.start();
@@ -306,9 +311,12 @@ export class BrowserEngine {
         ...(options.wantPv ? { wantPv: true } : {}),
         ...(options.trajDepths?.length ? { trajDepths: options.trajDepths, traj: emptyDepthHistory() } : {}),
       };
+      // `searchmoves` with no legal value would make Stockfish reject the whole command, so it is filtered
+      // and omitted entirely when empty (the plain path stays byte-identical).
+      const searchmoves = (options.searchmoves ?? []).filter((move) => UCI_MOVE.test(move));
       this.worker!.postMessage(`setoption name MultiPV value ${Math.max(1, Math.min(32, multipv))}`);
       this.worker!.postMessage(`position fen ${fen}`);
-      this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}`);
+      this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}${searchmoves.length ? ` searchmoves ${searchmoves.join(' ')}` : ''}`);
     });
   }
 

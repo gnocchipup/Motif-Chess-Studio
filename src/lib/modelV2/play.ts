@@ -21,7 +21,7 @@ import type { V2Cand, V2EngineLine } from './types';
 export type V2Engine = {
   searchScored(
     fen: string, depth: number, multipv: number, maxTimeMs: number,
-    options?: { wantPv?: boolean; trajDepths?: number[] },
+    options?: { wantPv?: boolean; trajDepths?: number[]; searchmoves?: string[] },
   ): Promise<{ best: string | null; lines: ScoredLine[]; complete: boolean }>;
 };
 
@@ -98,6 +98,9 @@ export function createPlayAnalyser(engine: V2Engine, budgetMs: number, onActivit
       const result = await engine.searchScored(fen, options.depth, options.multipv, slice, {
         wantPv: options.wantPv ?? true,
         ...(options.trajDepths?.length ? { trajDepths: options.trajDepths } : {}),
+        // The discovery batch must reach the engine, or the extras the pool just found cannot be priced and
+        // the bot falls back to the 10 MultiPV lines the model was *not* fitted on.
+        ...(options.searchmoves?.length ? { searchmoves: options.searchmoves } : {}),
       });
       if (shouldAbort?.()) throw new Error('Search cancelled.');
       remaining = Math.max(0, remaining - (performance.now() - started));
@@ -264,6 +267,8 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     'model v2',
     `${(weighted[chosenIndex] * 100).toFixed(0)}%`,
     rankLabel,
+    // Only when the pool grew beyond the MultiPV list: proof that the discovered extras were actually priced.
+    ...(cands.length > model.multipv ? [`${cands.length} cand`] : []),
     `gate ${floor}${gate.removed.length ? ` (−${gate.removed.length}${blind ? `, ${blind} missed` : ''})` : ''}`,
     ...(repetitions.includes(chosenIndex) ? [`repeat ×${repeatFactor.toFixed(2)}`] : []),
     ...(band !== 'top' ? [`−${chosenLoss.toFixed(0)}% win`] : []),

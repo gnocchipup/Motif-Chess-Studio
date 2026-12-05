@@ -48,6 +48,8 @@ export type V2CandidateReport = {
   san: string;
   /** 1-based MultiPV rank; 0 = analysed separately (off-list). */
   rank: number;
+  /** True for a move the pool found outside the MultiPV list and priced with `searchmoves`. */
+  discovered: boolean;
   cp: number;
   mate?: number;
   /** Mover-POV evaluation label (`+1.20`, `#3`, `-#2`). */
@@ -236,6 +238,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       uci: cand.uci,
       san: cand.san ?? cand.uci,
       rank: cand.rank,
+      discovered: cand.discovered === true,
       cp: cand.cp,
       ...(cand.mate !== undefined ? { mate: cand.mate } : {}),
       evalLabel: evalLabelOf(cand),

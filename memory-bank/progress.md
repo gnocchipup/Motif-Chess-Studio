@@ -61,6 +61,7 @@
 | Playwright `test-artifacts/polish-check.mjs` | pass — backup-seeded v2 + legacy bots: v2 card → Bot builder v2 (`model v2` chip) and legacy card → v1 builder; the v2 book section has attach/upload/generate; the inspector on the 28.Qxh5 FEN returns 10 candidates / 9 gated / 50 pills / 4 notes with `Qxh5` the favourite; Copy FEN + flip work in both the inspector and a 200 ms tournament's review (`f`) |
 | `test-artifacts/qxb7-check.mjs` (scratch) | measured — the reported FEN is ply 50 of the reported PGN (right after `25.Bxb7`); Stockfish 19 MultiPV 10 at d13–14: `Qxb7 +1.95`, every alternative `−3.2 … −4.4`, so no engine-scored path can play `25…b5` (the game's move came from the v1 fallback that the `reclaimStale` + `fallback` fixes now prevent and report) |
 | Playwright `tests/arena.mjs` (after the engine changes) | pass — real 2-bot tournaments with real Stockfish workers, ratings persist across a reload, saving keeps Elo, backup round-trip, no page errors |
+| Playwright `test-artifacts/polish-check.mjs` (pool parity) | pass — inspector on the 28.Qxh5 FEN now reports **14 candidates / 13 gated / 65 pills / 5 notes** (`d12 × 10 lines + 4 discovered`), and a live Play move through `BrowserEngine` reads `Clock 10:05 / spent 0.7s / motif / model v2 · 79% · SF #1 · 14 cand · gate 5 (−2)` |
 | `tests/layout.mjs` | still fails on this machine at the **pre-existing** Storage-overflow assertion (`1013 > 900 px`, it was `987 > 900` before this work). Measured separately: the sidebar's nav ends at 486 px in a 768 px viewport and the page fits exactly (`768/768`, `900/900`), so the extra nav row does not cut anything off |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
@@ -353,6 +354,21 @@ trajectory options (the builder uses `PostGameAnalyzer` instead), so both engine
     scope limits (book moves never reach the model; no game history ⇒ no repetition prior). Verified with
     `test-artifacts/qxb7-check.mjs` (PGN replay + Stockfish MultiPV), the new `fallback` assertions in
     `tests/modelv2.ts`, `tests/arena.mjs` and `test-artifacts/polish-check.mjs`.
+
+27. **The candidate pool: 10 → 14 (2026-12-06, latest).** The user asked why the inspector showed 10 candidates when
+    the model was trained with 10 MultiPV + 4 discovered off-list moves. Two answers: the inspector passed
+    `discover: 0` (a speed choice), and — the real bug — **live play could not price its extras at all**.
+    `analyseCandidates` built them and asked for a batched `searchmoves` call, but `createPlayAnalyser` forwarded only
+    `wantPv`/`trajDepths` and `BrowserEngine.searchScored` had no `searchmoves` option, so that call re-ran a plain
+    4-wide MultiPV search and dropped everything outside it. A v2 bot therefore played the 10 MultiPV lines only, the
+    `out of MultiPV` column was dead at play time, and ≈40 % of every v2 move's budget (25 % shallow scan + 15 %
+    pricing) bought nothing. Decision (user): full train/serve parity — "mimic humans as feasible as possible".
+    Fixes: `searchScored` accepts `searchmoves` and emits it only when non-empty (all existing callers byte-identical),
+    `createPlayAnalyser` forwards it, `V2Engine` typed for it, the move note reports `· 14 cand` when the pool is
+    wider than MultiPV, the inspector passes `discover: model.discover` and labels extras `discovered`. Measured in a
+    real browser (`polish-check.mjs`, seeded `depth 8 · multipv 10 · discover 4`): inspector **14 candidates** with
+    `+ 4 discovered` in its notes, and a live Play move through `BrowserEngine` reading `model v2 · 79% · SF #1 · 14
+    cand · gate 5 (−2)`. `tests/modelv2.ts` now asserts the three-call contract and the `searchmoves` forwarding.
 
 **Known, pre-existing:** `tests/layout.mjs`'s Storage-overflow assertion still fails on this machine
 (`1013 > 900 px`; it measured `987 > 900` before this work). The new nav row is not the cause — the sidebar's

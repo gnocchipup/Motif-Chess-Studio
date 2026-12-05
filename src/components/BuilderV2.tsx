@@ -87,7 +87,7 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
       <div className="inspect-row-head">
         <strong>{candidate.san}</strong>
         <span className="inspect-eval">{candidate.evalLabel}</span>
-        <span className="inspect-rank">{candidate.rank > 0 ? `SF #${candidate.rank}` : 'off-list'}</span>
+        <span className="inspect-rank">{candidate.rank > 0 ? `SF #${candidate.rank}` : candidate.discovered ? 'discovered' : 'off-list'}</span>
         <span className="inspect-loss">{candidate.loss < 0.05 ? 'best' : `−${candidate.loss.toFixed(1)}% win`}</span>
         <span className="inspect-weights">{pct(candidate.weight)} → <b>{pct(candidate.playWeight)}</b></span>
       </div>
@@ -439,6 +439,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         leakPercent: draft.tuning.modelLeak,
         blunderLevelPercent: draft.tuning.modelBlunderLevel,
         repeatPenaltyPercent: draft.tuning.modelRepeatPenalty,
+        // The same extra candidates the bot asks its engine for at play time, so the report is the pool the
+        // bot really sees (10 MultiPV lines + up to `model.discover` discovered ones).
+        discover: model.discover,
       });
       setInspection(result);
       setInspectFen(fen);
@@ -736,7 +739,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
           </section>
 
           <section className="builder-section last-section">
-            <SectionHeading number="08" title="Inspect a position" detail="Paste a FEN and watch this model decide. Same pipeline the bot plays: one ranked Stockfish pass, the learned weights, the realism gate — reported candidate by candidate." />
+            <SectionHeading number="08" title="Inspect a position" detail={`Paste a FEN and watch this model decide. Same pipeline the bot plays: one ranked Stockfish pass${model?.discover ? `, up to ${model.discover} discovered extras` : ''}, the learned weights and the realism gate — reported candidate by candidate. A full report takes a few seconds.`} />
             <div className="inspect-form">
               <label className="form-field inspect-fen">
                 <span>FEN</span>
