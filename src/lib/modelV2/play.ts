@@ -14,6 +14,7 @@ import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
 import { applyGate, type GateConfig } from './gate';
+import { materialProfile, type MaterialProfile } from './material';
 import { normalizeSubset, sampleIndex, temperatureOf } from './sampling';
 import type { V2Model } from './persisted';
 import type { V2Cand, V2EngineLine } from './types';
@@ -48,6 +49,12 @@ export type V2DecideInput = {
   blunderLevelPercent?: number;
   /** 0-100 slider: 0 = ignore repetitions, 100 = never repeat. */
   repeatPenaltyPercent?: number;
+  /** 0-100 win%: material deficit a bad move must be worth to count as a material error (0 = off). */
+  materialFloorPercent?: number;
+  /** 0-100: chance a material error is blocked, by the band where the deficit first appears. */
+  materialGate4?: number;
+  materialGate8?: number;
+  materialGate12?: number;
   floor?: number;
   deterministic?: boolean;
   rng?: () => number;
@@ -156,26 +163,40 @@ export type GateSliderInput = {
   floor?: number;
   leakPercent?: number;
   blunderLevelPercent?: number;
+  /** 0-100 win%: the material deficit a bad move must be worth to become a material error (0 = off). */
+  materialFloorPercent?: number;
+  /** 0-100: chance a material error is blocked, by the ply at which the deficit first appears. */
+  materialGate4?: number;
+  materialGate8?: number;
+  materialGate12?: number;
 };
 
 /**
  * Resolve the gate a bot will actually play with: an explicit slider wins, the model's frozen calibration
  * fills the rest. The two flags say whether the blindness data has to be priced at all — end-of-PV motifs
- * are needed either as features or to know which refutation the player fails to see.
+ * are needed either as features or to know which refutation the player fails to see — and whether the
+ * material profiles have to be walked from the PVs.
  */
 export function gateConfigFor(
   model: V2Model, input: GateSliderInput,
-): { config: GateConfig; needBlindness: boolean; needB: boolean } {
+): { config: GateConfig; needBlindness: boolean; needB: boolean; needMaterial: boolean } {
+  const materialFloor = Math.min(100, Math.max(0, input.materialFloorPercent ?? 0));
+  const band = (value: number | undefined, fallback: number) =>
+    Math.min(1, Math.max(0, (value ?? fallback) / 100));
   const config: GateConfig = {
     floor: input.floor ?? model.calibration.floor,
     // Sliders arrive as 0-100; the gate wants 0..1 and 0..2 so a stored profile and a live slider agree.
     leak: Math.min(1, Math.max(0, (input.leakPercent ?? model.calibration.leak * 100) / 100)),
     blunderLevel: Math.min(2, Math.max(0, (input.blunderLevelPercent ?? (model.calibration.blunderLevel ?? 0) * 50) / 50)),
     missMode: model.calibration.missMode ?? 'max',
+    // A floor of 0 means "leave material alone": the bands only matter once the floor says what an error is.
+    ...(materialFloor > 0
+      ? { material: { floor: materialFloor, gate: { 4: band(input.materialGate4, 100), 8: band(input.materialGate8, 80), 12: band(input.materialGate12, 60) } } }
+      : {}),
   };
   const needBlindness = config.blunderLevel > 0
     && model.calibration.useMotifMiss !== false && model.missRates.length > 0;
-  return { config, needBlindness, needB: model.cfg.motifB === true || needBlindness };
+  return { config, needBlindness, needB: model.cfg.motifB === true || needBlindness, needMaterial: !!config.material };
 }
 
 /**
@@ -220,6 +241,8 @@ export type V2Plan = {
   repetitions: number[];
   config: GateConfig;
   needBlindness: boolean;
+  /** One material profile per candidate, when the material gate is on; `null` where the PV could not be read. */
+  material?: (MaterialProfile | null)[];
   /** Play weights: `weighted` renormalised over the gate's kept indices. */
   subset: number[];
   repeatFactor: number;
@@ -258,10 +281,16 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
   }
 
   const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
-  const gate = applyGate(input.cands, config, missSourceFor(model, weighted, needBlindness), { clock: clockSeconds }, rng);
+  // Material is read from the engine's own PVs, once per decision: the gate then bands its block chance by the
+  // ply where the deficit first appears, and the inspector shows the same numbers the bot acted on.
+  const material = config.material
+    ? input.cands.map((cand) => materialProfile(input.fen, cand.pv, input.color))
+    : undefined;
+  const gate = applyGate(input.cands, config, missSourceFor(model, weighted, needBlindness), { clock: clockSeconds }, rng, material);
 
   return {
     probs, weighted, gate, repetitions, config, needBlindness, repeatFactor,
+    ...(material ? { material } : {}),
     subset: normalizeSubset(weighted, gate.kept),
   };
 }
@@ -293,6 +322,10 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     leakPercent: input.leakPercent,
     blunderLevelPercent: input.blunderLevelPercent,
     repeatPenaltyPercent: input.repeatPenaltyPercent,
+    materialFloorPercent: input.materialFloorPercent,
+    materialGate4: input.materialGate4,
+    materialGate8: input.materialGate8,
+    materialGate12: input.materialGate12,
     rng,
   });
   const { weighted, gate, repetitions, subset, repeatFactor } = plan;
@@ -302,6 +335,9 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
   const sfRank = cands[chosenIndex].rank;
   const rankLabel = sfRank > 0 ? `SF #${sfRank}` : 'outside the SF list';
   const blind = gate.missed.filter((decision) => decision.reason === 'blind').length;
+  // Material errors the band actually blocked: the note says so, because "the gate removed it" is not the same
+  // answer as "its material bill came due too early for this player to miss".
+  const materialGated = gate.removed.filter((decision) => decision.reason === 'material').length;
   const chosenLoss = gate.bad.find((decision) => decision.index === chosenIndex)?.loss ?? 0;
   const band = bandOf(chosenLoss);
   // The search that produced the ranking, not the one that was asked for: two passes that disagree about the
@@ -315,6 +351,7 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     ...(cands.length > model.multipv ? [`${cands.length} cand`] : []),
     ...(realisedDepth > 0 ? [`d${realisedDepth}`] : []),
     `gate ${floor}${gate.removed.length ? ` (−${gate.removed.length}${blind ? `, ${blind} missed` : ''})` : ''}`,
+    ...(materialGated > 0 ? [`material −${materialGated}`] : []),
     ...(repetitions.includes(chosenIndex) ? [`repeat ×${repeatFactor.toFixed(2)}`] : []),
     ...(band !== 'top' ? [`−${chosenLoss.toFixed(0)}% win`] : []),
   ].join(' · ');

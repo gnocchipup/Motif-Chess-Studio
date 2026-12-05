@@ -1,0 +1,156 @@
+/**
+ * Material-parity gating: *where in a variation* a move gives material away.
+ *
+ * The realism gate already decides by win% cost, and win% cannot tell two very different errors apart: a
+ * move that drops a pawn to a two-move fork, and a move whose material bill only comes due eight plies later.
+ * A human sees the first and rarely the second, so the gate's chance of blocking a bad move is banded by the
+ * depth at which its material deficit first shows.
+ *
+ * Units: parity is **mover-POV centipawns** (100 = a pawn), `winLoss` is win% points on the same Lichess curve
+ * the gate uses. The profile is read from the engine's own PV, so nothing here searches.
+ */
+import { Chess } from 'chess.js';
+import { winPercentOf } from './calibration';
+import type { Color } from './types';
+
+/** Capture points of the variation: the `Material error floor` bands, shallowest first. */
+export const MATERIAL_BANDS = [4, 8, 12] as const;
+export type MaterialBand = (typeof MATERIAL_BANDS)[number];
+
+/** How far into the variation material is followed. Ply 12 is the deepest band. */
+export const MATERIAL_HORIZON: MaterialBand = 12;
+
+/** Centipawn values per piece — the same scale `features.ts` uses for the move-type features. */
+const PIECE_CP: Record<string, number> = { p: 100, n: 300, b: 300, r: 500, q: 900, k: 0 };
+
+/**
+ * The material gate's settings, in the gate's own units: `floor` in win% points (0 disables the whole thing),
+ * `gate` as a 0..1 chance of blocking a material error per band.
+ */
+export type MaterialGateConfig = {
+  /** Win% the material deficit must be worth before it counts as a material error. 0 = off. */
+  floor: number;
+  /** Chance the error is blocked, keyed by the band where the deficit first appears. */
+  gate: Record<MaterialBand, number>;
+};
+
+export type MaterialBandPoint = { ply: number; parity: number };
+
+export type MaterialProfile = {
+  /** Material parity at the root (before the candidate move), mover POV, centipawns. */
+  root: number;
+  /** Parity after every ply of the variation that was walked, up to `MATERIAL_HORIZON`. */
+  at: MaterialBandPoint[];
+  /** Number of plies actually walked (the PV can be shorter than the horizon). */
+  endPly: number;
+  /**
+   * Parity at the end of the variation — the *real* outcome, which is why a mid-line dip that is given
+   * back before the end is not an error at all.
+   */
+  end: number;
+  /** `max(0, root − end)`: how much material the variation ends down by. */
+  deficit: number;
+  /** Earliest band at which the deficit appears; null when the variation is not worse than the root. */
+  band: MaterialBand | null;
+  /** Win% the final deficit costs (0 when nothing is lost). */
+  winLoss: number;
+};
+
+
+/** Material parity of a FEN, White minus Black, in centipawns. */
+export function parityOfFen(fen: string): number {
+  let parity = 0;
+  const rows = fen.split(' ')[0].split('/');
+  for (const row of rows) {
+    for (const symbol of row) {
+      if (symbol >= '1' && symbol <= '8') continue;
+      const value = PIECE_CP[symbol.toLowerCase()] ?? 0;
+      parity += symbol === symbol.toUpperCase() ? value : -value;
+    }
+  }
+  return parity;
+}
+
+/** The band a deficit at `ply` belongs to: the first capture point at or beyond it. */
+export function bandFor(ply: number): MaterialBand {
+  for (const band of MATERIAL_BANDS) if (ply <= band) return band;
+  return MATERIAL_HORIZON;
+}
+
+/** Mover-POV win% the material deficit costs — the same curve the gate grades moves with. */
+export function materialWinLoss(deficitCp: number): number {
+  if (deficitCp <= 0) return 0;
+  return Math.max(0, winPercentOf(0) - winPercentOf(-deficitCp));
+}
+
+/**
+ * Walk a candidate's PV and read its material story. `null` when the line is empty or its first move cannot
+ * be applied (an off-list move with no PV, or a malformed UCI), because a gate must never act on a guess.
+ */
+export function materialProfile(fen: string, pv: string[], color: Color): MaterialProfile | null {
+  if (!pv.length) return null;
+  const sign = color === 'w' ? 1 : -1;
+  const board = new Chess(fen);
+  const root = sign * parityOfFen(board.fen());
+  const at: MaterialBandPoint[] = [];
+  let firstBelow: number | null = null;
+  for (let ply = 1; ply <= MATERIAL_HORIZON && ply <= pv.length; ply++) {
+    const uci = pv[ply - 1];
+    if (uci.length < 4) break;
+    try {
+      board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    } catch {
+      break;
+    }
+    const parity = sign * parityOfFen(board.fen());
+    at.push({ ply, parity });
+    if (firstBelow === null && parity < root) firstBelow = ply;
+  }
+  if (!at.length) return null;
+  const end = at[at.length - 1].parity;
+  const deficit = Math.max(0, root - end);
+  return {
+    root,
+    at,
+    endPly: at[at.length - 1].ply,
+    end,
+    deficit,
+    band: deficit > 0 && firstBelow !== null ? bandFor(firstBelow) : null,
+    winLoss: materialWinLoss(deficit),
+  };
+}
+
+
+/**
+ * The gate's view of one profile: is this a material error (over the floor), and what chance does the band
+ * give it of being blocked? `null` when the material gate is off or the variation is not down material.
+ */
+export function materialError(
+  profile: MaterialProfile | null | undefined,
+  cfg: MaterialGateConfig | undefined,
+): { band: MaterialBand; deficit: number; winLoss: number; gate: number; leak: number } | null {
+  if (!profile || !cfg || cfg.floor <= 0) return null;
+  if (profile.band === null || profile.deficit <= 0) return null;
+  if (profile.winLoss < cfg.floor) return null;
+  const gate = Math.min(1, Math.max(0, cfg.gate[profile.band] ?? 0));
+  return { band: profile.band, deficit: profile.deficit, winLoss: profile.winLoss, gate, leak: 1 - gate };
+}
+
+/** `−1.00` → "-1.00": pawns, two decimals, the sign always shown. */
+export function pawnsLabel(cp: number): string {
+  const value = cp / 100;
+  return `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(2)}`;
+}
+
+/** One line on a candidate's material story, for the inspector. */
+export function materialLabel(profile: MaterialProfile): string {
+  const parityAt = (ply: number) => profile.at.find((point) => point.ply === ply)?.parity
+    ?? profile.at[profile.at.length - 1].parity;
+  return [
+    `root ${pawnsLabel(profile.root)}`,
+    `p4 ${pawnsLabel(parityAt(4))}`,
+    `p8 ${pawnsLabel(parityAt(8))}`,
+    `p12 ${pawnsLabel(parityAt(12))}`,
+    `ends ${pawnsLabel(profile.end)}${profile.deficit > 0 ? ` (−${(profile.deficit / 100).toFixed(2)})` : ''}`,
+  ].join(' · ');
+}

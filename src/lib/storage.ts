@@ -106,12 +106,22 @@ export function normalizeBot(bot: BotProfile): BotProfile {
     tuning.modelLeak = clamp100(tuning.modelLeak, modelV2.calibration.leak * 100);
     tuning.modelBlunderLevel = clamp100(tuning.modelBlunderLevel, (modelV2.calibration.blunderLevel ?? 0) * 50);
     tuning.modelRepeatPenalty = clamp100(tuning.modelRepeatPenalty, 20);
+    // The material gate has no measured value to fall back on: a profile saved before it existed keeps it off,
+    // and its bands take the documented defaults rather than 0 (which would silently disable the gate).
+    tuning.modelMaterialFloor = clamp100(tuning.modelMaterialFloor, 0);
+    tuning.modelMaterialGate4 = clamp100(tuning.modelMaterialGate4, DEFAULT_TUNING.modelMaterialGate4);
+    tuning.modelMaterialGate8 = clamp100(tuning.modelMaterialGate8, DEFAULT_TUNING.modelMaterialGate8);
+    tuning.modelMaterialGate12 = clamp100(tuning.modelMaterialGate12, DEFAULT_TUNING.modelMaterialGate12);
   } else {
     delete tuning.policy;
     delete tuning.modelFloor;
     delete tuning.modelLeak;
     delete tuning.modelBlunderLevel;
     delete tuning.modelRepeatPenalty;
+    delete tuning.modelMaterialFloor;
+    delete tuning.modelMaterialGate4;
+    delete tuning.modelMaterialGate8;
+    delete tuning.modelMaterialGate12;
   }
   return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning, quality, modelV2 };
 }

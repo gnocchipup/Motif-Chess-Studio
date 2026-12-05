@@ -12,6 +12,7 @@
  */
 import { hiddenMotifIndices, keepProbability, missRateFor, type MissSource } from './blindness';
 import { lossesFor } from './calibration';
+import { materialError, type MaterialGateConfig, type MaterialProfile } from './material';
 import type { MissMode, V2Calibration, V2Cand } from './types';
 
 export type GateConfig = {
@@ -22,15 +23,23 @@ export type GateConfig = {
   /** 0..2 multiplier on the fitted miss rates; 0 disables blindness entirely. */
   blunderLevel: number;
   missMode: MissMode;
+  /**
+   * Material banding, applied on top of the win% floor: a bad move that also ends down material is held to
+   * the band's own chance of being played, so an error a human would see at once survives less often than one
+   * whose material bill only comes due deep in the line. Absent (or `floor` 0) leaves the leak alone.
+   */
+  material?: MaterialGateConfig;
 };
 
 export type GateDecision = {
   index: number;
   loss: number;
-  reason: 'floor' | 'noticed' | 'leak' | 'blind';
+  reason: 'floor' | 'noticed' | 'leak' | 'blind' | 'material';
   hidden: number[];
   missRate: number;
   survived: boolean;
+  /** Set when the material gate was consulted for this candidate. */
+  material?: { band: number; deficit: number; winLoss: number; gate: number; leak: number };
 };
 
 export type GateResult = {
@@ -62,7 +71,9 @@ export function resolveGateConfig(
  * Apply the gate to one position's candidate list.
  *
  * `rnd` is called a fixed number of times per bad candidate (one for the leak, one for the miss), so two
- * gate configurations compared on the same seed stay comparable.
+ * gate configurations compared on the same seed stay comparable. `material` carries one profile per candidate
+ * (from `materialProfile`) and is only read when `cfg.material` is set; the material band replaces the generic
+ * leak for that candidate, so a shallow material loss is blocked more often than a deep one.
  */
 export function applyGate(
   cands: V2Cand[],
@@ -70,6 +81,7 @@ export function applyGate(
   miss: MissSource,
   ctx: { clock?: number },
   rnd: () => number,
+  material?: (MaterialProfile | null)[],
 ): GateResult {
   if (!cands.length) return { kept: [], removed: [], missed: [], bad: [] };
   const losses = lossesFor(cands);
@@ -93,18 +105,26 @@ export function applyGate(
     // Fixed number of uniforms per bad candidate, so gate configurations are comparable on one seed.
     const leakDraw = rnd();
     const missDraw = rnd();
+    // The material band, when enabled, *is* this candidate's leak: a deficit first seen at ply 4 is blocked on
+    // its band's chance, one that only shows at ply 12 is given the band's own (larger) chance to be played.
+    const banded = materialError(material?.[index], cfg.material);
+    const leakChance = banded ? banded.leak : cfg.leak;
     let survived = false;
     let reason: GateDecision['reason'] = cfg.blunderLevel > 0 ? 'noticed' : 'floor';
     const discovered = cands[index].discovered === true;
     if (discovered) reason = 'floor';
-    if (!discovered && cfg.leak > 0 && leakDraw < cfg.leak) {
+    if (banded && !discovered) reason = 'material';
+    if (!discovered && leakChance > 0 && leakDraw < leakChance) {
       survived = true;
       reason = 'leak';
     } else if (!discovered && effective > 0 && missDraw < effective) {
       survived = true;
       reason = 'blind';
     }
-    const decision: GateDecision = { index, loss: losses[index], reason, hidden, missRate: effective, survived };
+    const decision: GateDecision = {
+      index, loss: losses[index], reason, hidden, missRate: effective, survived,
+      ...(banded ? { material: banded } : {}),
+    };
     bad.push(decision);
     if (survived) {
       kept.push(index);

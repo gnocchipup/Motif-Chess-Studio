@@ -87,6 +87,20 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
   const prefix = candidate.verdict === 'gated'
     ? (candidate.keepChance > 0 ? 'GATED · LEAKS THROUGH' : 'BLUNDER GATED')
     : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
+  // The line's material story, shown whenever it ends down material: `mat −1.00 p6 · 80% blocked` is the whole
+  // band decision in one chip (ply = where the deficit first appears, % = the band's chance of blocking it).
+  const material = candidate.material;
+  const materialChip = material && material.deficit > 0 ? (
+    <span
+      className={`inspect-material ${material.error ? 'error' : ''}`}
+      title={`${material.label}${material.error
+        ? ` — material error: the ≤${material.band} band blocks ${pct(material.gate ?? 0)} of these`
+        : ' — under the material floor, so the band does not apply'}`}
+    >
+      mat −{material.deficit.toFixed(2)} p{material.band ?? material.endPly}
+      {material.error ? ` · ${pct(material.gate ?? 0)} blocked` : ' · under floor'}
+    </span>
+  ) : null;
   return (
     <div className={`inspect-row ${candidate.kept ? '' : 'gated'} ${favourite ? 'favourite' : ''}`}>
       <div className="inspect-row-head">
@@ -94,6 +108,7 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
         <span className="inspect-eval">{candidate.evalLabel}</span>
         <span className="inspect-rank">{candidate.rank > 0 ? `SF #${candidate.rank}` : candidate.discovered ? 'discovered' : 'off-list'}</span>
         <span className="inspect-loss">{candidate.loss < 0.05 ? 'best' : `−${candidate.loss.toFixed(1)}% win`}</span>
+        {materialChip}
         <span
           className="inspect-weights"
           title={`Model ${pct(candidate.weight)} → chance this move is played ${pct(candidate.playWeight)}${candidate.keepChance < 1 ? ` · the gate keeps it in ${pct(candidate.keepChance)} of draws` : ''}`}
@@ -141,6 +156,24 @@ function Slider({ label, value, display, hint, onChange }: { label: string; valu
         aria-label={label}
       />
       <p>{hint}</p>
+    </div>
+  );
+}
+
+/**
+ * One small vertical band slider: the chance a material error is blocked, keyed by how early its material
+ * deficit first appears. Vertical because the three of them are one axis (depth), read left to right.
+ */
+function BandSlider({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  return (
+    <div className="band-slider">
+      <span className="band-value">{value}%</span>
+      <input
+        type="range" min={0} max={100} value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        aria-label={`Block chance for a material error first seen by ${label}`}
+      />
+      <span className="band-label">{label}</span>
     </div>
   );
 }
@@ -221,6 +254,11 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const floorValue = draft.tuning.modelFloor ?? Math.round(calibration?.floor ?? 20);
   const leakValue = draft.tuning.modelLeak ?? Math.round((calibration?.leak ?? 0) * 100);
   const blindnessValue = draft.tuning.modelBlunderLevel ?? Math.round((calibration?.blunderLevel ?? 0) * 50);
+  // The material gate: floor 0 means off, and the bands are the documented 100 / 80 / 60 defaults.
+  const materialFloorValue = draft.tuning.modelMaterialFloor ?? 0;
+  const materialGate4 = draft.tuning.modelMaterialGate4 ?? 100;
+  const materialGate8 = draft.tuning.modelMaterialGate8 ?? 80;
+  const materialGate12 = draft.tuning.modelMaterialGate12 ?? 60;
   const selector: SampleSelector = sampleMode === 'player'
     ? { mode: 'player', name: targetPlayer.trim() }
     : { mode: sampleMode };
@@ -460,6 +498,10 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         leakPercent: leakValue,
         blunderLevelPercent: blindnessValue,
         repeatPenaltyPercent: draft.tuning.modelRepeatPenalty,
+        materialFloorPercent: materialFloorValue,
+        materialGate4,
+        materialGate8,
+        materialGate12,
         // The same extra candidates the bot asks its engine for at play time, so the report is the pool the
         // bot really sees (10 MultiPV lines + up to `model.discover` discovered ones).
         discover: model.discover,
@@ -790,6 +832,26 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 hint="Discount applied to a move that recreates an earlier position. The player repeats rarely; a memoryless model would shuffle."
                 onChange={(value) => updateTuning({ modelRepeatPenalty: value })}
               />
+              <Slider
+                label="Material error floor" value={materialFloorValue}
+                display={materialFloorValue === 0 ? 'off' : `${materialFloorValue}% win`}
+                hint="A move already past the blunder floor is also held to its material: a deficit worth at least this much win% (5% is about half a pawn) counts as a material error. 0 leaves material alone."
+                onChange={(value) => updateTuning({ modelMaterialFloor: value })}
+              />
+            </div>
+            <div className="material-bands">
+              <div className="material-bands-head">
+                <strong>Material bands</strong>
+                <span>{materialFloorValue === 0 ? 'off — raise the material error floor' : `chance a material error is blocked`}</span>
+              </div>
+              <div className="band-row">
+                <BandSlider label="PLY 4" value={materialGate4} onChange={(value) => updateTuning({ modelMaterialGate4: value })} />
+                <BandSlider label="PLY 8" value={materialGate8} onChange={(value) => updateTuning({ modelMaterialGate8: value })} />
+                <BandSlider label="PLY 12" value={materialGate12} onChange={(value) => updateTuning({ modelMaterialGate12: value })} />
+              </div>
+              <p className="field-caption wrap">
+                Where the deficit first appears in the engine's line decides the band: on or before ply 4 the player sees it, so it is blocked {materialGate4}% of the time; a bill that only comes due by ply 8 is blocked {materialGate8}%, and by ply 12 {materialGate12}% — the rest is played, because a human misses what is far away. A line that dips and gives the material back before its end is not a material error.
+              </p>
             </div>
           </section>
 
@@ -849,6 +911,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                       <div><strong>{inspection.summary.n}</strong><span>Candidates</span></div>
                       <div><strong>{inspection.summary.withinFloor}</strong><span>Inside {inspection.summary.floor}% floor</span></div>
                       <div><strong>{inspection.summary.gated}</strong><span>Blunder gated</span></div>
+                      {inspection.summary.materialFloor > 0 && (
+                        <div><strong>{inspection.summary.materialErrors}</strong><span>Material errors{inspection.summary.materialGated ? ` (${inspection.summary.materialGated} blocked)` : ''}</span></div>
+                      )}
                       <div><strong>T {inspection.summary.temperature.toFixed(2)}</strong><span>Temperature</span></div>
                     </div>
                     <p className="inspect-favourite">

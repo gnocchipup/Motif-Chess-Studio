@@ -1,6 +1,46 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — "does the v2 book really play the target's moves?")
+## Current focus (2026-12-06, latest — material banding for the v2 gate)
+
+**The ask.** A second floor next to the blunder floor — a **material error floor** — plus three small *vertical* sliders
+for ply 4 / 8 / 12: capture material parity at the root, then at the end of the engine's line (≤ ply 12; a mid-line dip
+that is given back is not an error), and if the line ends down material, gate the move on the chance of the band where
+the deficit *first* appears (100 / 80 / 60 % blocked in the request, the remainder played).
+
+**What shipped.** `src/lib/modelV2/material.ts` walks a candidate's PV with chess.js (max 12 plies) and reports
+`{ root, at[], endPly, end, deficit, band, winLoss }`; parity is mover-POV centipawns and `winLoss` is the deficit on the
+app's own Lichess curve (100 cp ≈ 9.5 win %, so a 5 % floor is about half a pawn). `materialError()` turns a profile into
+a gate verdict. The gate is an extra dimension of the **existing** realism gate, deliberately not a second policy: only
+candidates already past the blunder floor are examined, so an engine-best sacrifice is never touched, and the best move
+can never be removed. For a material error the band's `1 − gate` **replaces** `cfg.leak` (blindness still applies as its
+own route). `planV2Candidates` walks the PVs once per decision (only when the floor is on) and hands them to `applyGate`,
+so the inspector's 512 draws and the live decision share one computation.
+
+**Tuning + UI.** `modelMaterialFloor` (0-100 win %, **0 = off**, so every existing v2 bot plays exactly as before),
+`modelMaterialGate4/8/12` (0-100, defaults **100/80/60**), clamped in `storage.normalizeBot` and documented in
+`DEFAULT_TUNING`. Section 07 gained the `Material error floor` slider (display `off` at 0) and a `Material bands` block of
+three vertical ranges (`writing-mode: vertical-lr; direction: rtl`, flat track on purpose so the fill cannot drift from
+the thumb). The inspector gained a per-row `mat −2.00 p8 · 80% blocked` chip (gold when it is an error, `under floor`
+when it is not), a `Material errors (n blocked)` summary cell, the material profile in the row tooltip, and a note that
+states the floor and all three bands. `bot.ts` passes the four tuning fields into `decideV2Move`, and the move note gains
+`material −n` when the band actually blocked something.
+
+**Evidence.** `tests/modelv2.ts` covers the whole chain engine-free: parity, band mapping (≤4 / ≤8 / ≤12), a pawn lost on
+ply 2 (band 4), a rook lost on ply 6 (band 8), a dip that is recaptured by ply 3 (no band, no error), an empty/garbage
+PV (never guessed at), the band-as-leak rates (100 % → 0 leaks, 80 % → ~20 %, 60 % → ~40 % over 4 000 seeded draws), the
+"band overrides leak 100 %" rule, floor 0 = off, the slider clamps, and an inspector run where band 4 at 100 % yields
+`playWeight 0` and at 0 % leaks. `test-artifacts/material-check.mjs` (real browser, screenshot `material-bands.png` /
+`material-report.png`) reads the controls back out of the built bundle: the floor starts `off`, the three bands are
+`vertical-lr` at 100/80/60, and on the Rxf2 FEN the report goes from `Material banding is off` to
+`4 of these lines end down material … (4 blocked here)` with chips `mat −2.00 p8 · 80.0% blocked`. `tsc` clean,
+`vite build` 3 828.88 kB, `smoke` / `quality` / `features2` / `modelv2` pass.
+
+**Deliberate defaults.** The floor ships at 0 (off) because it changes how a bot plays: the bands are the requested
+100/80/60 the moment it is raised. A *material* floor of 0 means "no material error threshold", which is the opposite of
+the blunder floor's `0 = strictest` — the slider displays `off` for exactly that reason, and the hint says
+`0 leaves material alone`.
+
+## Earlier focus (2026-12-06 — "does the v2 book really play the target's moves?")
 
 **The report.** The `gnocchipup` v2 bot answered `1. e4` with `1...e5`, while the player's own repertoire is `...c5`
 (and `...e5` "very rarely"). Question: does the Bot builder v2 opening book follow the target player's moves?

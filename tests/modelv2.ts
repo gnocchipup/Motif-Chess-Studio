@@ -27,7 +27,8 @@ import {
 import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
 import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates } from '../src/lib/modelV2/inspect';
-import { createPlayAnalyser, toModelLine, V2_MIN_BUDGET_MS } from '../src/lib/modelV2/play';
+import { createPlayAnalyser, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS } from '../src/lib/modelV2/play';
+import { bandFor, materialError, materialProfile, materialWinLoss, parityOfFen, type MaterialProfile } from '../src/lib/modelV2/material';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
@@ -211,6 +212,96 @@ assert.equal(applyGate(gateCands, { ...gateCfg, leak: 1 }, {}, {}, mulberry32(3)
   assert.equal(discovered.kept.length, 1);
   assert.equal(discovered.removed[0].reason, 'floor');
 }
+// ---- material banding: where in the line the material bill comes due -------------------------------
+assert.equal(parityOfFen(START_FEN), 0);
+assert.equal(parityOfFen('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1'), 100, 'one pawn is 100 cp');
+assert.deepEqual([1, 4, 5, 8, 9, 12].map((ply) => bandFor(ply)), [4, 4, 8, 8, 12, 12], 'bands: ≤4, ≤8, ≤12');
+{
+  // A queen takes a pawn on ply 2: the deficit appears inside the first band.
+  const fen = '4k3/8/8/8/3q4/8/4P3/4K3 w - - 0 1';
+  const profile = materialProfile(fen, ['e2e3', 'd4e3'], 'w')!;
+  assert.equal(profile.root, -800, 'White starts a queen down');
+  assert.equal(profile.end, -900, 'and is a pawn down at the end of the line');
+  assert.equal(profile.deficit, 100);
+  assert.equal(profile.band, 4, 'below the root at ply 2 -> band 4');
+  assert.ok(Math.abs(profile.winLoss - materialWinLoss(100)) < 1e-9);
+  assert.ok(profile.winLoss > 9 && profile.winLoss < 10, '100 cp is ~9.5 win% on the Lichess curve');
+  assert.equal(materialError(profile, { floor: 5, gate: { 4: 1, 8: 0.8, 12: 0.6 } })?.band, 4);
+  assert.equal(materialError(profile, { floor: 20, gate: { 4: 1, 8: 0.8, 12: 0.6 } }), null, 'under the floor -> not an error');
+  assert.equal(materialError(profile, { floor: 0, gate: { 4: 1, 8: 0.8, 12: 0.6 } }), null, 'floor 0 = off');
+}
+{
+  // Same loss, but the bill comes due at ply 6: the deeper band is the one that may let it through.
+  const profile = materialProfile(
+    'r3k3/8/8/8/2N5/8/8/4K2R w - - 0 1',
+    ['h1h2', 'a8b8', 'h2h3', 'b8c8', 'h3h4', 'c8c4'], 'w',
+  )!;
+  assert.equal(profile.at[0].parity, 300, 'the knight is +3 at the root and the shuffle changes nothing');
+  assert.equal(profile.end, 0);
+  assert.equal(profile.band, 8, 'first below the root at ply 6 -> band 8');
+  assert.equal(profile.deficit, 300);
+}
+{
+  // A dip that is given back before the end is not an error at all.
+  const profile = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a2', 'a8a2', 'b3a2'], 'w')!;
+  assert.equal(profile.at[1].parity, -500, 'the rook is en prise at ply 2');
+  assert.equal(profile.end, 0, 'and recaptured by ply 3');
+  assert.equal(profile.deficit, 0);
+  assert.equal(profile.band, null, 'no band: the line ends level');
+  assert.equal(materialError(profile, { floor: 5, gate: { 4: 1, 8: 0.8, 12: 0.6 } }), null);
+}
+assert.equal(materialProfile(START_FEN, [], 'w'), null, 'an empty PV is never guessed at');
+assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI is never guessed at');
+{
+  // The band *is* the leak: 100 % blocked is never played, 60 % blocked shows up ~40 % of the time.
+  const pair = [cand('a1a2', 100, 1), cand('b1b2', -300, 2)];
+  const profileAt = (band: 4 | 8 | 12): MaterialProfile => ({
+    root: 0, at: [], endPly: 12, end: -100, deficit: 100, winLoss: 9.5, band,
+  });
+  const level: MaterialProfile = { root: 0, at: [], endPly: 12, end: 0, deficit: 0, winLoss: 0, band: null };
+  const cfgFor = (blocked: Record<4 | 8 | 12, number>, floor = 5, leak = 0) =>
+    ({ ...gateCfg, leak, material: { floor, gate: blocked } });
+  const leakRate = (band: 4 | 8 | 12, blocked: number) => {
+    const rng = mulberry32(0xbeef);
+    let leaked = 0;
+    for (let trial = 0; trial < 4000; trial++) {
+      const result = applyGate(pair, cfgFor({ 4: blocked, 8: blocked, 12: blocked }), {}, {}, rng, [null, profileAt(band)]);
+      if (result.kept.length === 2) leaked += 1;
+    }
+    return leaked / 4000;
+  };
+  assert.equal(leakRate(4, 1), 0, 'a ply-4 material error is always blocked at 100 %');
+  assert.ok(Math.abs(leakRate(8, 0.8) - 0.2) < 0.03, 'a ply-8 error leaks at the band remainder (~20 %)');
+  assert.ok(Math.abs(leakRate(12, 0.6) - 0.4) < 0.03, 'a ply-12 error leaks at the band remainder (~40 %)');
+  // The band replaces the generic leak for a material error, and only for one.
+  assert.equal(
+    applyGate(pair, cfgFor({ 4: 1, 8: 1, 12: 1 }, 5, 1), {}, {}, mulberry32(5), [null, profileAt(4)]).kept.length, 1,
+    'the band overrides leak 100 % for a material error',
+  );
+  assert.equal(
+    applyGate(pair, cfgFor({ 4: 1, 8: 1, 12: 1 }, 5, 1), {}, {}, mulberry32(6), [null, level]).kept.length, 2,
+    'a line that ends level is judged by the ordinary leak again',
+  );
+  assert.equal(
+    applyGate(pair, cfgFor({ 4: 1, 8: 1, 12: 1 }, 0, 1), {}, {}, mulberry32(7), [null, profileAt(4)]).kept.length, 2,
+    'floor 0 leaves the gate alone',
+  );
+}
+{
+  // Slider mapping: 0-100 in, gate units out, and a floor of 0 means the whole feature is off.
+  const stub = { calibration: { ...DEFAULT_V2_CALIBRATION }, cfg: { motifB: false }, missRates: [], missGlobal: 0 } as unknown as V2Model;
+  assert.equal(gateConfigFor(stub, {}).config.material, undefined, 'off until the floor says what an error is');
+  const on = gateConfigFor(stub, { materialFloorPercent: 5, materialGate4: 100, materialGate8: 80, materialGate12: 60 });
+  assert.equal(on.needMaterial, true);
+  assert.equal(on.config.material?.floor, 5);
+  assert.equal(on.config.material?.gate[8], 0.8);
+  const clamped = gateConfigFor(stub, { materialFloorPercent: 500, materialGate4: 500, materialGate8: -20 });
+  assert.equal(clamped.config.material?.floor, 100);
+  assert.equal(clamped.config.material?.gate[4], 1);
+  assert.equal(clamped.config.material?.gate[8], 0);
+  assert.equal(clamped.config.material?.gate[12], 0.6, 'an unset band keeps its documented default');
+}
+
 assert.equal(resolveGateConfig({}, undefined), null, 'no options and no calibration -> no gate');
 assert.equal(resolveGateConfig({ floor: 20 }, undefined)?.floor, 20);
 assert.equal(resolveGateConfig({}, { ...DEFAULT_V2_CALIBRATION, floor: 7, leak: 0.25 })?.leak, 0.25, 'a calibrated model opts the gate in');
@@ -605,7 +696,34 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.ok(leaky.candidates[0].playWeight < noLeak.candidates[0].playWeight, 'a leaking blunder takes weight from the good move');
   assert.ok(Math.abs(leaky.candidates.reduce((sum, entry) => sum + entry.playWeight, 0) - 1) < 1e-9, 'the weights stay a distribution');
 
-  // Blunder floor: a stricter floor removes a move that a looser one kept, and the pool renormalises.
+  // Material banding: the band's chance *is* the leak, and it is visible in the reported play weight.
+  const libFen = 'r3k3/8/8/8/8/8/8/R3K3 w - - 0 1';
+  const libCands: V2Cand[] = [
+    cand('a1a2', 0, 1, 0, 0, { pv: ['a1a2'], san: 'Ra2' }),
+    cand('a1a7', -300, 2, 0, 0, { pv: ['a1a7', 'a8a7'], san: 'Ra7' }),
+  ];
+  const libWith = (over: Partial<Parameters<typeof inspectCandidates>[0]>) =>
+    inspectCandidates({ fen: libFen, color: 'w', model: inspected!, cands: libCands, randomness: 55, ...over });
+  const materialOff = libWith({});
+  assert.equal(materialOff.summary.materialFloor, 0, 'the material gate is off until the floor says otherwise');
+  assert.equal(materialOff.summary.materialErrors, 0);
+  assert.equal(materialOff.candidates[1].material?.deficit, 5, 'the report still shows the line ends a rook down');
+  assert.equal(materialOff.candidates[1].material?.band, 4, 'lost by ply 2, so band 4');
+  assert.equal(materialOff.candidates[1].material?.error, false);
+  const materialOn = libWith({ materialFloorPercent: 5, materialGate4: 100, materialGate8: 80, materialGate12: 60 });
+  assert.equal(materialOn.summary.materialFloor, 5);
+  assert.equal(materialOn.summary.materialErrors, 1, 'one line ends down material by more than the floor');
+  assert.equal(materialOn.candidates[1].material?.gate, 1, 'band 4 blocks it outright');
+  assert.equal(materialOn.candidates[1].verdict, 'gated');
+  assert.equal(materialOn.candidates[1].playWeight, 0, 'a ply-4 material error at 100 % is never played');
+  assert.equal(materialOn.summary.materialGated, 1);
+  assert.match(materialOn.candidates[1].explain, /Material: the line ends/);
+  const materialLeaky = libWith({ materialFloorPercent: 5, materialGate4: 0 });
+  assert.ok(materialLeaky.candidates[1].playWeight > 0.02, 'band 4 at 0 % lets the same move through');
+  assert.ok(materialLeaky.candidates[0].playWeight < materialOn.candidates[0].playWeight, 'and it takes weight from the good move');
+  assert.equal(libWith({ materialFloorPercent: 40 }).summary.materialErrors, 0, 'a floor above the deficit is not an error');
+
+
   const loose = inspectWith({ floor: 60 });
   const strict = inspectWith({ floor: 0 });
   assert.ok(strict.summary.gated > loose.summary.gated, 'the floor decides what is gated');

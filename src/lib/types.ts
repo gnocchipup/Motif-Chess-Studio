@@ -74,6 +74,19 @@ export type BotTuning = {
   modelLeak?: number;
   /** v2 gate: 0-100, where 100 is twice the player's fitted blind spots. */
   modelBlunderLevel?: number;
+  /**
+   * v2 gate, material banding: a move that is already past the blunder floor is also held to its material.
+   * This is the win% a material deficit must cost before it counts as a *material error* (0 = off).
+   */
+  modelMaterialFloor?: number;
+  /**
+   * v2 gate, material banding: 0-100 chance a material error is *blocked*, by the ply at which the deficit
+   * first appears in the engine's line (on or before 4 / 8 / 12). The remainder is the chance it is played
+   * anyway — a human sees a two-move material loss, and rarely sees one eight plies out.
+   */
+  modelMaterialGate4?: number;
+  modelMaterialGate8?: number;
+  modelMaterialGate12?: number;
   /** 0-100 discount applied to a move that recreates an earlier position (0 = off). */
   modelRepeatPenalty?: number;
 };
@@ -257,6 +270,12 @@ export const DEFAULT_TUNING: BotTuning = {
   qualityFidelity: 70,
   qualityShift: 60,
   blunderFidelity: 35,
+  // The v2 material gate starts off (floor 0): it changes how a bot plays, so it is the user's call. The bands
+  // are already the example the feature was specified with — 100 / 80 / 60 % blocked at ply ≤4 / ≤8 / ≤12.
+  modelMaterialFloor: 0,
+  modelMaterialGate4: 100,
+  modelMaterialGate8: 80,
+  modelMaterialGate12: 60,
 };
 export type GameMove = {
   color: Color;

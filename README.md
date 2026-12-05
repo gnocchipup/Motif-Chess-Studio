@@ -102,6 +102,18 @@ distribution *is* the policy, and their mistakes are part of it. Three sliders a
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.
 
+**Material banding.** A sixth control holds a bad move to its *material* instead of its win%: with a **Material error
+floor** of, say, 5% win (about half a pawn), a move that is already past the blunder floor and whose engine line ends
+down material by at least that much is a *material error*. The three small **band** sliders decide how often such an
+error is blocked, by the ply at which its material deficit first appears — **100%** if it shows on or before ply 4 (a
+human sees that), **80%** by ply 8, **60%** by ply 12 — and the remainder is the chance it is played anyway. The deficit
+is *root parity minus parity at the end of the line* (mover-POV; 1 pawn = 100), so a line that dips and gives the
+material back before its end is not an error at all, and the band is taken from the ply where it first goes below the
+root. The floor is **off at 0**, which leaves the win% gate exactly as it was, and the band replaces the generic leak
+for a material error (blindness can still let it through). The inspector reports the whole story per candidate:
+`mat −2.00 p8 · 80% blocked`, the profile (`root 0.00 · p4 0.00 · p8 −2.00 · p12 −2.00 · ends −2.00`), a
+`Material errors (n blocked)` cell, and one note that states the floor and every band.
+
 **The ranked pass is the whole policy, so it is never starved.** On the v2 path one search decides the move, so the
 pass takes the entire budget the clock allows (the two cheap follow-ups — a depth-4 discovery scan and the off-list
 pricing — run on 120/200 ms floors instead of taking a share), and a v2 move is never given less than **2.5 s** of

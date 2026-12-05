@@ -18,6 +18,7 @@ import { buildRows } from './features';
 import { layoutOfModel } from './fit';
 import { applyGate } from './gate';
 import { phaseLabel, phaseValue, type Layout } from './layout';
+import { materialError, materialLabel, materialProfile, type MaterialProfile } from './material';
 import { gateConfigFor, missSourceFor, planV2Candidates } from './play';
 import { analyseCandidates, trajectoryDepthsFor, type Analyser } from './pipeline';
 import { normalizeSubset, temperatureOf, temperedSubset } from './sampling';
@@ -54,6 +55,30 @@ export type V2MotifPill = {
 
 export type V2CandidateVerdict = 'within' | 'leak' | 'blind' | 'gated';
 
+/**
+ * The material story of one candidate's line, as the material gate reads it. Always reported (it is useful even
+ * with the gate off); the block chance is only filled in when the gate is enabled and the line clears the floor.
+ */
+export type V2CandidateMaterial = {
+  /** Mover-POV parity at the root and at the end of the line, in pawns. */
+  root: number;
+  end: number;
+  /** Plies walked: 4 / 8 / 12 capture points are only as deep as the engine's line. */
+  endPly: number;
+  /** How much material the line ends down by, in pawns (0 when it is not worse than the root). */
+  deficit: number;
+  /** Win% that deficit costs on the Lichess curve. */
+  winLoss: number;
+  /** Band where the deficit first appears (4 / 8 / 12); null when the line is not worse than the root. */
+  band: number | null;
+  /** True when the deficit cleared the material floor, so the band decides. */
+  error: boolean;
+  /** Chance the band blocks it (0..1); null when it is not a material error. */
+  gate: number | null;
+  /** `root 0.00 · p4 −1.00 · p8 −1.00 · p12 −1.00 · ends −1.00` */
+  label: string;
+};
+
 export type V2CandidateReport = {
   index: number;
   uci: string;
@@ -88,6 +113,8 @@ export type V2CandidateReport = {
   /** Labels of the motifs that are off after the move but on at the end of the PV. */
   hidden: string[];
   pills: V2MotifPill[];
+  /** The line's material story (from the engine's own PV), and the material gate's reading of it. */
+  material?: V2CandidateMaterial;
   /** `w · x` split by feature family; the values sum to `score`. */
   contributions: V2FamilyContribution[];
   /** The score the softmax was taken over. */
@@ -113,6 +140,10 @@ export type V2Inspection = {
     floor: number;
     leak: number;
     blunderLevel: number;
+    /** Material gate: the win% floor (0 when it is off) and how many candidates it treated as material errors. */
+    materialFloor: number;
+    materialErrors: number;
+    materialGated: number;
     temperature: number;
     /** Gate draws the play weights average over. */
     draws: number;
@@ -140,6 +171,12 @@ export type V2InspectInput = {
   leakPercent?: number;
   blunderLevelPercent?: number;
   repeatPenaltyPercent?: number;
+  /** 0-100 win%: what a material deficit must be worth to count as a material error (0 = off). */
+  materialFloorPercent?: number;
+  /** 0-100: chance a material error is blocked, by the band where the deficit first appears. */
+  materialGate4?: number;
+  materialGate8?: number;
+  materialGate12?: number;
   /** Which Stockfish answered, so the report can say what it is comparable with. */
   engineBuild?: 'lite' | 'full';
 };
@@ -232,6 +269,10 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     leakPercent: input.leakPercent,
     blunderLevelPercent: input.blunderLevelPercent,
     repeatPenaltyPercent: input.repeatPenaltyPercent,
+    materialFloorPercent: input.materialFloorPercent,
+    materialGate4: input.materialGate4,
+    materialGate8: input.materialGate8,
+    materialGate12: input.materialGate12,
     rng: () => 1,
   });
   const losses = lossesFor(input.cands);
@@ -248,11 +289,15 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
    */
   const miss = missSourceFor(model, plan.weighted, plan.needBlindness);
   const clockSeconds = input.remainingClockMs === undefined ? undefined : input.remainingClockMs / 1000;
+  // The plan already walked the PVs when the material gate is on; with it off the report still shows the
+  // material story, because "this line ends a pawn down" is worth seeing whether or not it gates anything.
+  const profiles: (MaterialProfile | null)[] = plan.material
+    ?? input.cands.map((cand) => materialProfile(input.fen, cand.pv, input.color));
   const gateRnd = mulberry32(REPORT_GATE_SEED);
   const played = new Array<number>(input.cands.length).fill(0);
   const keptDraws = new Array<number>(input.cands.length).fill(0);
   for (let draw = 0; draw < REPORT_GATE_DRAWS; draw++) {
-    const gate = applyGate(input.cands, plan.config, miss, { clock: clockSeconds }, gateRnd);
+    const gate = applyGate(input.cands, plan.config, miss, { clock: clockSeconds }, gateRnd, profiles);
     const shares = temperedSubset(normalizeSubset(plan.weighted, gate.kept), temperature);
     gate.kept.forEach((index, position) => {
       played[index] += shares[position];
@@ -276,9 +321,25 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       ? ` Hidden: ${hidden.join(', ')} — this player misses it ${pct(surviveChance)} of the time.`
       : '';
     const playedText = playWeight > 0 ? `played ${pct(playWeight)} of the time` : 'never played';
-    const explain = kept
+    const profile = profiles[index];
+    const reading = materialError(profile, plan.config.material);
+    const material: V2CandidateMaterial | undefined = profile ? {
+      root: profile.root / 100,
+      end: profile.end / 100,
+      endPly: profile.endPly,
+      deficit: profile.deficit / 100,
+      winLoss: profile.winLoss,
+      band: profile.band,
+      error: !!reading,
+      gate: reading ? reading.gate : null,
+      label: materialLabel(profile),
+    } : undefined;
+    const materialNote = reading && profile
+      ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below the root at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these.`
+      : '';
+    const explain = (kept
       ? `Model ${pct(weight)}${repeat} · inside the ${plan.config.floor}% win floor → ${playedText} at T ${temperature.toFixed(2)}${hiddenNote}`
-      : `Model ${pct(weight)}${repeat} · gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}${hiddenNote}`;
+      : `Model ${pct(weight)}${repeat} · gives up ${losses[index].toFixed(1)}% win, past the ${plan.config.floor}% floor → gated${keepChance > 0 ? `, but kept in ${pct(keepChance)} of draws → ${playedText}` : ' → never played'}${hiddenNote}`) + materialNote;
     return {
       index,
       uci: cand.uci,
@@ -298,6 +359,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       surviveChance,
       hidden,
       pills,
+      ...(material ? { material } : {}),
       score: analysed[index].score,
       contributions: analysed[index].contributions,
       explain,
@@ -315,6 +377,8 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const leaked = leaking.length;
   const blind = leaking.filter((candidate) => (bad.get(candidate.index)?.missRate ?? 0) > 0).length;
   const gated = candidates.length - plan.gate.kept.length;
+  const materialErrors = candidates.filter((candidate) => candidate.material?.error).length;
+  const materialGated = candidates.filter((candidate) => candidate.material?.error && !candidate.kept).length;
   const engineLines = input.cands.filter((cand) => cand.rank > 0).length;
   const engineDepth = Math.max(0, ...input.cands.map((cand) => cand.depth));
   const extras = input.cands.length - engineLines;
@@ -328,6 +392,9 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     ...(plan.repetitions.length
       ? [`${plan.repetitions.length} move${plan.repetitions.length === 1 ? '' : 's'} recreate an earlier position → ×${plan.repeatFactor.toFixed(2)} before the gate.`]
       : []),
+    plan.config.material
+      ? `Material banding is on (floor ${plan.config.material.floor}% win): ${materialErrors} of these lines end down material, and each one is blocked on the chance of the band where the deficit first appears — ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked here)` : ''}. A line that dips and gives the material back before its end is not a material error.`
+      : 'Material banding is off (Material error floor 0): every candidate is judged on win% alone.',
     `Survivors are renormalised into the play pool, then drawn at temperature T ${temperature.toFixed(2)} (randomness ${Math.round(input.randomness ?? 55)}). Lower T sharpens toward the model's favourite; higher T flattens it.`,
     'Score families are w · x over this position\'s own features: the number next to each family is how much that family moved the candidate up (+) or down (−).',
   ];
@@ -347,6 +414,9 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       floor: plan.config.floor,
       leak: plan.config.leak,
       blunderLevel: plan.config.blunderLevel,
+      materialFloor: plan.config.material?.floor ?? 0,
+      materialErrors,
+      materialGated,
       temperature,
       draws: REPORT_GATE_DRAWS,
       repeatDiscount: plan.repeatFactor,

@@ -306,6 +306,19 @@ a { color: inherit; text-decoration: none; }
 .slider-control input[type='range']::-webkit-slider-thumb { width: 13px; height: 13px; border: 2px solid #16231a; border-radius: 50%; background: var(--gold-light); appearance: none; box-shadow: 0 0 0 1px var(--gold); }
 .slider-control input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border: 2px solid #16231a; border-radius: 50%; background: var(--gold-light); }
 .slider-control p { margin: 0; color: #899b8b; font-size: 10px; line-height: 1.5; }
+/* Material bands: three vertical ranges on one axis (the depth at which a material debt first appears). */
+.material-bands { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line-soft); }
+.material-bands-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.material-bands-head strong { color: #e9ece1; font-size: 12px; font-weight: 700; }
+.material-bands-head span { color: var(--gold-light); font-size: 11px; font-weight: 700; }
+.material-bands p { margin: 12px 0 0; color: #899b8b; font-size: 10px; line-height: 1.5; }
+.band-row { display: flex; gap: 30px; margin-top: 14px; }
+.band-slider { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 52px; }
+.band-value { color: var(--gold-light); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.band-label { color: #b0bdac; font-size: 9.5px; font-weight: 700; letter-spacing: .05em; }
+.band-slider input[type='range'] { writing-mode: vertical-lr; direction: rtl; width: 5px; height: 74px; margin: 0; border: 0; border-radius: 0; background: #425346; appearance: none; cursor: pointer; }
+.band-slider input[type='range']::-webkit-slider-thumb { width: 13px; height: 17px; border: 2px solid #16231a; border-radius: 3px; background: var(--gold-light); appearance: none; box-shadow: 0 0 0 1px var(--gold); }
+.band-slider input[type='range']::-moz-range-thumb { width: 12px; height: 16px; border: 2px solid #16231a; border-radius: 3px; background: var(--gold-light); }
 .tactical-label { margin: 26px 0 20px; padding-top: 17px; border-top: 1px solid var(--line-soft); }
 .puzzle-check { margin-top: 18px; border-top: 1px solid var(--line-soft); }
 .puzzle-check summary { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--gold-light); font-size: 12px; font-weight: 700; list-style: none; cursor: pointer; }
@@ -953,6 +966,8 @@ a { color: inherit; text-decoration: none; }
 .inspect-eval { color: #cbd6c2; font-size: 11px; font-variant-numeric: tabular-nums; }
 .inspect-rank { color: #8ea08e; font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .inspect-loss { color: #c1a17c; font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.inspect-material { color: #8ea08e; font-size: 9px; letter-spacing: .03em; font-variant-numeric: tabular-nums; }
+.inspect-material.error { color: #d9c08a; font-weight: 700; }
 .inspect-row.gated .inspect-loss { color: #eca48f; font-weight: 700; }
 .inspect-weights { margin-left: auto; color: #9fb09e; font-size: 10px; font-variant-numeric: tabular-nums; }
 .inspect-weights b { color: var(--gold-light); }
