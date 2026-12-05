@@ -331,7 +331,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       : '';
     const playedText = playWeight > 0 ? `played ${pct(playWeight)} of the time` : 'never played';
     const profile = profiles[index];
-    const reading = materialError(profile, plan.config.material);
+    const reading = materialError(profile, plan.config.material, losses[index]);
     const insideFloor = losses[index] <= plan.config.floor;
     const material: V2CandidateMaterial | undefined = profile ? {
       root: profile.root / 100,
@@ -410,7 +410,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       ? [`${plan.repetitions.length} move${plan.repetitions.length === 1 ? '' : 's'} recreate an earlier position → ×${plan.repeatFactor.toFixed(2)} before the gate.`]
       : []),
     plan.config.material
-      ? `Material banding is on (floor ${plan.config.material.floor}% win): ${materialErrors} of these lines end down material, and each one is blocked on the chance of the band where the deficit first appears — ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked here)` : ''}. It does not wait for the win% floor, the band is the only way such a move is played (blindness cannot rescue it), and the engine's own first choice is always exempt. A line that dips and gives the material back before its end is not a material error.`
+      ? `Material banding is on (floor ${plan.config.material.floor}% win): a move that gives up at least that much win% *and* whose line ends down material is a material error — ${materialErrors} here — and each one is blocked on the chance of the band where the deficit first appears: ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked)` : ''}. The floor is compared with the move's own win% loss, not with what the material is worth. It does not wait for the blunder floor, the band is the only way such a move is played (blindness cannot rescue it), and the engine's first choice is always exempt. A line that dips and gives the material back before its end is not a material error.`
       : 'Material banding is off (Material error floor 0): every candidate is judged on win% alone.',
     `Survivors are renormalised into the play pool, then drawn at temperature T ${temperature.toFixed(2)} (randomness ${Math.round(input.randomness ?? 55)}). Lower T sharpens toward the model's favourite; higher T flattens it.`,
     'Score families are w · x over this position\'s own features: the number next to each family is how much that family moved the candidate up (+) or down (−).',

@@ -216,6 +216,7 @@ assert.equal(applyGate(gateCands, { ...gateCfg, leak: 1 }, {}, {}, mulberry32(3)
 assert.equal(parityOfFen(START_FEN), 0);
 assert.equal(parityOfFen('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1'), 100, 'one pawn is 100 cp');
 assert.deepEqual([1, 4, 5, 8, 9, 12].map((ply) => bandFor(ply)), [4, 4, 8, 8, 12, 12], 'bands: ≤4, ≤8, ≤12');
+const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
 {
   // A queen takes a pawn on ply 2: the deficit appears inside the first band.
   const fen = '4k3/8/8/8/3q4/8/4P3/4K3 w - - 0 1';
@@ -226,9 +227,13 @@ assert.deepEqual([1, 4, 5, 8, 9, 12].map((ply) => bandFor(ply)), [4, 4, 8, 8, 12
   assert.equal(profile.band, 4, 'below the root at ply 2 -> band 4');
   assert.ok(Math.abs(profile.winLoss - materialWinLoss(100)) < 1e-9);
   assert.ok(profile.winLoss > 9 && profile.winLoss < 10, '100 cp is ~9.5 win% on the Lichess curve');
-  assert.equal(materialError(profile, { floor: 5, gate: { 4: 1, 8: 0.8, 12: 0.6 } })?.band, 4);
-  assert.equal(materialError(profile, { floor: 20, gate: { 4: 1, 8: 0.8, 12: 0.6 } }), null, 'under the floor -> not an error');
-  assert.equal(materialError(profile, { floor: 0, gate: { 4: 1, 8: 0.8, 12: 0.6 } }), null, 'floor 0 = off');
+  assert.equal(materialError(profile, { floor: 5, gate: bands }, 20)?.band, 4, 'a 20 % error that ends a pawn down is a material error');
+  assert.equal(materialError(profile, { floor: 5, gate: bands }, 4.9), null, 'the same line under the floor is not one');
+  assert.equal(
+    materialError(profile, { floor: 12, gate: bands }, 6), null,
+    'the floor is the move\'s win% error, not what its material is worth from an even board (reported: Rxb4 -6 % win, -2 material, 12 % floor)',
+  );
+  assert.equal(materialError(profile, { floor: 0, gate: bands }, 20), null, 'floor 0 = off');
 }
 {
   // Same loss, but the bill comes due at ply 6: the deeper band is the one that may let it through.
@@ -248,7 +253,7 @@ assert.deepEqual([1, 4, 5, 8, 9, 12].map((ply) => bandFor(ply)), [4, 4, 8, 8, 12
   assert.equal(profile.end, 0, 'and recaptured by ply 3');
   assert.equal(profile.deficit, 0);
   assert.equal(profile.band, null, 'no band: the line ends level');
-  assert.equal(materialError(profile, { floor: 5, gate: { 4: 1, 8: 0.8, 12: 0.6 } }), null);
+  assert.equal(materialError(profile, { floor: 5, gate: bands }, 30), null);
 }
 assert.equal(materialProfile(START_FEN, [], 'w'), null, 'an empty PV is never guessed at');
 assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI is never guessed at');
@@ -294,6 +299,21 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   assert.ok(
     Math.abs(applyGate(pair, cfgFor({ 4: 0, 8: 0, 12: 0 }, 5, 0), {}, {}, mulberry32(9), [null, profileAt(12)]).kept.length - 2) < 1e-9,
     'and a band of 0 still lets it through inside the floor',
+  );
+  // The floor is the *move's* win% error: a small error that ends down material is not a material error at a
+  // higher floor, even though its material deficit is worth far more than the floor from an even board.
+  const closePair = [cand('a1a2', 100, 1), cand('b1b2', 40, 2)];
+  const closeLoss = lossesFor(closePair)[1];
+  assert.ok(closeLoss > 1 && closeLoss < 12, `the close pair is a small error (${closeLoss.toFixed(1)} win%)`);
+  assert.equal(
+    applyGate(closePair, { ...gateCfg, material: { floor: 12, gate: { 4: 1, 8: 1, 12: 1 } } }, {}, {}, mulberry32(12), [null, profileAt(4)]).kept.length,
+    2,
+    'under a 12 % floor the small error keeps the ordinary path (it is inside the 20 % blunder floor)',
+  );
+  assert.equal(
+    applyGate(closePair, { ...gateCfg, material: { floor: 1, gate: { 4: 1, 8: 1, 12: 1 } } }, {}, {}, mulberry32(13), [null, profileAt(4)]).kept.length,
+    1,
+    'and at a 1 % floor the same line is blocked',
   );
   // The engine's own first choice is exempt: a sound sacrifice it rates best must never be material-gated.
   const sacrifice = [profileAt(4), null];
@@ -749,7 +769,9 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.ok(insideFloor.candidates[1].loss <= 60, 'the move is inside the win% floor here');
   assert.equal(insideFloor.candidates[1].playWeight, 0, 'and the material band still blocks it');
   assert.match(insideFloor.candidates[1].explain, /material band blocks it every time/);
-  // The engine's own first choice is exempt even when its line ends down material.
+  // The engine's own first choice may end down material and is still never material-gated: a best move's win%
+  // loss is 0 by definition, so the floor cannot reach it — and the gate skips index 0 on top of that, which is
+  // what keeps a sound sacrifice (and "the bot always has a move") safe from any future change to the loss scale.
   const exemptCands: V2Cand[] = [
     cand('a1a7', 0, 1, 0, 0, { pv: ['a1a7', 'a8a7'], san: 'Ra7' }),
     cand('a1a2', -300, 2, 0, 0, { pv: ['a1a2'], san: 'Ra2' }),
@@ -757,14 +779,32 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const exempt = inspectCandidates({
     fen: libFen, color: 'w', model: inspected!, cands: exemptCands, randomness: 55, materialFloorPercent: 5, materialGate4: 100,
   });
-  assert.equal(exempt.candidates[0].material?.error, true, 'the best line does end down material');
+  assert.equal(exempt.candidates[0].material?.deficit, 5, 'the best line does end a rook down');
+  assert.equal(exempt.candidates[0].material?.error, false, 'but a best move is never a material error');
   assert.equal(exempt.candidates[0].material?.exempt, true);
   assert.equal(exempt.candidates[0].kept, true, 'and it is never material-gated');
   assert.ok(exempt.candidates[0].playWeight > 0);
   const materialLeaky = libWith({ materialFloorPercent: 5, materialGate4: 0 });
   assert.ok(materialLeaky.candidates[1].playWeight > 0.02, 'band 4 at 0 % lets the same move through');
   assert.ok(materialLeaky.candidates[0].playWeight < materialOn.candidates[0].playWeight, 'and it takes weight from the good move');
-  assert.equal(libWith({ materialFloorPercent: 40 }).summary.materialErrors, 0, 'a floor above the deficit is not an error');
+  assert.equal(libWith({ materialFloorPercent: 40 }).summary.materialErrors, 0, 'a floor above the move\'s win% error is not an error');
+  // The floor is compared with the move's own win% loss: the same rook-losing line is untouched at a 12 % floor
+  // and blocked at 5 % (the reported Rxb4 shape: -6 % win, -2 material).
+  const closeCands: V2Cand[] = [
+    cand('a1a2', 0, 1, 0, 0, { pv: ['a1a2'], san: 'Ra2' }),
+    cand('a1b1', -100, 2, 0, 0, { pv: ['a1a7', 'a8a7'], san: 'Ra7' }),
+  ];
+  const closeWith = (floor: number) => inspectCandidates({
+    fen: libFen, color: 'w', model: inspected!, cands: closeCands, randomness: 55, materialFloorPercent: floor,
+  }).candidates[1];
+  const high = closeWith(12);
+  assert.ok(high.loss < 12, `the rook line is a small error (${high.loss.toFixed(1)} win%)`);
+  assert.equal(high.material?.deficit, 5, 'and it still ends a rook down');
+  assert.equal(high.material?.error, false, 'a 12 % floor does not reach it');
+  assert.ok(high.playWeight > 0, 'so it stays playable');
+  const low = closeWith(5);
+  assert.equal(low.material?.error, true, 'a 5 % floor does');
+  assert.equal(low.playWeight, 0, 'and band 4 blocks it outright');
 
 
   const loose = inspectWith({ floor: 60 });

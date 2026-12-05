@@ -1,6 +1,34 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — the Rxb4/"Kd7 missing" report: decoupled material gate)
+## Current focus (2026-12-06, latest — the material floor is the move's win% error)
+
+**The report.** With the **Material error floor at 12 %**, `h5` and `Qc7` were material-gated in the 16.Nd6 position even
+though their win% drop was ~6 %, below the floor. Correct — and my fault: I compared the floor with `profile.winLoss`,
+i.e. what the material deficit would be worth **from an even board** (−6 pawns ≈ 33 win %). In a position that is already
+−4.4 the Lichess curve is flat, so a move can lose 6 % win and still "contain" 33 % worth of material. The user's spec was
+the other reading all along: *"move x is an error worth −7 % win"* — the floor grades the **move's error**.
+
+**The rule now.** `materialError(profile, cfg, loss)` takes the move's own win% loss and requires `loss >= cfg.floor`;
+the material side contributes (a) the line must **end** down material (`deficit > 0`, so at least a pawn) and (b) the band
+comes from where it first goes below the root. `winLoss` stays on the profile as *context* (it is in the tooltip) but is
+never the trigger. Everything else is unchanged: the gate does not wait for the blunder floor, the engine's first choice
+is exempt, and the band is the only route back (blindness cannot rescue it).
+
+**Consequence worth knowing.** The material floor is now a win%-loss threshold sitting next to the blunder floor: with the
+floor at 5 % it catches moves the 30 %-floor bot would have played (`Rxb4`, `h5`, `Qc7`, `f6`, `h6`, `Nf6`, `Ra8` → 0 %);
+with it at 12 % nothing in that position qualifies (all losses ≤ ~7 %), so the same moves keep their ordinary weights
+(`Rxb4` 29.3 % → 27.4 %, which is what the user originally saw and asked about). A floor *above* the blunder floor is
+therefore a "only hard-block material when the move is really costly" setting, which is a useful knob rather than a
+contradiction.
+
+**Verified.** `test-artifacts/reported-fen-check.mjs` on their model and FEN now asserts both ends: floor 5 % → `Rxb4`
+`100.0 % blocked`, played 0 %, `0 blunder gated / 7 material errors`; floor 12 % → `0 MATERIAL ERRORS`, `h5`/`Qc7`/`Rxb4`
+chips read `· under floor` and they are playable (screenshots `reported-fen.png`, `reported-fen-floor12.png`).
+`tests/modelv2.ts` pins the rule three ways: `materialError(…, 6)` is null at a 12 % floor and non-null at 5 %, a small
+error inside the blunder floor is untouched at 12 % and blocked at 1 %, and the inspector shows the same line ungated at
+12 % (`error: false`, playable) and gated at 5 %. `tsc` clean, `vite build` 3 830.09 kB, `modelv2` passes.
+
+## Earlier focus (2026-12-06 — the Rxb4/"Kd7 missing" report: decoupled material gate)
 
 **The report.** On `1rbq1bnr/4kp1p/p1pNp1p1/4P3/1P1p1P2/3P1N2/2P3PP/R1BQK2R b KQ - 1 16` (their model, attached):
 `Rxb4` showed `−6% win · mat −2.00 p4 · 100% blocked` yet its weight only moved 29% → 27%, and `16...Kd7` — the move the
@@ -44,9 +72,9 @@ that is given back is not an error), and if the line ends down material, gate th
 the deficit *first* appears (100 / 80 / 60 % blocked in the request, the remainder played).
 
 **What shipped.** `src/lib/modelV2/material.ts` walks a candidate's PV with chess.js (max 12 plies) and reports
-`{ root, at[], endPly, end, deficit, band, winLoss }`; parity is mover-POV centipawns and `winLoss` is the deficit on the
-app's own Lichess curve (100 cp ≈ 9.5 win %, so a 5 % floor is about half a pawn). `materialError()` turns a profile into
-a gate verdict. The gate is an extra dimension of the **existing** realism gate, deliberately not a second policy — see
+`{ root, at[], endPly, end, deficit, band, winLoss }`; parity is mover-POV centipawns and `winLoss` is what the deficit
+would be worth from an even board — reported as context only, never the gate's trigger (see the section above: the floor
+grades the move's own win% error). `materialError()` turns a profile plus that loss into a gate verdict. The gate is an extra dimension of the **existing** realism gate, deliberately not a second policy — see
 the Rxb4 section above for the final rule (it does not wait for the blunder floor, the engine's first choice is exempt,
 and the band is the only route back into play). `planV2Candidates` walks the PVs once per decision (only when the floor is
 on) and hands them to `applyGate`, so the inspector's 512 draws and the live decision share one computation.

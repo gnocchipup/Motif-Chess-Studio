@@ -28,7 +28,10 @@ const PIECE_CP: Record<string, number> = { p: 100, n: 300, b: 300, r: 500, q: 90
  * `gate` as a 0..1 chance of blocking a material error per band.
  */
 export type MaterialGateConfig = {
-  /** Win% the material deficit must be worth before it counts as a material error. 0 = off. */
+  /**
+   * The move's own win% error must reach this before its material is looked at — the same units as the blunder
+   * floor, so the two thresholds sit side by side. 0 = off.
+   */
   floor: number;
   /** Chance the error is blocked, keyed by the band where the deficit first appears. */
   gate: Record<MaterialBand, number>;
@@ -77,7 +80,7 @@ export function bandFor(ply: number): MaterialBand {
   return MATERIAL_HORIZON;
 }
 
-/** Mover-POV win% the material deficit costs — the same curve the gate grades moves with. */
+/** Mover-POV win% the material deficit costs from an even position — reported for context, never the trigger. */
 export function materialWinLoss(deficitCp: number): number {
   if (deficitCp <= 0) return 0;
   return Math.max(0, winPercentOf(0) - winPercentOf(-deficitCp));
@@ -122,16 +125,19 @@ export function materialProfile(fen: string, pv: string[], color: Color): Materi
 
 
 /**
- * The gate's view of one profile: is this a material error (over the floor), and what chance does the band
- * give it of being blocked? `null` when the material gate is off or the variation is not down material.
+ * The gate's view of one profile: is this a material error, and what chance does its band give it of being
+ * blocked? `loss` is the move's own win% error — the floor is compared with *that*, not with the material
+ * deficit's notional worth, so a 12 % floor cannot gate a move that only gives up 6 % win in a lost position.
+ * `null` when the material gate is off, the line is not down material, or the move is under the floor.
  */
 export function materialError(
   profile: MaterialProfile | null | undefined,
   cfg: MaterialGateConfig | undefined,
+  loss: number,
 ): { band: MaterialBand; deficit: number; winLoss: number; gate: number; leak: number } | null {
   if (!profile || !cfg || cfg.floor <= 0) return null;
   if (profile.band === null || profile.deficit <= 0) return null;
-  if (profile.winLoss < cfg.floor) return null;
+  if (loss < cfg.floor) return null;
   const gate = Math.min(1, Math.max(0, cfg.gate[profile.band] ?? 0));
   return { band: profile.band, deficit: profile.deficit, winLoss: profile.winLoss, gate, leak: 1 - gate };
 }

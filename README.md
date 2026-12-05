@@ -102,22 +102,23 @@ distribution *is* the policy, and their mistakes are part of it. Three sliders a
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.
 
-**Material banding.** A sixth control holds a move to its *material* instead of its win%: with a **Material error
-floor** of, say, 5% win (about half a pawn), any candidate whose engine line ends down material by at least that much
-is a *material error* — the gate does **not** wait for the blunder floor, because a line that ends two pawns down is a
-material error even when the engine thinks the position was already lost (reported: `Rxb4` at −6% win was "inside the 30%
-floor" and was still played; it is now blocked). Two exemptions keep it honest: the engine's own **first choice** is
-never material-gated (a sound sacrifice it rates best must survive, and the bot must have a move), and for a material
-error the **band is the only route** back into play — motif blindness cannot rescue a material bill that shows up at ply
-4, because that is not a calculation miss. The three small **band** sliders decide how often such an error is blocked, by
-the ply at which its material deficit first appears — **100%** if it shows on or before ply 4 (a human sees that), **80%**
-by ply 8, **60%** by ply 12 — and the remainder is the chance it is played anyway. The deficit is *root parity minus
-parity at the end of the line* (mover-POV; 1 pawn = 100), so a line that dips and gives the material back before its end
-is not an error at all, and the band is taken from the ply where it first goes below the root. The floor is **off at 0**,
-which leaves the gate exactly as it was. The inspector reports the whole story per candidate:
-`mat −2.00 p4 · 100% blocked`, the profile (`root 0.00 · p4 −2.00 · p8 −2.00 · p12 −2.00 · ends −2.00`), a
-`Material errors (n blocked)` cell, a `MATERIAL GATED` verdict on the row (so it is never confused with the win% floor),
-and one note that states the floor and every band.
+**Material banding.** A sixth control holds a move to its *material*: a move that gives up at least the **Material error
+floor** (in win%, the same units as the blunder floor) **and** whose engine line ends down material is a *material error*,
+and the three small **band** sliders then decide how often it is blocked — by the ply at which its material deficit first
+appears: **100%** if it shows on or before ply 4 (a human sees that), **80%** by ply 8, **60%** by ply 12, and the
+remainder is the chance it is played anyway. The floor is compared with **the move's own win% loss**, not with what the
+material is worth from an even board: in a lost position a six-pawn line is worth ~33 win% from parity, so the other rule
+gated `h5`/`Qc7` (−6% win) at a 12% floor. The deficit is *root parity minus parity at the end of the line* (mover-POV;
+1 pawn = 100), so a line that dips and gives the material back before its end is not an error at all, and the band comes
+from the ply where it first goes below the root. The gate does **not** wait for the blunder floor — a −6% move that ends
+two pawns down is a material error even with a 30% fitted floor — and two rules keep it honest: the engine's own **first
+choice** is never material-gated (a sound sacrifice it rates best must survive, and the bot must have a move), and for a
+material error the **band is the only route** back into play, because a material bill that shows up at ply 4 is not a
+calculation miss (motif blindness cannot rescue it). The floor is **off at 0**, which leaves the gate exactly as it was.
+The inspector reports the whole story per candidate: `mat −2.00 p4 · 100% blocked` (or `· under floor`),
+`root 0.00 · p4 −2.00 · p8 −2.00 · p12 −2.00 · ends −2.00` in the tooltip, a `Material errors (n blocked)` cell beside
+`Blunder gated`, a `MATERIAL GATED` verdict so the two gates are never confused, and one note that states the floor and
+every band.
 
 **The ranked pass is the whole policy, so it is never starved.** On the v2 path one search decides the move, so the
 pass takes the entire budget the clock allows (the two cheap follow-ups — a depth-4 discovery scan and the off-list

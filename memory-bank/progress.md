@@ -22,11 +22,13 @@
   it — with the modal gate verdict and its keep chance, motif pills incl. hidden ones, and a `w · x` score-family
   breakdown with a plain-language summary), and **library routing** so a v2 bot's card opens v2 rather than v1.
   **Material banding** extends the realism gate with a second, independent dimension (`material.ts` walks each
-  candidate's PV to ply 12: root parity vs end parity, mover-POV). A line that ends down material by at least the
-  *Material error floor* is blocked on the chance of the band where the deficit first appears (ply ≤4 / ≤8 / ≤12,
-  default 100/80/60 %, floor 0 = off); it does not wait for the blunder floor, the engine's first choice is exempt,
-  and the band is the only route back into play. The inspector shows `mat −2.00 p4 · 100% blocked`, a `MATERIAL GATED`
-  verdict, the profile and `Material errors (n blocked)` / `Blunder gated` as separate cells.
+  candidate's PV to ply 12: root parity vs end parity, mover-POV). A move that gives up at least the *Material error
+  floor* in win% **and** whose line ends down material is a material error, blocked on the chance of the band where the
+  deficit first appears (ply ≤4 / ≤8 / ≤12, default 100/80/60 %, floor 0 = off). The floor grades the **move's** win%
+  loss, not what the material is worth from an even board. It does not wait for the blunder floor, the engine's first
+  choice is exempt, and the band is the only route back into play. The inspector shows `mat −2.00 p4 · 100% blocked`
+  (or `· under floor`), a `MATERIAL GATED` verdict, the profile, and `Material errors (n blocked)` / `Blunder gated` as
+  separate cells.
   The inspector also reports the **opening book's own moves and weights** for the pasted FEN
   (`Opening book plays here: c5 ×38 (95.0%) · e5 ×2 (5.0%)`) because the book, not the model, decides those
   moves — `bookOptions()` in `polyglot.ts` is the shared lookup behind both it and `bookMove`. The save-time
