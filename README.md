@@ -51,6 +51,61 @@ B's breadth sliders keep their names and anchors (root / ply 4 / ply 8 / horizon
 
 **Conversion.** In a dead-won endgame every move is materially equal, so material alone cannot rank them. B therefore ranks the survivors by the **plan**: the material score plus the phase-scaled static evaluation option A uses at its leaves (passer advancement, king centralisation, enemy-king edge distance, mop-up), bounded to ±1.5 pawns and weighted down to 0.3 when material already separates the moves. Three guards back it up: a move the gate *proved* mates is the only kind eligible while one exists; returning to a position that already occurred costs 1.2 pawns of rank; and reaching a position that has occurred twice costs at least a whole piece's worth while the bot is winning (a draw is never "progress" from a winning position). The gate verdicts themselves stay material-only — a plan score can never resurrect a material blunder. Regression: the 2026-12-03 `mbot_hikaru_v2` vs `mbot_fh2411` game, which shuffled `93.Rb7 … 100.Rg7+` into a threefold draw from R+3P against a bare king, now mates in nine plies with no repeated position.
 
+## Bot Builder v2 — the learned move model
+
+The original builder asks *"which named motifs does this player like?"* and then lets a tactical search decide what is
+playable. **Bot Builder v2** (a separate screen, `src/lib/modelV2/`) asks a different question: *"given Stockfish's ranked
+list of moves, which one would this player actually pick, and how often do they pick badly?"*
+
+It is a deliberate change of philosophy. The old pipeline kept live play evaluation-blind ("scores grade, style stays
+blind"); the v2 model **reads the engine's scores as its input**. What keeps that honest is not blindness but
+**measurement**:
+
+- the model is fitted on the player's own games and scored on **games it never trained on**;
+- every feature it uses is reproducible at play time (no "the player played this" hint);
+- the realism gate is *measured* against the player's own error rate instead of dialled by hand.
+
+**Building one.** Load PGNs (upload or Lichess/Chess.com download), choose the sample population, then set **Skip moves**
+(default 12) and a position count. The first *Skip moves* full moves are never sampled — the opening book plays them, so
+they are not decisions. Choose which **preferences** to learn (engine evaluation is always in; search trajectory,
+move-type priors, motifs after the move, motifs at the **end of the engine's line**, phase-dependent slopes, mate
+progress), and whether to **tune the motif λ by 3-fold CV**. Press **Build model v2**.
+
+**What happens per position.** One Stockfish MultiPV pass (depth 12, top 10 lines) records each line's score, its whole
+principal variation, and — for depths 1 to 11 — where the move stood when the search was still shallow (its
+"obviousness"). Up to four further promising legal moves are discovered and priced with a batched `searchmoves` call, and
+the player's own move is always priced too, even when it fell outside the top 10. Then two BinProp snapshots are taken
+for every candidate: the motifs right after the move, and the motifs at the end of the engine's line. A motif that is off
+after the move but on at the end of the line is a **hidden** motif — the refutation only appears if you calculate.
+
+**What is fitted.** A conditional logit (`softmax(w · x)`) over 264 weights, shrunk per group (motif weights hardest),
+with domain bounds that forbid the model from rewarding a bigger evaluation loss, a slower mate, or a move outside
+MultiPV. A quarter of the games is held out by game id, and the motif λ is chosen by game-grouped 3-fold
+cross-validation, so neither number can be inflated by consecutive moves of the same game.
+
+**The report.** Held-out agreement (how often the model's top pick is the player's move) next to the "always play
+Stockfish #1" baseline — a model that cannot beat that baseline has not earned its place, and the report says so. Then
+the 3-fold CV curve, the learned motif weights (signed, with their phase shift), and the **realism gate**: a move that
+gives up more than the floor in win% is removed, unless the player's own fitted leak or one of their measured
+**blind spots** (hidden motifs they do not calculate) keeps it. The gate is chosen by matching the simulated severity
+table (`>5%`, `>10%`, `>20%`, mean, p95) to the player's measured one, and the report shows all three tables: player,
+ungated bot, gated bot.
+
+**Playing it.** A v2 bot is still a normal bot — library, Play, tournaments, ratings and backups all work, and
+**Calibration** still runs. At play time it makes **one** ranked engine pass (with the same depth, line count and
+discovery setting the data was built with), turns the lines into probabilities, applies the gate, and samples with a
+temperature. There is **no tactical search**: the player's distribution *is* the policy, and their mistakes are part of
+it. Three sliders adjust it — move randomness (temperature), the blunder floor, the leak, motif blindness and a
+repetition penalty (a memoryless model would shuffle in a drawn position; the player does not). Without Stockfish a v2
+bot falls back to the original motif path rather than pretending to have a model.
+
+**Opening book.** Saving a project builds a Polyglot book covering the plies up to `2 × skip − 3`, i.e. exactly the
+moves the model never saw, so the book and the model cannot overlap or leave a gap.
+
+**Compatibility.** `tuning.policy` and `modelV2` are additive. A bot saved before they existed keeps the original
+pipeline; a v2 model that fails validation (a weight vector that does not match its motif list, an out-of-range gate)
+is dropped on load and the bot falls back to the original path instead of half-playing.
+
 ## PGN Profiling And Books
 
 The builder accepts multiple standard-chess PGNs or, on request, downloads public games. **Lichess** takes a username, a game limit, rated/casual/all and any combination of bullet/blitz/rapid/classical speed checkboxes. **Chess.com** takes a username and a month/year (the public API has no game-count limit; that month's archive is downloaded), with the same rated and speed filters applied to each game's time class. **Sample from** then decides which moves the profile learns: **One player** (the exact `White`/`Black` header), **All players** (every move in the collection, so several players can be blended into one personality), **Winners** (only the moves of the side that won each game) or **Losers** (only the losing side). Winners and losers come from the PGN's `Result` tag, so draws and unfinished games are skipped there. Choose a random position count and analyze. For each sampled decision it compares 3-ply motifs after the played move with motifs after up to eight legal alternatives. The resulting preference lift is stored in the bot profile.

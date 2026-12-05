@@ -29,7 +29,9 @@ node tests/layout.mjs                                  # Playwright suite (needs
 The browser suites expect `127.0.0.1`; `vite preview` binds `localhost` (IPv6) by default, so pass
 `--host 127.0.0.1 --port 4319` and set `TEST_URL=http://127.0.0.1:4319`.
 Scratch diagnostics live in the gitignored `test-artifacts/`: `endgame-probe.ts` (repetition/shuffle
-counts and root score spreads) and `builder-check.mjs` (quality sliders + ply labels).
+counts and root score spreads), `builder-check.mjs` (quality sliders + ply labels), `v2-probe.ts` (trains a
+BinProp v2 model against real Stockfish under Node and prints agreement / CV / gate / severity numbers) and
+`builder-v2.mjs` (Playwright: build, report, save, library).
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.
@@ -44,6 +46,14 @@ Playwright output goes to `test-artifacts/` (gitignored).
 - `tests/quality.ts` — Lichess band thresholds vs `classifyWinDrop`, mover-POV win%, Dirichlet
   smoothing, monotone rank curve, band-mixture invariants, a 4,000-draw sampler check, profile
   persistence/clamping, and the endgame static eval.
+- `tests/modelv2.ts` — the BinProp v2 policy, engine-free: the 264-column layout, phase axis on the
+  4/2/1 scale, sparse rows (phase mirroring, progress, out-of-MPV, trajectory "not listed"), the win%
+  scale, blindness shrinkage/rates/context/calibrated keeps, the gate's invariants (best kept, leak,
+  discovered never passes), sampling + seeded simulation, training-vs-honest views, legacy short weight
+  vectors, λ-vector slopes, synthetic learning (phase sign flip, motif preference), game-grouped folds +
+  3-fold λ tuning + CV, the full `fitV2Model` report, `decideBotMove` on the v2 path with a fake engine
+  (gate removes the losing move, deterministic replay, engine failure falls back) and `normalizeBot`
+  persistence (round-trip, truncated vector rejected → legacy policy).
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
 - `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),

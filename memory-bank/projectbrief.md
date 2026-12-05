@@ -12,21 +12,27 @@ no backend, no account, no server-side runtime and no remote database.
 1. **Local-first.** Bots, opening books, tournaments and the player profile live in IndexedDB;
    interface preferences and the active study session live in localStorage. A JSON backup
    (format `motif-chess-studio`, version 2) round-trips everything except the latest tournament.
-2. **Human-like opponents.** A bot = 30 BinProp motif weights + a measured five-band move-quality mix
-   (with the rank → win%-loss curve behind it) + a tuning block (pacing, Stockfish depth/filter,
-   quality fidelity, quality shift, blunder realism, randomness, tactical depth and a four-point breadth
-   curve, attack/defence awareness, blunder guard, trouble threshold) + optional Polyglot book + rating.
+2. **Human-like opponents.** Two policies coexist, chosen per bot by `tuning.policy`. The **original** policy is
+   30 BinProp motif weights + a measured five-band move-quality mix (with the rank → win%-loss curve behind it) + a
+   tuning block (pacing, Stockfish depth/filter, quality fidelity, quality shift, blunder realism, randomness, tactical
+   depth and a four-point breadth curve, attack/defence awareness, blunder guard, trouble threshold) + optional Polyglot
+   book + rating. The **v2** policy (`src/lib/modelV2/`) is a learned conditional logit over the engine's own ranked
+   candidates — rank, eval/win-probability loss, shallow-search trajectory, move type, BinProp motifs after the move and
+   at the end of the engine's line, phase slopes and mate progress — plus a *measured* realism gate (win%-loss floor,
+   leak, motif blindness) and a temperature draw; no tactical search runs on that path. Both keep the book and rating.
 3. **Published-model honesty.** Only the documented subset of BinProp motifs is implemented; nothing
    claims to reproduce the original Python/LLM discovery pipeline or all 192 motifs.
-4. **Engine check for safety, style stays blind.** A live bot runs one MultiPV pass per move: the rank
-   order picks the candidate list and the cp/mate scores grade each candidate against the same Lichess
-   win% curve the profile was measured with, so a move's cost is measured rather than inferred from a
-   global rank→loss average. The scores also tell the search which candidates the engine already rates
-   lost, so it can skip them. Style — bands, motifs, salience — never reads a score, and a bot with no
-   engine falls back to the measured rank → win%-loss curve exactly as before. Player assessment runs a
-   *separate*, explicitly started `PostGameAnalyzer` pass that reads centipawns to measure each move's
-   win% cost, and stores the band mix plus the rank curve on the profile. Post-game analysis (Stockfish
-   19 depth 20) is the same separate worker.
+4. **Engine check for safety, style stays blind — for the original policy only.** A v1 bot runs one MultiPV pass per
+   move: the rank order picks the candidate list and the cp/mate scores grade each candidate against the same Lichess
+   win% curve the profile was measured with, so a move's cost is measured rather than inferred from a global
+   rank→loss average. The scores also tell the search which candidates the engine already rates lost, so it can skip
+   them. Style — bands, motifs, salience — never reads a score, and a bot with no engine falls back to the measured
+   rank → win%-loss curve exactly as before. Player assessment runs a *separate*, explicitly started `PostGameAnalyzer`
+   pass that reads centipawns to measure each move's win% cost, and stores the band mix plus the rank curve on the
+   profile. Post-game analysis (Stockfish 19 depth 20) is the same separate worker.
+   **The v2 policy deliberately retires that blindness**: there the scored MultiPV list *is* the observation. What keeps
+   it honest is measurement instead — a game-grouped holdout the model never trains on, play-time-reproducible features
+   (no oracle "the player played this"), and a realism gate chosen by matching the player's own severity table.
 5. **Tactical safety.** Two tactical engines are selectable per bot. **A** is a local selective tactical
    search (GigaChess move generation + quiescence + verified mate proof) that classifies every searched
    move into a Lichess win% band. **B** is a material gate: a material-only 0x88 search (a port of

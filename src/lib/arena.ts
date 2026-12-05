@@ -264,7 +264,7 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
         });
         chosen = decision.move;
         source = decision.source;
-        tacticalNote = decision.tactical?.summaryNote;
+        tacticalNote = decision.tactical?.summaryNote ?? decision.model?.note;
         used = decision.source === 'book' ? Math.round(350 + Math.random() * 900) : target;
       } else {
         const target = thinkTimeMs(features, clocks[side], movesLeft, SF_TUNING, moves.length);

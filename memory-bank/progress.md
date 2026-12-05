@@ -7,6 +7,15 @@
 - **Bots:** PGN profiling (upload or Lichess/Chess.com fetch with rated/speed filters; sample one
   player, every player, the winners or the losers), 30 BinProp motif weights, 3-ply motif scoring,
   tuning sliders, crafted-puzzle check, save/duplicate/delete.
+- **Bot builder v2 (learned move model):** a second, independent builder (`src/lib/modelV2/`) that fits a
+  conditional logit over Stockfish's ranked candidates — MultiPV ranks + eval/win-prob loss, shallow
+  trajectory, move types, BinProp motifs after the move **and at the end of the PV**, phase slopes, mate
+  progress — with a measured realism gate (floor / leak / motif blindness) and a temperature draw. Sampling
+  skips the opening book's moves, a quarter of the games is held out by game id, the motif λ is chosen by
+  3-fold game-grouped CV, and the gate is chosen by matching the player's own severity table. The report
+  prints held-out agreement beside the "always SF #1" baseline and says so when the model does not beat it.
+  A v2 bot is an ordinary `BotProfile` (`tuning.policy` + `modelV2`), so library/Play/tournaments/Elo/books/
+  backups and Calibration all keep working; without Stockfish it falls back to the original policy.
 - **Move quality:** a scored Stockfish MultiPV pass (depth 12, 10 lines) measures the target player's
   Lichess win%-loss bands (`top` / `−5` / `−10` / `−15` / `blunder`), the mean loss, exact-top rate,
   outside-list rate, a per-phase breakdown and the rank → win%-loss curve; the bot samples that mix at
@@ -41,6 +50,11 @@
 | --- | --- |
 | `tsc --noEmit` | clean |
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
+| `tests/modelv2.ts` | pass (layout F=264 / 134 base / 128 slopes, 4/2/1 phase axis, sparse rows incl. phase mirroring + progress + out-of-MPV + "not listed" trajectory, win% scale, blindness shrinkage/rates/context/calibrated keeps, gate invariants, sampling + seeded simulation, training-vs-honest views, legacy short weights, λ slopes, synthetic phase sign-flip and motif learning, game-grouped folds + 3-fold λ tuning + CV, `fitV2Model` report, `decideBotMove` v2 path with a fake engine + engine-failure fallback, `normalizeBot` v2 persistence/clamping) |
+| `test-artifacts/v2-probe.ts` (scratch) | measured — real Stockfish under Node on `tests/fixtures/sample.pgn`: 11 positions, 14 candidates/position, 0.13 s/position (depth 8), CV curve 5→1.6435 … 100→1.6652, gate sweep chose floor 5 (gated mean 0.85 vs ungated 1.04 win%), model 9.8 KB |
+| Playwright `test-artifacts/builder-v2.mjs` | pass — builder v2 → PGN + 12 positions / skip 1 → real depth-12 build → report (3 severity rows) → save → bot appears in the library |
+| Playwright `test-artifacts/v2-live-play.mjs` | pass — save a v2 bot, play it as Black: book move 1, then the model answers `1…e5 2.Nf3`-style with `clock 10:10 / spent 0.7 s / motif / model v2 · 91% · SF #1 · gate 5` (this is the only check that exercises `BrowserEngine.searchScored` with PV + trajectory) |
+| `tests/layout.mjs` | still fails on this machine at the **pre-existing** Storage-overflow assertion (`1013 > 900 px`, it was `987 > 900` before this work). Measured separately: the sidebar's nav ends at 486 px in a 768 px viewport and the page fits exactly (`768/768`, `900/900`), so the extra nav row does not cut anything off |
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
 | `tests/material.ts` | pass (option B: perft 20/400/8902 vs chess.js, identical scores at d5, determinism, 100 = no pruning, 12-ply clamp, clock-derived budget — a 53 s slice completes **12/12 plies**, `GATE_SAFETY_MS` is the only absolute ceiling, a 3+2 slice and option A's 12 s cap are byte-identical — Qc2 gated / Rf4 kept, attack + defense thresholds, SF #1 exemption, mate-in-one, cancellation, legacy → A / new → B, `maxThinkSeconds` default 1200 / clamp 3600, replay determinism, and **endgame conversion**: the reported threefold-draw position now mates with zero repeated positions, K+R vs K ranks by the plan, the `Rh2…Rh1` shuttle is penalised, `repetitionPenalty` cases) |
@@ -270,7 +284,33 @@ the production build were re-run afterwards and still pass.
     comparison landed, and two of its `page.goto` calls hard-coded `:5173` instead of `TEST_URL`. Both fixed,
     and the suite now passes end to end.
 
-    budgets and 200/450/1000 ms event caps are unchanged — the 2.6 s regression is byte-identical).
+24. **Eval blindness retired for the v2 policy (2026-12-05).** The "no eval leakage" promise was the thing
+    blocking human-like play: a bot that cannot read the engine's scores cannot reproduce a player who *does*
+    read them, roughly. Bot builder v2 therefore ships a second policy — the BinProp move model — in which the
+    scored MultiPV list is the observation and the player is a distribution over it. Honesty moved from
+    blindness to measurement (game-grouped holdout, play-time-reproducible features, a gate chosen by matching
+    the player's severity table), and **v1 is untouched**: `tuning.policy` is absent on every existing bot, so
+    nothing about how they play changes. Deliberate decision (user, same day): **no tactical search on the v2
+    path** — the model plus the gate is the whole policy, their mistakes included; a failing engine falls back
+    to the v1 pipeline rather than failing a move. Ported faithfully but re-based on this app's own pieces: the
+    4/2/1 phase axis (not `MATERIAL`), our 30 motif predicates (no FEN turn-flip), our Lichess curve, our
+    `BrowserEngine`/`PostGameAnalyzer` (extended with PV + trajectory + `searchmoves`), our PGN sampler and
+    Polyglot books. Reference numbers from the artifact: 51.6 % honest agreement vs 44.8 % for "always SF #1";
+    its calibrated bot scored between "raw" and "clean" in its own tournament. Local verification:
+    `tests/modelv2.ts` (engine-free, 12 areas), `test-artifacts/v2-probe.ts` (real Stockfish under Node) and
+    `test-artifacts/builder-v2.mjs` (Playwright build → report → save → library). All existing suites,
+    `tsc --noEmit` and `vite build` (3 793.70 kB) pass afterwards; the only test repair was `tests/browser.mjs`
+    needing `exact: true` for the now-ambiguous "Bot builder" nav button.
+
+**Verified live in the browser** (`test-artifacts/v2-live-play.mjs`): a saved v2 bot opened with a book move,
+then answered the model's own choice in **0.7 s** — `clock 10:10 / spent 0.7 s / motif / model v2 · 91% ·
+SF #1 · gate 5`. That run is the only one that exercises `BrowserEngine.searchScored` with the new PV +
+trajectory options (the builder uses `PostGameAnalyzer` instead), so both engine adapters are now proven.
+
+**Known, pre-existing:** `tests/layout.mjs`'s Storage-overflow assertion still fails on this machine
+(`1013 > 900 px`; it measured `987 > 900` before this work). The new nav row is not the cause — the sidebar's
+nav ends at 486 px in a 768 px viewport and the page height fits exactly at 1440×900 and 1366×768 — but the
+number did grow by one row's worth of slack.
     `bot.ts` gives the scored Stockfish pass a quarter of a deep bot's move (`min(1600, total·.25)`)
     instead of 900 ms / 32 %, with the 175 ms gate and the `.5` factor for shallow bots kept. Width↔depth
     stays the only shape authority: at 11 s the plan is 11 plies at breadth 50/65 and 10 at 100 (was

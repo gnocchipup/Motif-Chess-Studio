@@ -1,6 +1,61 @@
 # Active Context
 
-## Current focus (2026-12-04, the "no move for 60s" adjudication)
+## Current focus (2026-12-05, Bot Builder v2 — the learned move model)
+
+**The app now has two policies, and the second one changes the philosophy on purpose.** Bot builder v1 asks
+"which named motifs does this player like?" and lets a tactical search decide what is playable. **Bot builder
+v2** (`src/lib/modelV2/`, ported from `binprop-chess-move-modeling`) asks "given Stockfish's ranked list, which
+move would this player pick, and how often do they pick badly?" — and answers with a fitted conditional logit
+plus a *measured* realism gate. The user's brief: the "no eval leakage" promise had become the limit on
+human-like play; the model reads engine scores, so the honesty guarantee moves from blindness to measurement.
+
+- **Layout** for our 30 motifs: `F = 264` (134 base = 49 SF+trajectory / 19 move-type / 30 after-move motifs /
+  30 end-of-PV motifs / 6 ctx, plus 128 phase slopes, 1 progress, 1 out-of-MPV). Verified against the artifact:
+  `offA 68`, `offB 98`, `offCtx 128`, `offProgress 262`, `F 264`.
+- **Motif snapshots come from our own predicates** (`motifBits.ts`), so the original's FEN turn-flip is gone;
+  the end-of-PV snapshot uses the artifact's 4 / 2 / 1 ply rule, and a motif that is off after the move but on
+  at the end of the line is a **hidden** motif — the input to the blindness gate.
+- **Statistics shared with the app, not duplicated:** `lossOf` is the same Lichess curve as `winPercent.ts`
+  (100 cp near equality ≈ 9 win%, asserted), and `phaseValue` uses the **4/2/1** non-pawn scale — not
+  `tacticalGeometry.MATERIAL`, which is pawn-valued (a trap the tests now cover).
+- **Engine plumbing:** `BrowserEngine.searchScored` and `PostGameAnalyzer.evaluateMultipvFull` gained optional
+  PV + per-depth trajectory capture (`trajectory.ts` is the one helper both share), and `evaluateMultipvFull`
+  accepts `searchmoves` batches for off-list pricing. Omitting the options keeps every old caller
+  byte-identical; `evaluateMultipv` is now a thin wrapper.
+- **Procedures kept faithful:** sample only from `moveNo ≥ skipMoves` (default 12, the book's job), hold out
+  whole games by `hashStr(gameId) % 4`, tune motif λ by game-grouped 3-fold CV, and choose the gate
+  (floor × leak, then blindness × blunderLevel) by matching the *simulated* severity table to the player's.
+  `report.evaluationSet` says `'train'` instead of pretending when too few games exist to hold any out.
+- **Play is model + gate only** (user decision, 2026-12-05): no tactical search, no material gate. One ranked
+  pass (`createPlayAnalyser` budget: main 60 %, discovery 35 %, rest to follow-ups), `rankCandidates`, a
+  repetition prior, `applyGate`, then `sampleIndex` at `T = 0.5 + 1.5·randomness/100`. A failing engine falls
+  back to the v1 pipeline rather than failing the move; `BotDecision.model` carries the note
+  (`model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`).
+- **Persistence is additive:** `tuning.policy` + `modelV2` + four gate sliders; `normalizeV2Model` rejects a
+  model it cannot trust and `normalizeBot` then drops `policy`, so a damaged model degrades to the old policy.
+- **UI:** nav `Bot builder v2` (a separate view, `src/components/BuilderV2.tsx`, own draft and own save), with
+  a report that leads with held-out agreement **next to the "always SF #1" baseline** and prints "does NOT
+  beat the ungated model" when that is the truth.
+
+**Measured (this machine).** Pure fit + 3-fold CV over 3 λs on 800 synthetic samples × 12 candidates: **2.0 s**
+(F = 264) — browser training needs no worker. Motif bits: **1.6 ms per FEN** for all 30 predicates. The Node
+probe (`test-artifacts/v2-probe.ts`, real Stockfish, depth 8) ran end to end on `tests/fixtures/sample.pgn`:
+11 positions, 14 candidates/position, 0.13 s/position, CV curve + gate sweep + severity tables printed, model
+9.8 KB. The browser smoke test (`test-artifacts/builder-v2.mjs`) builds at depth 12 on 12 positions, renders
+the report (3 severity rows), saves and shows the bot in the library. **Live play** (`test-artifacts/v2-live-play.mjs`):
+a saved v2 bot played a book move and then its own choice in **0.7 s** — `spent 0.7 s / motif / model v2 ·
+91% · SF #1 · gate 5` — which is the only check that exercises `BrowserEngine.searchScored` with the new PV +
+trajectory options.
+
+**Reference numbers from the artifact** (why this model was worth porting): honest test agreement **51.6 %**
+against SF top-1 **44.8 %**; ungated severity `>5 / >10 / >20` = 16.7 / 5.7 / 1.9 % against the hero's
+12.8 / 6.0 / 1.8 %; in its tournament "calibrated" scored **1.5/4** between "raw" (0.5) and "clean" (4/4).
+
+**Test repair caused by the new nav item:** `tests/browser.mjs` clicked `{ name: 'Bot builder' }` without
+`exact: true`, which now also matches "Bot builder v2" (Playwright strict mode). Fixed to `exact: true`; every
+other suite already used `exact`.
+
+## Earlier focus (2026-12-04, the "no move for 60s" adjudication)
 
 **A reported gauntlet game was adjudicated by the stall watchdog while it was still thinking.** The
 message came through the new `technical` tracking: `mbot_hikaru_v2 vs mbot_danieldatu`, round 1,

@@ -37,7 +37,7 @@ try {
 
   await page.getByRole('button', { name: 'Resign' }).click();
   await page.getByText('You resigned.').first().waitFor();
-  await page.getByRole('button', { name: 'Bot builder' }).click();
+  await page.getByRole('button', { name: 'Bot builder', exact: true }).click();
   await page.waitForTimeout(550);
   await page.screenshot({ path: 'test-artifacts/builder-desktop.png', fullPage: true });
   await page.getByRole('button', { name: 'New personality' }).click();

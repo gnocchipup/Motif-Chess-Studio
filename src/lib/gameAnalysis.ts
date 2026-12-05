@@ -1,4 +1,5 @@
 import { Chess, type Color } from 'chess.js';
+import { emptyDepthHistory, extractShallow, recordDepth, type DepthHistory } from './modelV2/trajectory';
 import { clockTag } from './pgn';
 import type { MoveRecord } from './types';
 import {
@@ -93,6 +94,7 @@ export function parseUciInfoScore(line: string, turn: Color, options: { firstOnl
   whiteCp: number;
   whiteMate: number | null;
   pvMove: string;
+  pv: string[];
   bound: boolean;
 } | null {
   if (!line.startsWith('info ') || !line.includes(' score ')) return null;
@@ -108,7 +110,8 @@ export function parseUciInfoScore(line: string, turn: Color, options: { firstOnl
   const sign = turn === 'w' ? 1 : -1;
   const mateMatch = line.match(/\bscore mate (-?\d+)/);
   const cpMatch = line.match(/\bscore cp (-?\d+)/);
-  const pvMove = line.match(/\bpv ([a-h][1-8][a-h][1-8][qrbn]?)/)?.[1] || '';
+  const pv = line.match(/\bpv (.+)$/)?.[1]?.trim().split(/\s+/).filter((token) => UCI_MOVE.test(token)) ?? [];
+  const pvMove = pv[0] ?? '';
 
   if (mateMatch) {
     const rawMate = Number(mateMatch[1]);
@@ -116,13 +119,30 @@ export function parseUciInfoScore(line: string, turn: Color, options: { firstOnl
     const whiteCp = whiteMate > 0
       ? 10000 - Math.min(99, whiteMate) * 50
       : -10000 + Math.min(99, Math.abs(whiteMate)) * 50;
-    return { depth, multipv, whiteCp, whiteMate, pvMove, bound };
+    return { depth, multipv, whiteCp, whiteMate, pvMove, pv, bound };
   }
   if (cpMatch) {
     const rawCp = Number(cpMatch[1]);
-    return { depth, multipv, whiteCp: rawCp * sign, whiteMate: null, pvMove, bound };
+    return { depth, multipv, whiteCp: rawCp * sign, whiteMate: null, pvMove, pv, bound };
   }
   return null;
+}
+
+/**
+ * The mover's own score, in the model's convention: centipawns, with a mate saturated to ±(3000 − 10n) so
+ * `mateDistance` can read the distance. The trajectory and the v2 feature rows are the only callers.
+ */
+export function moverScoreOf(
+  parsed: { whiteCp: number; whiteMate: number | null },
+  turn: Color,
+): number {
+  if (parsed.whiteMate !== null) {
+    const moverMate = turn === 'w' ? parsed.whiteMate : -parsed.whiteMate;
+    return moverMate > 0
+      ? 3000 - Math.min(99, moverMate) * 10
+      : -3000 + Math.min(99, Math.abs(moverMate)) * 10;
+  }
+  return turn === 'w' ? parsed.whiteCp : -parsed.whiteCp;
 }
 
 /**
@@ -297,15 +317,30 @@ type EvalSearchJob = {
   reject: (err: Error) => void;
 };
 
-/** One scored line of a MultiPV assessment search; `whiteCp`/`whiteMate` are already White-POV. */
-export type ScoredEngineLine = { uci: string; whiteCp: number; whiteMate: number | null };
+/**
+ * One scored line of a MultiPV assessment search; `whiteCp`/`whiteMate` are already White-POV.
+ * `pv` and `sh` are filled only by `evaluateMultipvFull` (the BinProp v2 builder), so existing callers
+ * that only read the score are unaffected.
+ */
+export type ScoredEngineLine = {
+  uci: string;
+  whiteCp: number;
+  whiteMate: number | null;
+  pv?: string[];
+  sh?: number[];
+};
 
 type MultiEvalJob = {
   turn: Color;
-  lines: Map<number, { uci: string; whiteCp: number; whiteMate: number | null; depth: number }>;
+  lines: Map<number, { uci: string; whiteCp: number; whiteMate: number | null; depth: number; pv?: string[] }>;
   timeout: number;
   resolve: (res: { depth: number; lines: ScoredEngineLine[] }) => void;
   reject: (err: Error) => void;
+  /** Read the whole PV of every line (motif snapshots at its end). */
+  wantPv?: boolean;
+  /** Depths whose MultiPV lists feed the "how obvious was this move" trajectory. */
+  trajDepths?: number[];
+  traj?: DepthHistory;
 };
 
 /**
@@ -420,10 +455,15 @@ export class PostGameAnalyzer {
     if (line.startsWith('info ')) {
       const parsed = parseUciInfoScore(line, job.turn, { firstOnly: false });
       if (!parsed || parsed.bound || !parsed.pvMove) return;
+      if (job.traj && job.trajDepths && job.trajDepths.includes(parsed.depth)) {
+        // The trajectory compares losses at shallow depths, so it wants the mover's own score.
+        recordDepth(job.traj, parsed.depth, parsed.multipv, parsed.pvMove, moverScoreOf(parsed, job.turn));
+      }
       const previous = job.lines.get(parsed.multipv);
       if (!previous || previous.depth <= parsed.depth) {
         job.lines.set(parsed.multipv, {
           uci: parsed.pvMove, whiteCp: parsed.whiteCp, whiteMate: parsed.whiteMate, depth: parsed.depth,
+          ...(job.wantPv ? { pv: parsed.pv } : {}),
         });
       }
       return;
@@ -435,7 +475,11 @@ export class PostGameAnalyzer {
       this.worker?.postMessage('setoption name MultiPV value 1');
       const best = line.split(' ')[1] || '';
       const ranked = [...job.lines.entries()].sort(([a], [b]) => a - b)
-        .map(([, entry]) => ({ uci: entry.uci, whiteCp: entry.whiteCp, whiteMate: entry.whiteMate }));
+        .map(([, entry]) => ({
+          uci: entry.uci, whiteCp: entry.whiteCp, whiteMate: entry.whiteMate,
+          ...(entry.pv ? { pv: entry.pv } : {}),
+          ...(job.traj ? { sh: extractShallow(job.traj, entry.uci) } : {}),
+        }));
       if (UCI_MOVE.test(best) && !ranked.some((entry) => entry.uci === best)) {
         ranked.unshift({ uci: best, whiteCp: job.lines.get(1)?.whiteCp ?? 0, whiteMate: job.lines.get(1)?.whiteMate ?? null });
       }
@@ -449,6 +493,23 @@ export class PostGameAnalyzer {
    */
   async evaluateMultipv(
     fen: string, depth: number, lines: number, maxTimeMs: number,
+  ): Promise<{ depth: number; lines: ScoredEngineLine[] }> {
+    const result = await this.evaluateMultipvFull(fen, depth, lines, maxTimeMs);
+    return {
+      depth: result.depth,
+      lines: result.lines.map(({ uci, whiteCp, whiteMate }) => ({ uci, whiteCp, whiteMate })),
+    };
+  }
+
+  /**
+   * The same search plus the two extras the BinProp v2 builder needs: each line's **principal variation**
+   * (so motifs can be evaluated at its end) and its **shallow trajectory** (so "how obvious was this
+   * move" is measurable). `searchmoves` restricts the search to a batch of specific moves, which is how
+   * off-list candidates and the player's own move are priced.
+   */
+  async evaluateMultipvFull(
+    fen: string, depth: number, lines: number, maxTimeMs: number,
+    options: { wantPv?: boolean; trajDepths?: number[]; searchmoves?: string[] } = {},
   ): Promise<{ depth: number; lines: ScoredEngineLine[] }> {
     const board = new Chess(fen);
     if (board.isGameOver()) return { depth, lines: [] };
@@ -465,10 +526,15 @@ export class PostGameAnalyzer {
           if (this.multiJob?.timeout === timeout) this.failWorker(new Error('Assessment search timed out.'));
         }, 1500);
       }, duration + 5000);
-      this.multiJob = { turn, lines: new Map(), timeout, resolve, reject };
+      this.multiJob = {
+        turn, lines: new Map(), timeout, resolve, reject,
+        ...(options.wantPv || options.trajDepths?.length ? { wantPv: options.wantPv ?? true } : {}),
+        ...(options.trajDepths?.length ? { trajDepths: options.trajDepths, traj: emptyDepthHistory() } : {}),
+      };
       this.worker!.postMessage(`setoption name MultiPV value ${count}`);
       this.worker!.postMessage(`position fen ${fen}`);
-      this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}`);
+      const searchmoves = options.searchmoves?.length ? ` searchmoves ${options.searchmoves.join(' ')}` : '';
+      this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}${searchmoves}`);
     });
   }
 

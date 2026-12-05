@@ -1,0 +1,453 @@
+/**
+ * BinProp v2 move model — port fidelity and behaviour.
+ *
+ * Engine-free on purpose: every check here runs on synthetic candidates, so the suite proves the model,
+ * the gate and the sampler without Stockfish. Real-engine numbers live in `test-artifacts/v2-probe.ts`.
+ */
+import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import { decideBotMove, uci } from '../src/lib/bot';
+import { normalizeBot } from '../src/lib/storage';
+import { DEFAULT_TUNING, type BotProfile } from '../src/lib/types';
+import type { ScoredLine } from '../src/lib/engine';
+import type { V2Model } from '../src/lib/modelV2/persisted';
+import {
+  contextMultiplier, effectiveMissRate, fitMissRates, hiddenMotifIndices, keepProbability, missRateFor, shrinkRate,
+} from '../src/lib/modelV2/blindness';
+import { DEFAULT_V2_CALIBRATION, histDistance, lossOf, lossesFor, severity } from '../src/lib/modelV2/calibration';
+import { buildDataset, buildRows, winChance } from '../src/lib/modelV2/features';
+import { applyGate, resolveGateConfig } from '../src/lib/modelV2/gate';
+import {
+  mateDistance, makeLayout, nonPawnMaterialPoints, phaseValue, progressPenalty, type V2FeatureConfig,
+} from '../src/lib/modelV2/layout';
+import {
+  DEFAULT_LAM, crossValidate, evaluateModel, fitModel, foldsOf, lambdaVector, rankCandidates, takeSamples,
+} from '../src/lib/modelV2/model';
+import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
+import { fitV2Model } from '../src/lib/modelV2/fit';
+import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
+import { normalizeSubset, sampleIndex, temperatureOf } from '../src/lib/modelV2/sampling';
+import { simulateMoves, type SimPosition } from '../src/lib/modelV2/simulate';
+import { mulberry32, type V2Analyzed, type V2Cand } from '../src/lib/modelV2/types';
+
+const LAYOUT = makeLayout(MOTIF_IDS, MOTIF_LABELS);
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const MID_FEN = 'r1bq1rk1/ppp2ppp/2n2n2/3p4/3P4/2NBPN2/PPP2PPP/R1BQK2R w KQ - 0 7';
+const END_FEN = '8/8/8/3k4/8/8/3KR3/8 w - - 0 1';
+
+const cand = (uci: string, cp: number, rank: number, bitsA = 0, bitsB = 0, extra: Partial<V2Cand> = {}): V2Cand =>
+  ({ uci, cp, rank, pv: [uci], depth: 12, bitsA, bitsB, ...extra });
+
+function sample(over: Partial<V2Analyzed> & { cands: V2Cand[]; heroIdx: number }): V2Analyzed {
+  return {
+    id: 's', gameId: 'g', ply: 30, moveNo: 20, color: 'w', fen: MID_FEN,
+    uci: '', san: '', prevUci: '', prevHeroUci: '', timeClass: 'blitz', legalCount: over.cands.length,
+    ...over,
+  };
+}
+
+/** Small deterministic RNG so every stochastic assertion is reproducible. */
+const rnd = mulberry32(20261205);
+
+// ---- layout: our 30 motifs, the artifact's column order -------------------------------------------
+assert.equal(MOTIF_IDS.length, 30, 'the app ships 30 BinProp motifs');
+assert.equal(LAYOUT.nMotifs, 30);
+assert.equal(LAYOUT.baseF, 134, 'baseF = 49 SF+trajectory + 19 move-type + 30 + 30 motifs + 6 context');
+assert.equal(LAYOUT.offMove, 49);
+assert.equal(LAYOUT.offA, 68);
+assert.equal(LAYOUT.offB, 98);
+assert.equal(LAYOUT.offCtx, 128);
+assert.equal(LAYOUT.offProgress, 262, 'one phase slope per SF / move / motif column');
+assert.equal(LAYOUT.offOutMpv, 263);
+assert.equal(LAYOUT.F, 264);
+assert.equal(LAYOUT.names[LAYOUT.baseF], `${LAYOUT.names[0]} × phase`);
+assert.equal(LAYOUT.names[LAYOUT.offProgress - 1], `${LAYOUT.names[LAYOUT.offB + 29]} × phase`);
+assert.equal(LAYOUT.names[LAYOUT.offProgress], 'slower mate than best (moves/3, cap 2)');
+assert.equal(LAYOUT.group[0], 0);
+assert.equal(LAYOUT.group[LAYOUT.offMove], 1);
+assert.equal(LAYOUT.group[LAYOUT.offA], 2);
+assert.equal(LAYOUT.group[LAYOUT.offB], 3);
+assert.equal(LAYOUT.group[LAYOUT.offCtx], 4);
+assert.equal(LAYOUT.group[LAYOUT.baseF], 5);
+assert.equal(LAYOUT.group[LAYOUT.offProgress], 6);
+assert.equal(LAYOUT.group[LAYOUT.offOutMpv], 0, 'out-of-MultiPV belongs to the SF group');
+
+// ---- phase / mate-progress helpers ---------------------------------------------------------------
+assert.equal(nonPawnMaterialPoints(START_FEN), 24);
+assert.equal(phaseValue(START_FEN), 0.5);
+assert.equal(nonPawnMaterialPoints(END_FEN), 2, 'a rook is two points of non-pawn material in the 4/2/1 scale');
+assert.equal(phaseValue(END_FEN), 2 / 24 - 0.5);
+assert.equal(nonPawnMaterialPoints('8/8/8/3k4/8/8/3KQR2/8 w - - 0 1'), 6, 'Q + R = 4 + 2');
+assert.equal(mateDistance(2950), 5);
+assert.equal(mateDistance(-2950), -5);
+assert.equal(mateDistance(120), 0);
+assert.equal(progressPenalty(2960, 2960), 0);
+assert.equal(progressPenalty(2960, 2930), 1);
+assert.equal(progressPenalty(2960, 100), 2);
+assert.equal(Math.abs(progressPenalty(-2950, -2930) - 2 / 3) < 1e-9, true);
+assert.equal(progressPenalty(-2950, 50), 0);
+assert.equal(progressPenalty(120, 20), 0);
+
+// ---- win% scale matches the app's Lichess curve --------------------------------------------------
+assert.equal(lossOf(0, 0), 0);
+assert.ok(Math.abs(lossOf(0, -100) - (winChance(0) - winChance(-100)) * 50) < 1e-9);
+assert.ok(lossOf(0, -100) > 8 && lossOf(0, -100) < 10, '100 cp near equality is about 9 win% of the Lichess curve');
+assert.equal(lossOf(0, 50), 0, 'a better-than-best score never counts as a loss');
+
+// ---- sparse rows: phase mirroring, progress, out-of-MPV, trajectory ------------------------------
+const root = { fen: MID_FEN, color: 'w' as const, prevUci: '', prevHeroUci: '' };
+const rowsCands = [cand('a1a2', 50, 1), cand('h1h8', 40, 2, 0b1, 0b11)];
+const cfgOff: V2FeatureConfig = { sf: true, traj: false, move: true, motifA: true, motifB: true, ctx: false, phase: false };
+const cfgOn: V2FeatureConfig = { ...cfgOff, phase: true };
+const rowsOff = buildRows(root, rowsCands, LAYOUT, cfgOff);
+const rowsOn = buildRows(root, rowsCands, LAYOUT, cfgOn);
+assert.ok(Math.max(...rowsOff.cols) < LAYOUT.baseF, 'phase off: no column beyond the legacy block');
+{
+  const z = phaseValue(MID_FEN);
+  assert.ok(z > 0.4 && z <= 0.5, 'a heavy-piece middlegame sits near the top of the phase axis');
+  for (let row = 0; row < rowsCands.length; row++) {
+    const merged = new Map<number, number>();
+    for (let entry = rowsOn.ptr[row]; entry < rowsOn.ptr[row + 1]; entry++) {
+      merged.set(rowsOn.cols[entry], (merged.get(rowsOn.cols[entry]) ?? 0) + rowsOn.vals[entry]);
+    }
+    for (let entry = rowsOff.ptr[row]; entry < rowsOff.ptr[row + 1]; entry++) {
+      const column = rowsOff.cols[entry];
+      const value = rowsOff.vals[entry];
+      assert.ok(Math.abs((merged.get(column) ?? 0) - value) < 1e-9, 'phase on keeps every legacy feature');
+      assert.ok(Math.abs((merged.get(column + LAYOUT.baseF) ?? 0) - value * z) < 1e-6, 'and mirrors it as value × phase');
+    }
+  }
+}
+{
+  // The motif snapshots land in their own groups: after-move bits in motifA, end-of-PV bits in motifB.
+  const valueOf = (rows: ReturnType<typeof buildRows>, row: number, column: number) => {
+    for (let entry = rows.ptr[row]; entry < rows.ptr[row + 1]; entry++) if (rows.cols[entry] === column) return rows.vals[entry];
+    return 0;
+  };
+  assert.equal(valueOf(rowsOff, 0, LAYOUT.offA), 0);
+  assert.equal(valueOf(rowsOff, 1, LAYOUT.offA), 1, 'bit 0 is on right after the move');
+  assert.equal(valueOf(rowsOff, 1, LAYOUT.offA + 1), 0);
+  assert.equal(valueOf(rowsOff, 1, LAYOUT.offB), 1);
+  assert.equal(valueOf(rowsOff, 1, LAYOUT.offB + 1), 1, 'two motifs at the end of the PV');
+
+  const mateCands = [cand('a1a2', 2960, 1), cand('h1h8', 2930, 2), cand('b1b2', 50, 3)];
+  const progressRows = buildRows(root, mateCands, LAYOUT, { ...cfgOff, progress: true });
+  assert.equal(valueOf(progressRows, 0, LAYOUT.offProgress), 0, 'fastest mate carries no progress penalty');
+  assert.equal(valueOf(progressRows, 1, LAYOUT.offProgress), 1);
+  assert.equal(valueOf(progressRows, 2, LAYOUT.offProgress), 2);
+  assert.ok(!buildRows(root, mateCands, LAYOUT, cfgOff).cols.includes(LAYOUT.offProgress), 'progress off: column not emitted');
+
+  const offListRows = buildRows(root, [cand('a1a2', 50, 0), cand('h1h8', 40, 2)], LAYOUT, cfgOff);
+  assert.equal(valueOf(offListRows, 0, LAYOUT.offOutMpv), 1, 'rank 0 carries the out-of-MultiPV flag');
+  assert.equal(valueOf(offListRows, 1, LAYOUT.offOutMpv), 0);
+
+  // Trajectory: a listed depth records rank + loss; a depth with no data reads as "not listed" (loss 4).
+  const shCand = cand('a1a2', 50, 1, 0, 0, { sh: [1, 0, 3, 20] });
+  const trajRows = buildRows(root, [shCand, cand('h1h8', 40, 2)], LAYOUT, { ...cfgOff, traj: true });
+  const traj = LAYOUT.offSf + 16; // the trajectory block starts right after the 16 base SF columns
+  assert.equal(valueOf(trajRows, 0, traj + 0), 1, 'top-1 at depth 1');
+  assert.equal(valueOf(trajRows, 0, traj + 3 + 1), 1, 'top-3 at depth 2');
+  assert.ok(Math.abs(valueOf(trajRows, 0, traj + 3 + 2) - 0.2) < 1e-9, 'loss at depth 2 is 20 cp / 100');
+  assert.equal(valueOf(trajRows, 0, traj + 6 + 2), 4, 'depth 3 has no data -> "not listed" loss 4');
+  assert.equal(valueOf(trajRows, 1, traj + 2), 4, 'a candidate without trajectory data is "not listed" too');
+}
+
+// ---- blindness: hidden motifs, shrinkage, rate combination, context ------------------------------
+assert.deepEqual(hiddenMotifIndices({ bitsA: 0b0001, bitsB: 0b0011 }, 4), [1], 'hidden = on in B, off in A');
+assert.deepEqual(hiddenMotifIndices({ bitsA: 0b0011, bitsB: 0b0011 }, 4), [], 'no hidden motif when the bits agree');
+assert.deepEqual(hiddenMotifIndices({ bitsA: 0, bitsB: 0 }, 4), []);
+assert.ok(Math.abs(shrinkRate(0, 0, 0.2) - 0.2) < 1e-12, 'zero trials shrink fully to the global rate');
+assert.ok(Math.abs(shrinkRate(1, 1, 0.1) - 3 / 21) < 1e-12, 'one trial out of one is pulled toward global');
+assert.ok(shrinkRate(1, 1, 0.1) < 0.5, 'shrinkage tames a 100% raw rate');
+assert.ok(Math.abs(shrinkRate(900, 1000, 0.1) - 0.9) < 0.02, 'large samples stay close to the raw rate');
+
+const missSource = { missRates: [0.1, 0.4, 0.05, 0.2], missGlobal: 0.05, useMotifs: true };
+assert.equal(missRateFor([0], missSource, 'max'), 0.1);
+assert.equal(missRateFor([0, 1], missSource, 'max'), 0.4, 'max mode takes the largest hidden rate');
+assert.ok(Math.abs(missRateFor([0, 1], missSource, 'noisyOr') - (1 - 0.9 * 0.6)) < 1e-12);
+assert.equal(missRateFor([], missSource, 'max'), 0.05, 'no hidden motif falls back to the global rate');
+assert.equal(missRateFor([0], { ...missSource, useMotifs: false }, 'max'), 0.05);
+const kctx = { nClose: 1, bestCp: 0 };
+assert.equal(effectiveMissRate(0.4, kctx, 0), 0, 'blunderLevel 0 never misses');
+assert.equal(keepProbability(0.01, 0.001, kctx, 1, true), 1, 'calibrated keep: the model already avoids it more');
+assert.ok(Math.abs(keepProbability(0.01, 0.1, kctx, 1, true) - 0.1) < 1e-12, 'calibrated keep = play rate / model prob');
+assert.ok(Math.abs(keepProbability(0.01, 0.1, kctx, 1, false) - 0.01) < 1e-12, 'literal keep = the scaled rate itself');
+assert.equal(keepProbability(0.4, 0.01, kctx, 0, true), 0);
+const calmMultiplier = contextMultiplier({ nClose: 1, bestCp: 0, clock: 120 });
+const rushedMultiplier = contextMultiplier({ nClose: 8, bestCp: 600, clock: 3 });
+assert.ok(rushedMultiplier > calmMultiplier && rushedMultiplier <= 2 && calmMultiplier >= 0.5);
+
+{
+  const missSample = (heroIdx: number, gameId: string): V2Analyzed => sample({
+    gameId, heroIdx, cands: [cand('good', 100, 1), cand('bad', -500, 2, 0, 1)],
+  });
+  const fit = fitMissRates([missSample(1, 'g1'), missSample(0, 'g1'), missSample(0, 'g2'), missSample(0, 'g2')], { floor: 20, nMotifs: 2 });
+  assert.equal(fit.missRates.length, 2);
+  assert.ok(Math.abs(fit.missGlobal - 0.25) < 1e-12, 'global rate = bad-candidate plays / bad-candidate trials');
+  assert.ok(Math.abs(fit.missRates[0] - (1 + 20 * 0.25) / 24) < 1e-12, 'motif rate is shrunk toward global');
+  assert.deepEqual(fit.missCounts[0], [4, 1]);
+}
+
+// ---- the gate -----------------------------------------------------------------------------------
+const gateCands = [cand('a1a2', 100, 1), cand('b1b2', 95, 2), cand('c1c2', 40, 3), cand('d1d2', -200, 4), cand('e1e2', -900, 5)];
+const gateCfg = { floor: 20, leak: 0, blunderLevel: 0, missMode: 'max' as const };
+const gated = applyGate(gateCands, gateCfg, {}, {}, mulberry32(1));
+assert.ok(gated.kept.includes(0), 'floor=20 keeps the best candidate');
+assert.ok(gated.kept.includes(1), 'a candidate inside the floor survives');
+assert.ok(!gated.kept.includes(3) && !gated.kept.includes(4), 'candidates past the floor are removed');
+assert.ok(gated.removed.every((decision) => decision.reason === 'floor'), 'blunderLevel 0 labels removals "floor"');
+assert.equal(applyGate([cand('x', 0, 1), cand('y', -3000, 2)], { ...gateCfg, floor: 0 }, {}, {}, mulberry32(2)).kept.length, 1, 'a pathological floor still keeps the best move');
+assert.equal(applyGate(gateCands, { ...gateCfg, leak: 1 }, {}, {}, mulberry32(3)).kept.length, gateCands.length, 'leak=1 lets every bad candidate through');
+{
+  // Discovered extras are cheap heuristic additions: they may only be played when the engine agrees.
+  const discovered = applyGate(
+    [cand('a1a2', 100, 1), cand('z9z9', -500, 0, 0, 0, { discovered: true })],
+    { floor: 20, leak: 1, blunderLevel: 2, missMode: 'max' }, { missGlobal: 1, useMotifs: false }, {}, mulberry32(4),
+  );
+  assert.equal(discovered.kept.length, 1);
+  assert.equal(discovered.removed[0].reason, 'floor');
+}
+assert.equal(resolveGateConfig({}, undefined), null, 'no options and no calibration -> no gate');
+assert.equal(resolveGateConfig({ floor: 20 }, undefined)?.floor, 20);
+assert.equal(resolveGateConfig({}, { ...DEFAULT_V2_CALIBRATION, floor: 7, leak: 0.25 })?.leak, 0.25, 'a calibrated model opts the gate in');
+
+// ---- sampling and the seeded simulation ----------------------------------------------------------
+assert.equal(sampleIndex([0.2, 0.7, 0.1], 0.01), 1, 'temperature 0 is argmax');
+assert.equal(sampleIndex([0.2, 0.5, 0.3], 1.2, mulberry32(9)), sampleIndex([0.2, 0.5, 0.3], 1.2, mulberry32(9)));
+assert.ok(Math.abs(normalizeSubset([0.2, 0.5, 0.3], [0, 2])[0] - 0.4) < 1e-12);
+assert.deepEqual(normalizeSubset([0, 0], [0, 1]), [0.5, 0.5], 'an all-zero pool becomes uniform rather than NaN');
+assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slider lands near the artifact 1.2');
+
+{
+  const positions: SimPosition[] = [
+    { cands: gateCands, probs: [0.1, 0.1, 0.1, 0.35, 0.35], loss: lossesFor(gateCands), clock: 8 },
+    { cands: gateCands, probs: [0.1, 0.1, 0.1, 0.35, 0.35], loss: lossesFor(gateCands), clock: 100 },
+  ];
+  const seeds = [11, 22, 33];
+  const runA = simulateMoves(positions, { temperature: 1.2, seeds, gate: gateCfg, miss: {} });
+  const runB = simulateMoves(positions, { temperature: 1.2, seeds, gate: gateCfg, miss: {} });
+  assert.deepEqual(runA, runB, 'a fixed-seed gated simulation is bit-for-bit reproducible');
+  assert.ok(runA.flat.every((loss) => loss <= 20 + 1e-9), 'floor 20 removes every >20-loss draw');
+  const ungated = simulateMoves(positions, { temperature: 1.2, seeds, gate: null });
+  assert.ok(Math.max(...ungated.flat) > 20, 'the ungated sampler really does reach the tail the gate bounds');
+}
+
+// ---- severity tables and their distance ----------------------------------------------------------
+{
+  const hero = severity([0, 1, 2, 30, 60]);
+  assert.equal(hero.n, 5);
+  assert.ok(Math.abs(hero.over[20] - 0.4) < 1e-12);
+  assert.ok(Math.abs(hero.hist['0–5'] - 0.6) < 1e-12);
+  assert.equal(histDistance(hero, hero), 0);
+  assert.ok(histDistance(hero, severity([0, 0, 0, 0, 0])) > 1, 'a blunder-free bot is far from a human one');
+}
+
+// ---- training view vs honest view (no oracle leakage) --------------------------------------------
+{
+  const offList = sample({
+    id: 'off', uci: 'x1x2', heroIdx: 1, cands: [cand('a1a2', 50, 1), cand('x1x2', -100, 0)], heroLine: cand('x1x2', -100, 0),
+  });
+  const trained = withHeroLine(offList);
+  assert.equal(trained.heroIdx, 1, 'the separately analysed move is found in the list');
+  const honest = liveCandidateView(offList);
+  assert.equal(honest.cands.length, 1, 'the oracle-only rank-0 line is dropped');
+  assert.equal(honest.heroIdx, -1, 'and the player move is then out of reach');
+  assert.ok(honest.heroLine, 'the dropped line is still available for reporting');
+  assert.equal(liveCandidateView(trained).heroIdx, -1);
+
+  const oracleSet = buildDataset([offList], LAYOUT, cfgOff, true);
+  const honestSet = buildDataset([offList], LAYOUT, cfgOff, false);
+  assert.equal(oracleSet.heroIdx[0], 1);
+  assert.equal(honestSet.heroIdx[0], -1, 'honest evaluation cannot see the answer');
+  assert.equal(oracleSet.gameHash[0], honestSet.gameHash[0], 'both views hash the same game');
+}
+
+// ---- legacy weight vectors still score identically ------------------------------------------------
+{
+  const legacyWeights = new Array<number>(LAYOUT.baseF).fill(0);
+  legacyWeights[0] = 0.7;
+  legacyWeights[1] = -1.5;
+  const paddedWeights = [...legacyWeights, ...new Array<number>(LAYOUT.F - LAYOUT.baseF).fill(0)];
+  const legacyModel = { version: 1 as const, cfg: cfgOff, w: legacyWeights, lam: DEFAULT_LAM, nTrain: 0, names: [] };
+  const paddedModel = { ...legacyModel, w: paddedWeights };
+  const legacyRank = rankCandidates(legacyModel, root, rowsCands, LAYOUT);
+  const paddedRank = rankCandidates(paddedModel, root, rowsCands, LAYOUT);
+  assert.deepEqual(legacyRank.probs, paddedRank.probs, 'a model without slope weights scores like the padded one');
+  assert.equal(legacyRank.best, 0, 'liking the top rank decides the position');
+}
+
+// ---- L2 strengths: the slope penalty is phase λ × the source group λ ------------------------------
+{
+  const lv = lambdaVector(LAYOUT, { sf: 0.5, move: 1, motif: 25, ctx: 2, phase: 4 });
+  assert.equal(lv[0], 0.5);
+  assert.equal(lv[LAYOUT.offMove], 1);
+  assert.equal(lv[LAYOUT.offA], 25);
+  assert.equal(lv[LAYOUT.offCtx], 2);
+  assert.equal(lv[LAYOUT.baseF + 0], 2, 'slope penalty = phase lambda × the source group lambda');
+  assert.equal(lv[LAYOUT.baseF + LAYOUT.offA], 100);
+  assert.equal(lv[LAYOUT.offProgress], 1, 'progress defaults to the move-type lambda');
+  assert.equal(lambdaVector(LAYOUT, { ...DEFAULT_LAM, progress: 3 })[LAYOUT.offProgress], 3);
+}
+
+// ---- what the model can actually learn: phase-dependent taste ------------------------------------
+{
+  const phaseCfg: V2FeatureConfig = { sf: true, traj: false, move: true, motifA: false, motifB: false, ctx: false, phase: true };
+  const phaseSample = (fen: string, heroIdx: number, id: string, quiet: [string, string], check: [string, string]): V2Analyzed =>
+    sample({
+      id, gameId: id, fen, heroIdx,
+      cands: [cand(quiet[0], 20, 1, 0, 0, { san: quiet[1] }), cand(check[0], 20, 2, 0, 0, { san: check[1] })],
+    });
+  const phaseSamples: V2Analyzed[] = [];
+  for (let index = 0; index < 150; index++) {
+    // The player loves checks with the heavy pieces on and avoids them once the board is bare.
+    phaseSamples.push(phaseSample(MID_FEN, 1, `m${index}`, ['a1a2', 'Ra2'], ['h1h8', 'Rh8+']));
+    phaseSamples.push(phaseSample(END_FEN, 0, `e${index}`, ['e2e3', 'Re3'], ['e2e5', 'Re5+']));
+  }
+  const phaseModel = fitModel(phaseSamples, LAYOUT, phaseCfg, { lam: { phase: 0.01 }, maxIter: 200 }).model;
+  const checkColumn = LAYOUT.offMove + 2;
+  const weightMid = phaseModel.w[checkColumn] + phaseValue(MID_FEN) * phaseModel.w[LAYOUT.baseF + checkColumn];
+  const weightEnd = phaseModel.w[checkColumn] + phaseValue(END_FEN) * phaseModel.w[LAYOUT.baseF + checkColumn];
+  assert.ok(weightMid > 0.5 && weightEnd < -0.5, `phase model learns "checks good in the middlegame, bad in the endgame" (mid ${weightMid.toFixed(2)}, end ${weightEnd.toFixed(2)})`);
+  const flatModel = fitModel(phaseSamples, LAYOUT, { ...phaseCfg, phase: false }, { maxIter: 200 }).model;
+  assert.equal(Math.sign(flatModel.w[checkColumn]), Math.sign(weightEnd), 'a flat model carries one check weight, so it mis-applies the endgame taste');
+  assert.ok(flatModel.w.slice(LAYOUT.baseF, LAYOUT.offProgress).every((value) => Math.abs(value) < 1e-9), 'phase off: slope weights stay at zero');
+}
+
+// ---- what the model can actually learn: a motif preference ---------------------------------------
+{
+  const motifCfg: V2FeatureConfig = { sf: false, traj: false, move: false, motifA: true, motifB: false, ctx: false };
+  const motif = 7;
+  const motifSamples: V2Analyzed[] = [];
+  for (let index = 0; index < 60; index++) {
+    motifSamples.push(sample({
+      id: `k${index}`, gameId: `k${index}`, heroIdx: 0,
+      cands: [cand('a1a2', 10, 1, 1 << motif), cand('h1h8', 10, 2, 0)],
+    }));
+  }
+  const motifModel = fitModel(motifSamples, LAYOUT, motifCfg, { lam: { motif: 1 } }).model;
+  assert.ok(motifModel.w[LAYOUT.offA + motif] > 0.5, 'the motif the player always picks gets a positive weight');
+  const tie = [cand('a1a2', 10, 1, 0), cand('h1h8', 10, 2, 1 << motif)];
+  assert.equal(rankCandidates(motifModel, root, tie, LAYOUT).best, 1, 'and it decides an otherwise equal position');
+  const avoided = fitModel(motifSamples.map((entry) => ({ ...entry, heroIdx: 1 })), LAYOUT, motifCfg, { lam: { motif: 1 } }).model;
+  assert.ok(avoided.w[LAYOUT.offA + motif] < -0.5, 'a motif the player always avoids gets a negative weight');
+}
+
+// ---- game-grouped folds, 3-fold λ tuning, and honest cross-validation ----------------------------
+{
+  const cvCfg: V2FeatureConfig = { sf: true, traj: false, move: true, motifA: true, motifB: false, ctx: false };
+  const cvSamples: V2Analyzed[] = [];
+  for (let game = 0; game < 6; game++) {
+    for (let move = 0; move < 4; move++) {
+      const heroIdx = rnd() < 0.5 ? 0 : 1;
+      cvSamples.push(sample({
+        id: `g${game}s${move}`, gameId: `g${game}`, heroIdx,
+        cands: [
+          cand('a1a2', 10, 1, rnd() < 0.5 ? 1 << 3 : 0, 0, { san: 'Ra2' }),
+          cand('h1h8', 5, 2, rnd() < 0.5 ? 1 << 3 : 0, 0, { san: 'Rh8+' }),
+        ],
+      }));
+    }
+  }
+  const dataset = buildDataset(cvSamples, LAYOUT, cvCfg, true);
+  const folds = foldsOf(dataset, 3);
+  assert.equal(folds.reduce((sum, fold) => sum + fold.length, 0), cvSamples.length, 'every sample lands in exactly one fold');
+  const gamesIn = (fold: number[]) => new Set(fold.map((index) => cvSamples[index].gameId));
+  for (let a = 0; a < folds.length; a++) {
+    for (let b = a + 1; b < folds.length; b++) {
+      const first = gamesIn(folds[a]);
+      const second = gamesIn(folds[b]);
+      assert.ok([...first].every((game) => !second.has(game)), 'a game never appears in two folds');
+    }
+  }
+  const subset = takeSamples(dataset, folds[0]);
+  assert.equal(subset.nS, folds[0].length);
+  const expectedRows = folds[0].reduce((sum, index) => sum + (dataset.sampleStart[index + 1] - dataset.sampleStart[index]), 0);
+  assert.equal(subset.rowPtr.length - 1, expectedRows, 'takeSamples repacks exactly the selected rows');
+
+  const tuned = fitModel(cvSamples, LAYOUT, cvCfg, { tuneMotif: [1, 25], folds: 3, maxIter: 40 });
+  assert.ok([1, 25].includes(tuned.lam.motif), 'the tuned lambda is one of the candidates');
+  assert.ok(Number.isFinite(tuned.cvNll ?? NaN), 'and its held-out NLL is reported');
+  const untuned = fitModel(cvSamples, LAYOUT, cvCfg, { maxIter: 40 });
+  assert.equal(untuned.cvNll, undefined, 'no tuning requested, no CV claimed');
+  const cv = crossValidate(cvSamples, LAYOUT, cvCfg, untuned.lam, 3);
+  assert.equal(cv.n, cvSamples.length);
+  assert.ok(cv.acc >= 0 && cv.acc <= 1 && Number.isFinite(cv.nll));
+  const honest = evaluateModel(buildDataset(cvSamples, LAYOUT, cvCfg, false), Float64Array.from(tuned.model.w));
+  assert.equal(honest.n, cvSamples.length);
+}
+
+// ---- the frozen model on a bot profile, and the play path ---------------------------------------
+{
+  // A toy training set: six games, four decisions each, three candidates.
+  const toySamples: V2Analyzed[] = [];
+  for (let game = 0; game < 6; game++) {
+    for (let move = 0; move < 4; move++) {
+      toySamples.push(sample({
+        id: `t${game}:${move}`, gameId: `t${game}`, heroIdx: move % 2, fen: MID_FEN,
+        cands: [
+          cand('a1a2', 20, 1, 0, 0, { san: 'Ra2' }),
+          cand('h1h8', 15, 2, 1 << 5, 0, { san: 'Rh8+' }),
+          cand('b1b2', 10, 3, 0, 0, { san: 'Rb2' }),
+        ],
+      }));
+    }
+  }
+  const model = await fitV2Model(toySamples, { depth: 8, multipv: 3, discover: 0, skipMoves: 0, randomness: 55 });
+  assert.equal(model.version, 1);
+  assert.equal(model.motifIds.length, 30);
+  assert.equal(model.w.length, LAYOUT.F);
+  assert.ok(model.report.gateSweep.length > 0, 'the gate sweep is reported');
+  assert.equal(model.missRates.length, 30);
+
+  const bot: BotProfile = {
+    id: 'v2-bot', name: 'Model bot', description: 'test',
+    createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
+    source: 'test', gamesAnalyzed: 0, samplesAnalyzed: 0, motifWeights: {}, motifStats: {}, bookId: null,
+    tuning: { ...DEFAULT_TUNING, policy: 'v2', modelFloor: 20, modelLeak: 0, modelBlunderLevel: 0, modelRepeatPenalty: 0 },
+    rating: 1500, games_played: 0, modelV2: model,
+  };
+
+  // The engine the policy sees: the best move, a near-equal second, and a piece-losing third.
+  const lines: ScoredLine[] = [
+    { uci: 'e2e4', rank: 0, whiteCp: 30, whiteMate: null, pv: ['e2e4'] },
+    { uci: 'd2d4', rank: 1, whiteCp: 25, whiteMate: null, pv: ['d2d4'] },
+    { uci: 'a2a3', rank: 2, whiteCp: -700, whiteMate: null, pv: ['a2a3'] },
+  ];
+  const fakeEngine = { searchScored: async () => ({ best: 'e2e4', lines, complete: true }) };
+
+  const first = await decideBotMove(new Chess(), bot, undefined, fakeEngine as never, 200, null, { deterministic: true });
+  assert.ok(first.model, 'the v2 policy explains its move');
+  assert.equal(first.tactical, undefined, 'v2 runs no tactical search');
+  assert.ok(first.model!.kept.includes(first.model!.chosenIndex), 'the move came from the gate-surviving pool');
+  assert.ok(first.model!.gate.removed >= 1, 'the gate removed the piece-losing move');
+  assert.ok(!first.model!.kept.includes(2), 'a2a3 (-40 win%) is unreachable at floor 20');
+  assert.match(first.model!.note, /model v2/);
+  assert.ok(uci(first.move).length >= 4);
+
+  const second = await decideBotMove(new Chess(), bot, undefined, fakeEngine as never, 200, null, { deterministic: true });
+  assert.equal(uci(second.move), uci(first.move), 'a deterministic v2 decision is reproducible');
+
+  // A failing engine must degrade to the legacy path, never to an illegal or missing move.
+  const brokenEngine = { searchScored: async () => { throw new Error('engine exploded'); } };
+  const fallback = await decideBotMove(new Chess(), bot, undefined, brokenEngine as never, 400, null, {});
+  assert.ok(fallback.move, 'a broken engine still produces a move through the legacy path');
+  assert.equal(fallback.model, undefined);
+
+  // ---- persistence -----------------------------------------------------------------------------
+  const saved = normalizeBot(bot);
+  assert.equal(saved.tuning.policy, 'v2');
+  assert.ok(saved.modelV2, 'a valid model survives a round-trip');
+  assert.equal(saved.modelV2!.w.length, LAYOUT.F);
+  assert.equal(saved.tuning.modelFloor, 20);
+
+  const truncated = normalizeBot({ ...bot, modelV2: { ...model, w: model.w.slice(0, 10) } as V2Model });
+  assert.equal(truncated.modelV2, undefined, 'a weight vector of the wrong length is rejected');
+  assert.equal(truncated.tuning.policy, undefined, 'and the bot falls back to the legacy policy');
+
+  const unset = normalizeBot({ ...bot, tuning: { ...bot.tuning, policy: undefined } });
+  assert.equal(unset.tuning.policy, undefined);
+  assert.equal(unset.tuning.modelFloor, undefined, 'legacy bots carry no v2 sliders');
+}
+
+console.log(`model v2 · layout F=${LAYOUT.F} (${LAYOUT.baseF} base + ${LAYOUT.offProgress - LAYOUT.baseF} slopes) · all checks passed`);
+

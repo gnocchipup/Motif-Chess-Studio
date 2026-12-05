@@ -14,6 +14,21 @@ src/
     materialEngine.ts     # option B: material-only 0x88 port (Chess-Analysis-Lite), width caps + async yields
     materialGate.ts       # option B: parity gate, attack/defense thresholds, SF exemption, band hand-off
     selection.ts          # band assignment + two-stage sampler (pure, injectable RNG)
+    modelV2/              # the v2 policy (ported BinProp move model); see the v2 section below
+      layout.ts           # 264-column feature layout for the 30 motifs, phase axis, mate distance
+      features.ts         # sparse rows + packed dataset (training view vs honest view)
+      motifBits.ts        # the two motif snapshots (after move / end of PV) over our 30 predicates
+      model.ts            # bounded L-BFGS, conditional-logit objective, fit + CV + honest eval
+      blindness.ts        # hidden-motif miss rates, context multiplier, calibrated keep probability
+      calibration.ts      # win%-loss, severity tables, histogram distance to the player
+      gate.ts             # the realism gate (floor, leak, blindness, discovered moves)
+      sampling.ts         # temperature draw + slider mapping
+      simulate.ts         # seeded simulation shared by the gate sweep and tests
+      trajectory.ts       # "how obvious was this move" history, shared by both engine adapters
+      pipeline.ts         # one position -> candidates (MultiPV + discovered + hero), with motifs
+      fit.ts              # sampling, game-grouped split, model build, gate sweep, the report
+      persisted.ts        # the frozen V2Model + validation on load
+      play.ts             # the play policy: pass -> probs -> gate -> draw
     playerQuality.ts      # Lichess win% bands, rank-loss curve, band mixture (pure)
     qualityAssess.ts      # assessment pass: scored MultiPV per sampled position (analysis worker only)
     winPercent.ts         # the one Lichess win% / accuracy / classification definition
@@ -36,7 +51,11 @@ memory-bank/              # this documentation
 
 **Bot move** (`decideBotMove`, `src/lib/bot.ts`)
 1. Polyglot book lookup → instant book move, no search.
-2. Stockfish MultiPV pass (`searchScored`, depth ≥ 12, bounded by `sfBudget`): rank order **and** scores.
+2. **Policy dispatch.** If `tuning.policy === 'v2'` and a validated `modelV2` is on the profile, the whole decision
+   goes through `decideV2Move` (`src/lib/modelV2/play.ts`): one ranked pass → model probabilities → realism gate →
+   temperature draw. That path runs **no tactical search**. A thrown pass, a missing engine or a corrupt model falls
+   through to step 3 instead of producing no move; `BotDecision.model` carries the v2 note for the move list.
+3. Stockfish MultiPV pass (`searchScored`, depth ≥ 12, bounded by `sfBudget`): rank order **and** scores.
    The candidate filter trims the tail but keeps at least six survivors plus the two worst-ranked moves;
    candidates the engine measured as costing more than `blunderReach` are dropped from the search pool
    (the tail slots first) while at least two remain, so the tactical budget goes to playable moves.
@@ -111,6 +130,40 @@ memory-bank/              # this documentation
   answers in 2.7 s (11/12 on that sharp position). Under the old 12 s constant the middlegame stopped at
   11 and full width at 9 — that is why the ceiling is now the ply. Full width is still not a 12-ply
   promise; breadth below 100 is what makes the horizon reliable.
+
+**The v2 policy — `src/lib/modelV2/`** (ported from the BinProp move-modelling project)
+- **Layout.** 134 base columns for our 30 motifs (`49` SF + trajectory, `19` move-type, `30` after-move motifs,
+  `30` end-of-PV motifs, `6` clock context), plus one phase slope for each of the 128 non-context columns, the
+  mate-progress column and the out-of-MultiPV flag → **F = 264**. Motif order is frozen with the model (`motifIds`), so
+  a reordered catalogue cannot silently corrupt an old weight vector. `phaseValue` uses BinProp's **4/2/1** non-pawn
+  scale — *not* `tacticalGeometry.MATERIAL` (which is pawn-valued), or every position would sit somewhere else on the
+  slope than in training.
+- **Units.** Every cp inside the folder is **mover-POV**, with mates saturated to `±(3000 − 10n)` so `mateDistance` can
+  read them. `engine.ts` and `gameAnalysis.ts` convert at their own boundary (White-POV → mover-POV, `±10000` mates →
+  `±3000`), and `lossOf` reuses the app's one Lichess curve, so a gate floor in win% means the same thing everywhere.
+- **Objective.** `softmax(w · x)` per position, L2 with per-group strengths (`sf 0.5`, `move 1`, `motif 25`, `ctx 2`,
+  slopes `4×` their source group), fitted by bounded L-BFGS with projected gradients. `modelBounds` forbids a positive
+  weight on eval loss, shallow-depth loss or mate progress and pins the out-of-MPV weight to `−0.8` when the dataset has
+  no negative rank-0 moves — that pin is what stops an oracle hero line from teaching the model its own identity.
+- **Training view vs honest view.** `withHeroLine` appends the player's separately priced move (rank 0) for fitting and
+  blindness; `liveCandidateView` drops oracle-only lines for evaluation and play. `foldsOf` and `splitByGame` group by
+  `hashStr(gameId)`, so no fold or holdout can contain a game it trained on.
+- **The gate.** Bad candidate = win% loss above `floor`. It survives with probability `leak`, or through motif
+  **blindness**: motifs that are off right after the move but on at the end of the PV are "hidden", and the fitted
+  per-motif miss rate (pseudo-count 20 shrunk to the global rate) says how often this player fails to see them. Context
+  multipliers (< 5 s clock ×1.5, more near-equal moves, decided positions) and `blunderLevel` scale that rate; with
+  `missCalibrated` the keep probability becomes `rate / modelProb` so the model's own avoidance is not discounted twice.
+  Invariants: the best candidate is never removed, and a `discovered` candidate may never leak or blind-pass.
+- **Gate tuning is measured, not dialled.** `tuneGateOnHoldout` sweeps `floor × leak` (no blindness) over the held-out
+  positions with 5 seeds, picks the minimum histogram distance to the player's severity table, then fits the miss rates
+  at that floor and sweeps `blunderLevel`; `report.gateBeatsUngated` states honestly whether the gate beat the ungated
+  model. `report.evaluationSet` says `'train'` when too few games existed to hold any out.
+- **Play.** `decideV2Move` = one ranked pass (`createPlayAnalyser` keeps a running budget: main pass 60 %, discovery
+  35 %, follow-ups the rest) → `rankCandidates` → repetition prior → `applyGate` → `sampleIndex` at
+  `T = 0.5 + 1.5·randomness/100`. Note format: `model v2 · 31% · SF #2 · gate 20 (−3, 1 missed) · −18% win`.
+- **Persistence.** `normalizeV2Model` rejects anything it cannot trust (wrong vector length for its motif list,
+  non-finite weights, out-of-range gate) and `normalizeBot` then drops `policy`, so a damaged model degrades to the
+  original pipeline instead of playing garbage.
 
 **Profiling population** (`src/lib/pgn.ts`): a `SampleSelector` (`player` / `all` / `winner` /
 `loser`) is the single source of truth for which moves a profile learns from. `sampleColours(headers,

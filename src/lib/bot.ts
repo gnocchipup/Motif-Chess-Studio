@@ -1,5 +1,6 @@
 import { Chess, type Move } from 'chess.js';
 import type { BrowserEngine } from './engine';
+import { decideV2Move, type V2Decision } from './modelV2/play';
 import { bookMove } from './polyglot';
 import { blunderReach } from './selection';
 import { measuredLossLookup, type TacticalSearchResult } from './tactics';
@@ -8,11 +9,29 @@ import { DEFAULT_TUNING, type BookRecord, type BotProfile } from './types';
 
 export const uci = (move: Pick<Move, 'from' | 'to' | 'promotion'>) => `${move.from}${move.to}${move.promotion || ''}`;
 
+/**
+ * FEN keys (first four fields) of every position the game has passed through, taken from chess.js' own move
+ * history so a game that started from a custom FEN is still described correctly. Used by the v2 repetition
+ * prior, which is the only memory the model has across moves.
+ */
+function positionKeys(board: Chess): string[] {
+  const moves = board.history({ verbose: true });
+  const fens: string[] = [];
+  if (moves.length) fens.push(moves[0].before);
+  for (const move of moves) fens.push(move.after);
+  return fens.map((fen) => fen.split(' ').slice(0, 4).join(' '));
+}
+
 export type BotDecision = {
   move: Move;
   source: 'book' | 'motif';
   engineOk: boolean;
   tactical?: TacticalSearchResult;
+  /**
+   * Set when the BinProp v2 policy chose the move. That path runs no tactical search by design, so a caller
+   * that wants to explain a move must read `model.note` when `tactical` is absent.
+   */
+  model?: V2Decision;
 };
 
 export type DecideOptions = {
@@ -74,8 +93,10 @@ async function rankWithin(engine: BrowserEngine, fen: string, depth: number, cou
 /**
  * The bot's full decision pipeline:
  * 1. Polyglot opening book lookup (instant if in book).
- * 2. Optional Stockfish MultiPV rank-order pass + candidate filter.
- * 3. Selective Tactical Search Layer (minimax variation trees, opponent responses,
+ * 2. **BinProp v2 policy** (when `tuning.policy === 'v2'`): one ranked engine pass → learned probabilities →
+ *    realism gate → temperature draw. No tactical search runs on that path; a failure falls through to 3.
+ * 3. Optional Stockfish MultiPV rank-order pass + candidate filter.
+ * 4. Selective Tactical Search Layer (minimax variation trees, opponent responses,
  *    quiescence search, pre-commit tactical safety checks, and BinProp motif selection).
  */
 export async function decideBotMove(
@@ -99,6 +120,36 @@ export async function decideBotMove(
 
   const remaining = options.remainingClockMs ?? Infinity;
   const total = Math.max(0, Math.min(Number.isFinite(searchMs) ? searchMs : 0, remaining - 35));
+
+  // BinProp v2: the model *is* the policy. There is no tactical search on this path, so the whole move
+  // budget goes into the ranked engine pass. Any failure (no engine, a cancelled worker, a malformed
+  // model) falls through to the legacy path below instead of producing no move.
+  if (bot.tuning.policy === 'v2' && bot.modelV2 && engine) {
+    try {
+      const model = await decideV2Move({
+        fen: board.fen(),
+        color: board.turn(),
+        model: bot.modelV2,
+        engine,
+        budgetMs: Math.max(150, total),
+        remainingClockMs: options.remainingClockMs,
+        positions: positionKeys(board),
+        randomness: bot.tuning.randomness,
+        leakPercent: bot.tuning.modelLeak,
+        blunderLevelPercent: bot.tuning.modelBlunderLevel,
+        repeatPenaltyPercent: bot.tuning.modelRepeatPenalty,
+        floor: bot.tuning.modelFloor,
+        deterministic: options.deterministic,
+        shouldAbort: options.shouldAbort,
+        onActivity: options.onActivity,
+      });
+      const chosen = legal.find((move) => uci(move) === model.uci);
+      if (chosen) return { move: chosen, source: 'motif', engineOk: true, model };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Search cancelled.') throw error;
+      // Engine unavailable or the pass failed: play the legacy way rather than not at all.
+    }
+  }
   const deep = (bot.tuning.tacticalDepth ?? DEFAULT_TUNING.tacticalDepth) >= 6;
   // The pass is scored now, so it is worth more than a rank list and gets a bigger slice of the clock.
   // Its depth floor is 12: below that the cp values are too noisy to grade a move against.

@@ -1,0 +1,124 @@
+/**
+ * The realism gate: what stops a model of "the average move" from being a model of "always the average".
+ *
+ * A candidate whose win% loss exceeds `floor` is *bad*. Bad candidates are removed unless the player's own
+ * fitted sloppiness keeps them: a fixed `leak` probability, or a motif-blindness miss (the refutation was
+ * hidden in the PV, and this player does not calculate it). The gate is what turns a distribution over moves
+ * into a distribution over *move quality* — the thing the artifact's tournament measured.
+ *
+ * Two invariants matter and are asserted by tests: the best candidate (loss 0) is never removed, and a
+ * live-discovered candidate (a cheap heuristic addition to the pool) can never leak or blind-pass — it is
+ * only playable when the engine itself says it is within the floor.
+ */
+import { hiddenMotifIndices, keepProbability, missRateFor, type MissSource } from './blindness';
+import { lossesFor } from './calibration';
+import type { MissMode, V2Calibration, V2Cand } from './types';
+
+export type GateConfig = {
+  /** Win% points (0..100). */
+  floor: number;
+  /** 0..1 chance a below-floor candidate is played anyway. */
+  leak: number;
+  /** 0..2 multiplier on the fitted miss rates; 0 disables blindness entirely. */
+  blunderLevel: number;
+  missMode: MissMode;
+};
+
+export type GateDecision = {
+  index: number;
+  loss: number;
+  reason: 'floor' | 'noticed' | 'leak' | 'blind';
+  hidden: number[];
+  missRate: number;
+  survived: boolean;
+};
+
+export type GateResult = {
+  kept: number[];
+  removed: GateDecision[];
+  missed: GateDecision[];
+  bad: GateDecision[];
+};
+
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
+/** Resolve the gate parameters, preferring explicit options over the model's frozen calibration. */
+export function resolveGateConfig(
+  options: { floor?: number; leak?: number; blunderLevel?: number; missMode?: MissMode },
+  calibration?: V2Calibration,
+): GateConfig | null {
+  if (options.floor === undefined && options.leak === undefined && options.blunderLevel === undefined && !calibration) return null;
+  // Units are the gate's own: floor in win% points, leak in 0..1, blunderLevel in 0..2. The bot converts its
+  // 0..100 sliders before calling this, so a stored profile and a live slider can never disagree about them.
+  return {
+    floor: options.floor ?? calibration?.floor ?? 20,
+    leak: clamp01(options.leak ?? calibration?.leak ?? 0),
+    blunderLevel: Math.min(2, Math.max(0, options.blunderLevel ?? calibration?.blunderLevel ?? 0)),
+    missMode: options.missMode ?? calibration?.missMode ?? 'max',
+  };
+}
+
+/**
+ * Apply the gate to one position's candidate list.
+ *
+ * `rnd` is called a fixed number of times per bad candidate (one for the leak, one for the miss), so two
+ * gate configurations compared on the same seed stay comparable.
+ */
+export function applyGate(
+  cands: V2Cand[],
+  cfg: GateConfig,
+  miss: MissSource,
+  ctx: { clock?: number },
+  rnd: () => number,
+): GateResult {
+  if (!cands.length) return { kept: [], removed: [], missed: [], bad: [] };
+  const losses = lossesFor(cands);
+  const nClose = losses.filter((loss) => loss <= 10).length;
+  const bestCp = cands[0]?.cp ?? 0;
+  const nMotifs = miss.missRates?.length ?? 0;
+  const kept: number[] = [];
+  const removed: GateDecision[] = [];
+  const missed: GateDecision[] = [];
+  const bad: GateDecision[] = [];
+  for (let index = 0; index < cands.length; index++) {
+    if (losses[index] <= cfg.floor) {
+      kept.push(index);
+      continue;
+    }
+    const hidden = nMotifs ? hiddenMotifIndices(cands[index], nMotifs) : [];
+    const base = missRateFor(hidden, miss, cfg.missMode);
+    const effective = keepProbability(
+      base, miss.modelProbs?.[index] ?? 0, { clock: ctx.clock, nClose, bestCp }, cfg.blunderLevel, miss.calibrated === true,
+    );
+    // Fixed number of uniforms per bad candidate, so gate configurations are comparable on one seed.
+    const leakDraw = rnd();
+    const missDraw = rnd();
+    let survived = false;
+    let reason: GateDecision['reason'] = cfg.blunderLevel > 0 ? 'noticed' : 'floor';
+    const discovered = cands[index].discovered === true;
+    if (discovered) reason = 'floor';
+    if (!discovered && cfg.leak > 0 && leakDraw < cfg.leak) {
+      survived = true;
+      reason = 'leak';
+    } else if (!discovered && effective > 0 && missDraw < effective) {
+      survived = true;
+      reason = 'blind';
+    }
+    const decision: GateDecision = { index, loss: losses[index], reason, hidden, missRate: effective, survived };
+    bad.push(decision);
+    if (survived) {
+      kept.push(index);
+      missed.push(decision);
+    } else {
+      removed.push(decision);
+    }
+  }
+  // Invariant: the best move always survives — the bot must always have something to play.
+  if (!kept.length) {
+    let best = 0;
+    for (let index = 1; index < cands.length; index++) if (losses[index] < losses[best]) best = index;
+    kept.push(best);
+  }
+  kept.sort((a, b) => a - b);
+  return { kept, removed, missed, bad };
+}

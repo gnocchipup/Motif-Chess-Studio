@@ -7,6 +7,7 @@ import {
   Info, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
   FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, X, Zap,
 } from 'lucide-react';
+import BuilderV2 from './components/BuilderV2';
 import ChessBoard from './components/ChessBoard';
 import GameCharts from './components/GameCharts';
 import PuzzleCheck from './components/PuzzleCheck';
@@ -71,6 +72,7 @@ const NAV: { id: View; label: string; icon: typeof Swords }[] = [
   { id: 'tournament', label: 'Tournament', icon: Trophy },
   { id: 'library', label: 'Bot library', icon: Library },
   { id: 'builder', label: 'Bot builder', icon: SlidersHorizontal },
+  { id: 'builder2', label: 'Bot builder v2', icon: Sparkles },
   { id: 'books', label: 'Opening books', icon: BookOpen },
   { id: 'storage', label: 'Data & storage', icon: HardDrive },
 ];
@@ -699,7 +701,7 @@ export default function App() {
         });
         if (!decision.engineOk && !cancelled) showNotice('Engine unavailable. Playing via selective tactical search and motifs.', true);
         chosen = decision.move;
-        tacticalNote = decision.tactical?.summaryNote;
+        tacticalNote = decision.tactical?.summaryNote ?? decision.model?.note;
       } catch { return; }
       if (cancelled || token !== gameTokenRef.current || stateRef.current !== 'playing' || board.fen() !== fen) return;
       setThinking('Choosing a plan');
@@ -1714,6 +1716,24 @@ export default function App() {
               </motion.div>
             )}
 
+            {view === 'builder2' && (
+              <motion.div key="builder2" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+                <BuilderV2
+                  bots={bots}
+                  books={books}
+                  engineReady={engineStatus === 'ready'}
+                  notify={showNotice}
+                  onBusy={(busy) => setBuilderBusy(busy ? 'Model v2' : '')}
+                  onWorkspaceChanged={(bot, book) => {
+                    setBots((current) => [...current.filter((item) => item.id !== bot.id), bot]);
+                    if (book) setBooks((current) => [...current.filter((item) => item.id !== book.id), book]);
+                    setSelectedBotId(bot.id);
+                  }}
+                  onPlay={(botId) => { setSelectedBotId(botId); setView('play'); }}
+                  onOpenLibrary={() => setView('library')}
+                />
+              </motion.div>
+            )}
             {view === 'builder' && (
               <motion.div key="builder" className="view-content builder-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
                 <Header eyebrow={builderMode === 'edit' ? '05 / PERSONALITY LAB · EDITING' : '05 / PERSONALITY LAB · NEW'} title={builderMode === 'edit' ? <>Editing <em>{draft?.name || 'this bot'}.</em></> : <>Build a player, <em>not a preset.</em></>} description="Give your bot a playing history, an opening repertoire, and its own sense of time." action={<button type="button" className="outline-button" onClick={startNewBot}><Plus size={16} /> New personality</button>} />

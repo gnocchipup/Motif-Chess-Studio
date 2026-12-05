@@ -17,6 +17,7 @@ named, checkable chess motifs, with human pacing and human weaknesses.
 | "Be like me, but better" is not expressible | The measured mix is tilted toward the better bands by *Play better than them*, so the bot keeps the player's style while making fewer errors |
 | Testing a bot needs a GUI | Calibration replays real positions (player vs Stockfish d12 vs bot) and reports agreement, hangs and concrete slider suggestions |
 | Opening prep is separate from play | Polyglot `.bin` books are generated in-app and attached per bot |
+| Motifs alone cannot say "how often" | Bot builder v2 fits a **learned distribution over Stockfish's ranked moves** (binprop-chess-move-modeling) that reproduces the player's *rate* of good and bad moves, with a realism gate measured against their own severity table |
 
 ## How it should feel
 

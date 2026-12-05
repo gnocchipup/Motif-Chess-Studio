@@ -1,4 +1,4 @@
-type StoredLine = { depth: number; move: string; cp?: number; mate?: number | null };
+type StoredLine = { depth: number; move: string; cp?: number; mate?: number | null; pv?: string[] };
 
 type SearchRequest = {
   resolve: (moves: string[]) => void;
@@ -11,6 +11,11 @@ type SearchRequest = {
   wantScores: boolean;
   /** Side to move in the searched position, used to flip UCI scores to White's point of view. */
   turn: 'w' | 'b';
+  /** Read the whole principal variation (not just its first move). */
+  wantPv?: boolean;
+  /** Depths whose MultiPV lists are recorded for the "how obvious was this move" trajectory. */
+  trajDepths?: number[];
+  traj?: DepthHistory;
 };
 
 const turnOf = (fen: string): 'w' | 'b' => (fen.trim().split(/\s+/)[1] === 'b' ? 'b' : 'w');
@@ -18,8 +23,19 @@ const turnOf = (fen: string): 'w' | 'b' => (fen.trim().split(/\s+/)[1] === 'b' ?
 /**
  * One MultiPV line with its engine score. `whiteCp`/`whiteMate` are already converted from the engine's
  * side-to-move convention to White's point of view, so callers never deal with the sign.
+ *
+ * `pv` is the line itself and `sh` is its trajectory (`[rank@d1, loss@d1, …]`), both filled only when the
+ * caller asked for them — the BinProp v2 policy needs the PV to evaluate motifs at its end, and the
+ * trajectory to describe how obvious a move was at shallow depths.
  */
-export type ScoredLine = { uci: string; rank: number; whiteCp: number; whiteMate: number | null };
+export type ScoredLine = {
+  uci: string;
+  rank: number;
+  whiteCp: number;
+  whiteMate: number | null;
+  pv: string[];
+  sh?: number[];
+};
 
 export type ScoredSearchResult = {
   /** Best move as the engine reported it, even when no PV line survived. */
@@ -32,6 +48,7 @@ export type ScoredSearchResult = {
 
 import liteEngineJsUrl from 'stockfish/bin/stockfish-19-lite-single.js?url';
 import liteEngineWasmUrl from 'stockfish/bin/stockfish-19-lite-single.wasm?url';
+import { emptyDepthHistory, extractShallow, recordDepth, type DepthHistory } from './modelV2/trajectory';
 
 export type EngineBuild = 'lite' | 'full';
 
@@ -169,7 +186,16 @@ export class BrowserEngine {
       // use them for grading and pruning; plain `search()` callers stay move-only.
       const rank = Number(line.match(/\bmultipv (\d+)/)?.[1] || 1);
       const depth = Number(line.match(/\bdepth (\d+)/)?.[1] || 0);
-      const move = line.match(/\bpv ([a-h][1-8][a-h][1-8][qrbn]?)/)?.[1];
+      const pv = line.match(/\bpv (.+)$/)?.[1]?.trim().split(/\s+/).filter((token) => UCI_MOVE.test(token)) ?? [];
+      const move = pv[0];
+      // Bound lines are partial scores; recording them would corrupt both the rank list and the trajectory.
+      if (request.trajDepths && request.traj && depth > 0 && !/\b(upperbound|lowerbound)\b/.test(line)) {
+        const cp = line.match(/\bscore cp (-?\d+)/);
+        const mate = line.match(/\bscore mate (-?\d+)/);
+        // UCI scores are already from the side to move, which is exactly what the trajectory compares.
+        const score = mate ? (Number(mate[1]) > 0 ? 3000 : -3000) - Math.min(99, Math.abs(Number(mate[1]))) * 10 : Number(cp?.[1] ?? 0);
+        if (request.trajDepths.includes(depth) && move) recordDepth(request.traj, depth, rank, move, score);
+      }
       if (move && (!request.lines.has(rank) || request.lines.get(rank)!.depth <= depth)) {
         const entry: StoredLine = { depth, move };
         if (request.wantScores) {
@@ -179,6 +205,7 @@ export class BrowserEngine {
           entry.cp = cp ? Number(cp[1]) : 0;
           entry.mate = mate ? Number(mate[1]) : null;
         }
+        if (request.wantPv) entry.pv = pv;
         request.lines.set(rank, entry);
       }
     }
@@ -209,12 +236,17 @@ export class BrowserEngine {
       .sort(([a], [b]) => a - b)
       .map(([rank, stored]) => {
         const mate = stored.mate ?? null;
-        return {
+        const line: ScoredLine = {
           uci: stored.move,
           rank: rank - 1,
           whiteCp: (mate === null ? (stored.cp ?? 0) : mate > 0 ? 10000 : -10000) * sign,
           whiteMate: mate === null ? null : mate * sign,
+          pv: stored.pv ?? [stored.move],
         };
+        // The trajectory is only computed when the search recorded one: absent means "not measured",
+        // which the model encodes as "not listed" rather than as a zero loss.
+        if (request.traj) line.sh = extractShallow(request.traj, stored.move);
+        return line;
       });
     return { best: best && UCI_MOVE.test(best) ? best : null, lines, complete };
   }
@@ -243,7 +275,10 @@ export class BrowserEngine {
    * already lost). A watchdog that fires with lines collected resolves them as `complete: false` instead
    * of throwing a whole pass away — the ranking is still worth more than nothing.
    */
-  async searchScored(fen: string, depth: number, multipv: number, maxTimeMs: number): Promise<ScoredSearchResult> {
+  async searchScored(
+    fen: string, depth: number, multipv: number, maxTimeMs: number,
+    options: { wantPv?: boolean; trajDepths?: number[] } = {},
+  ): Promise<ScoredSearchResult> {
     await this.start();
     if (!this.worker || this.request) throw new Error('Stockfish is busy.');
     return new Promise<ScoredSearchResult>((resolve, reject) => {
@@ -262,7 +297,13 @@ export class BrowserEngine {
           this.fail(new Error('Stockfish did not finish its search.'));
         }, 1800);
       }, duration + 5000);
-      this.request = { resolve: () => {}, resolveScored: resolve, reject, lines: new Map(), timeout, wantScores: true, turn: turnOf(fen) };
+      this.request = {
+        resolve: () => {}, resolveScored: resolve, reject, lines: new Map(), timeout, wantScores: true, turn: turnOf(fen),
+        // The PV and the per-depth history are only read when the caller asked: a plain grading pass
+        // keeps its old cost and its old result shape.
+        ...(options.wantPv ? { wantPv: true } : {}),
+        ...(options.trajDepths?.length ? { trajDepths: options.trajDepths, traj: emptyDepthHistory() } : {}),
+      };
       this.worker!.postMessage(`setoption name MultiPV value ${Math.max(1, Math.min(32, multipv))}`);
       this.worker!.postMessage(`position fen ${fen}`);
       this.worker!.postMessage(`go depth ${Math.max(2, Math.min(20, depth))} movetime ${duration}`);

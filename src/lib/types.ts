@@ -1,6 +1,7 @@
 import type { Color, PieceSymbol, Square } from 'chess.js';
+import type { V2Model } from './modelV2/persisted';
 
-export type View = 'play' | 'study' | 'tournament' | 'library' | 'builder' | 'books' | 'storage';
+export type View = 'play' | 'study' | 'tournament' | 'library' | 'builder' | 'builder2' | 'books' | 'storage';
 
 export type UserProfile = {
   username: string;
@@ -62,6 +63,19 @@ export type BotTuning = {
   qualityShift: number;
   /** Share of the measured "worse than -15 win%" band the bot is allowed to realise. */
   blunderFidelity: number;
+  /**
+   * Which policy decides a move. Absent means the legacy motif + tactical path — that is what every bot
+   * built before this field existed keeps, and what a v2 bot without a usable model falls back to.
+   */
+  policy?: 'v2';
+  /** v2 gate: the win% loss above which a move counts as bad (0-100). */
+  modelFloor?: number;
+  /** v2 gate: 0-100 chance a bad move is replayed anyway. */
+  modelLeak?: number;
+  /** v2 gate: 0-100, where 100 is twice the player's fitted blind spots. */
+  modelBlunderLevel?: number;
+  /** 0-100 discount applied to a move that recreates an earlier position (0 = off). */
+  modelRepeatPenalty?: number;
 };
 
 export type MotifStat = {
@@ -139,6 +153,11 @@ export type BotProfile = {
   puzzleSuite?: PuzzleSuiteReport;
   /** Measured move-quality mix of the target player; absent until the PGNs are analyzed. */
   quality?: QualityProfile;
+  /**
+   * The frozen BinProp v2 policy, when `tuning.policy === 'v2'`. This is the whole decision model: a saved
+   * bot plays exactly the weights, motif order, search shape and gate that are stored here.
+   */
+  modelV2?: V2Model;
 };
 
 export type SfFitReport = {

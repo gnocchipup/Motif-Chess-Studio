@@ -1,4 +1,5 @@
 import { openDB, type DBSchema } from 'idb';
+import { normalizeV2Model } from './modelV2/persisted';
 import { MOTIFS } from './motifs';
 import { QUALITY_BANDS } from './playerQuality';
 import { inspectBook } from './polyglot';
@@ -62,7 +63,9 @@ export async function loadUser(): Promise<UserProfile> {
   try { return normalizeUser(raw ? JSON.parse(raw) : null); } catch { return normalizeUser(null); }
 }
 
-type NumericTuningKey = { [K in keyof BotTuning]: BotTuning[K] extends number ? K : never }[keyof BotTuning];
+// `-?` keeps optional tuning fields out of the union: their `?` modifier would otherwise leak `undefined`
+// into the key type the quality/breadth clamps iterate over.
+type NumericTuningKey = { [K in keyof BotTuning]-?: BotTuning[K] extends number ? K : never }[keyof BotTuning];
 
 export function normalizeBot(bot: BotProfile): BotProfile {
   const tuning = { ...DEFAULT_TUNING, ...bot.tuning };
@@ -91,7 +94,26 @@ export function normalizeBot(bot: BotProfile): BotProfile {
   }
   tuning.tacticalBreadth = Math.round(curve.reduce((sum, key) => sum + tuning[key], 0) / curve.length);
   const quality = normalizeQuality(bot.quality);
-  return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning, quality };
+  // A v2 bot is only its frozen model, so the flag and a *validated* model must both be present; anything
+  // else keeps the legacy policy rather than pretending to have a model.
+  const modelV2 = normalizeV2Model(bot.modelV2);
+  const clamp100 = (value: number | undefined, fallback = 0) =>
+    Number.isFinite(value as number) ? Math.min(100, Math.max(0, value as number)) : fallback;
+  if (bot.tuning?.policy === 'v2' && modelV2) {
+    tuning.policy = 'v2';
+    // An unset slider takes the measured value, so a freshly loaded model plays its own gate.
+    tuning.modelFloor = clamp100(tuning.modelFloor, modelV2.calibration.floor);
+    tuning.modelLeak = clamp100(tuning.modelLeak, modelV2.calibration.leak * 100);
+    tuning.modelBlunderLevel = clamp100(tuning.modelBlunderLevel, (modelV2.calibration.blunderLevel ?? 0) * 50);
+    tuning.modelRepeatPenalty = clamp100(tuning.modelRepeatPenalty, 20);
+  } else {
+    delete tuning.policy;
+    delete tuning.modelFloor;
+    delete tuning.modelLeak;
+    delete tuning.modelBlunderLevel;
+    delete tuning.modelRepeatPenalty;
+  }
+  return { ...bot, rating: bot.rating ?? 1500, games_played: bot.games_played ?? 0, tuning, quality, modelV2 };
 }
 
 /**
