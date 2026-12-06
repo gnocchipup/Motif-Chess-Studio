@@ -156,10 +156,13 @@ cannot rescue it). The floor is **off at 0**, which leaves the gate exactly as i
 **A capture by the opponent is a debt, not a baseline.** The root parity is measured *after* their last move, so when they
 have just taken a piece the position is already down that material and a line that never wins it back ends "level" — the
 gate could not see it. So the last capture is recorded as a **debt** (the captured piece's value, read from the game's own
-move history; a promotion records only what it took) and, when the engine's **best line wins the material back by the end
-of its variation**, every candidate is measured from the *pre-capture* parity instead. Equal material, `…Bxc3` takes a
+move history; a promotion records only what it took) and, when the engine's **best line reaches the pre-capture parity
+anywhere in its walk**, every candidate is measured from the *pre-capture* parity instead. Equal material, `…Bxc3` takes a
 knight, `bxc3` wins it back: the recapture is still level, and a quiet move that never recaptures is now a piece down at
-ply 1, i.e. a band-4 material error. If even the best line cannot win it back, the material is treated as gone and nothing
+ply 1, i.e. a band-4 material error. The walk matters, not its last sample: measured 2026-12-06 (after `…Bxe3`), the
+recapture held the pre-capture parity from ply 1 to ply 9 and dipped at ply 12 for an unrelated reason, and an
+end-of-line test called the debt unrecoverable — leaving every non-recapture reading as level. If the best line never
+reaches that parity, the material is treated as gone and nothing
 changes — the gate never blames every legal move for a loss that is no longer avoidable. A FEN cannot record the last move,
 so the inspector asks directly: an **Opponent's last move** box sits under the board with the mover's own pawn, knight,
 bishop, rook and queen as buttons (plus `none`) — click the piece the opponent just took, then press **Inspect** (the box

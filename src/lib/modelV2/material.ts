@@ -231,8 +231,16 @@ export function applyMaterialDebt(
   const best = profiles[0];
   if (!best) return profiles;
   const base = best.root + debtCp;
-  // The debt is recoverable only if the engine's best line proves it: anything else is material already lost.
-  if (best.end < base) return profiles;
+  /**
+   * The debt is recoverable when the engine's own best line **reaches** the pre-capture parity anywhere in its walk,
+   * not only in its last sample. Reported 2026-12-06 (`rnbqk2r/pppp1ppp/5n2/4p3/4P3/3PbN2/PPP2PPP/RN1QKB1R w KQkq -`,
+   * after `…Bxe3`): the best line is the recapture `fxe3`, and its walk is `+0.00` from ply 1 through ply 9 — but an
+   * unrelated dip at ply 12 (`…−3.00`) made an `end >= base` test call the debt unrecoverable, leaving the reference at
+   * the root's −3.00 so that *every* line that never recaptures read as level. Judging on the whole walk fixes the
+   * reference at the pre-capture parity, which is what a "did this move give the piece back?" question needs.
+   */
+  const recovered = best.at.some((point) => point.parity >= base);
+  if (!recovered) return profiles;
   return profiles.map((profile) => (profile ? measure(profile.root, profile.at, base, debtCp) : null));
 }
 

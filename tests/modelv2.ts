@@ -366,6 +366,14 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   const bluffProfiles = bluffPool.map((entry) => materialProfile(fen5, entry.pv, 'w'));
   assert.equal(winTargetOf(bluffPool, bluffProfiles, [0, 1])?.index, 1, 'unbounded, the winning line is the target');
   assert.equal(winTargetOf(bluffPool, bluffProfiles, [0, 1], 15), null, 'but a −40 % line is no win, so nothing is forced');
+  // The shipped rule is stricter still: the converted move must be the engine's own top choice (or tie it). A material
+  // win on a move the engine ranks below the top is a misread line, not a win — that is `5.Be2` in one sentence.
+  const tiePool = [
+    cand('a1b1', 0, 1, 0, 0, { pv: ['a1b1', 'h8h7', 'b1a1', 'h7h6'] }),
+    cand('b2c3', 0, 2, 0, 0, { pv: ['b2c3', 'h8h7', 'c3c4', 'h7h6'] }),
+  ];
+  assert.equal(winTargetOf(tiePool, bluffProfiles, [0, 1], 0)?.index, 1, 'the engine’s top line may be converted');
+  assert.equal(winTargetOf(bluffPool, bluffProfiles, [0, 1], 0), null, 'a winning line ranked below the top is not');
 }
 
 {
@@ -542,6 +550,18 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   assert.equal(paidShuffle!.band, 4, 'first below the pre-capture parity at ply 1 → band 4');
   assert.equal(materialError(paidShuffle, { floor: 5, gate: bands }, 20)?.band, 4, 'so the band can block it');
   assert.equal(materialError(paidShuffle, { floor: 5, gate: bands }, 4.9), null, 'still only past the material floor');
+
+  // The reference follows what the best line *achieved*, not its last sample: reported 2026-12-06 (after `…Bxe3`), the
+  // recapture held parity from ply 1 to ply 9 and dipped to −3.00 at ply 12 for an unrelated reason, and an `end`-only
+  // test called the debt unrecoverable — leaving every non-recapture reading as level.
+  const lateDip = {
+    root: -300, at: [{ ply: 1, parity: 0 }, { ply: 2, parity: -300 }], endPly: 2, end: -300, debt: 0, base: -300,
+    deficit: 0, band: null, winLoss: 0, gain: 0, gainPly: null, short: false,
+  } as MaterialProfile;
+  const [paidDip] = applyMaterialDebt([lateDip], 300);
+  assert.equal(paidDip!.debt, 300, 'a best line that touches the pre-capture parity pays the debt');
+  assert.equal(paidDip!.base, 0, 'so the reference is the pre-capture parity');
+  assert.equal(paidDip!.deficit, 300, 'and the later dip is measured against it');
   assert.match(materialLabel(paidShuffle!), /root −3\.00 · debt \+3\.00 → base 0\.00/, 'and the inspector line says why');
 
   // The debt is only re-paid when the engine's own best line proves it is recoverable. Here nothing can win the
@@ -1402,7 +1422,7 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   // Win conversion, reported: a seen win is 100 % of the play weight, and the bands still move it.
   const winFen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
   const winCands: V2Cand[] = [
-    cand('a1b1', 10, 1, 0, 0, { san: 'Rb1', pv: ['a1b1', 'h8h7', 'b1a1', 'h7h6'] }),
+    cand('a1b1', 0, 1, 0, 0, { san: 'Rb1', pv: ['a1b1', 'h8h7', 'b1a1', 'h7h6'] }),
     cand('b2c3', 0, 2, 0, 0, { san: 'bxc3', pv: ['b2c3', 'h8h7', 'c3c4', 'h7h6'] }),
   ];
   const winReport = inspectCandidates({

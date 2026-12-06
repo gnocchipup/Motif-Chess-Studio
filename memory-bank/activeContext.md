@@ -98,13 +98,19 @@ keeps only the recapture (`fxe3`) and blocks the other thirteen. Measured (`be2-
 rule are model-independent, and this FEN was run with the oh-no-my-queen model because batman's was not attached): `Be2`
 reads `root −3.00 · end −2.00` — **+1.00 held**, because the line ends before the refutation — so the win-sight tier
 called it a win, made it the target (ply 5 → band 8 → 95 % seen) and played it outright at 1 % weight, past a gate that
-had it 38.5 % worse. **Fix:** `winTargetOf(…, maxLoss)` — a conversion target must sit **inside the win floor**
-(`planV2Candidates` passes `config.floor`); a "win" the engine rates as a blunder is a misread line, not a win. The same
-probe after the fix draws **`fxe3`** (the inspector's only-kept move) with no `converted`, while the material walks agree
-candidate-for-candidate. Pinned in `tests/modelv2.ts`: unbounded the winner is the target, bounded by the floor it is
-`null`. **Remaining, by design:** below-floor moves are still *kept* by the leak (90 %) and the calibrated blindness, so a
-1 %-weight move can appear; the inspector's modal chip says blocked while its arrow says ~3 % — that is the player's own
-distribution, not a bug (set Leak 0 for "blocked means never").
+had it 38.5 % worse. **Fix (2026-12-07, on request):** `winTargetOf(…, maxLoss)` and `planV2Candidates` passes **0** — a
+win may only be converted on the **engine's own first choice** (or a move that ties it). Anywhere else a "material win" is
+a misread line, and material wins on non-top moves are not checked at all. The same turn fixed the debt reference: a
+capture debt is now recoverable when the best line **reaches the pre-capture parity anywhere in its walk**, not when its
+final sample does — on this position the recapture held parity from ply 1 to ply 9 and dipped at ply 12, so the old
+`end >= base` test left the root at −3.00 and every non-recapture read as level. After both changes the same probe (with
+the 300 debt the game carries) reproduces the inspector: `material −13 · kept 1`, `drew fxe3`, **1 of 14 rows differing**
+(only the best line's cosmetic `band 12` vs `p-`), and the material walks agree move for move. Pinned in
+`tests/modelv2.ts`: unbounded the winner is the target, at `maxLoss` 15 a −40 % line is not, at **0** a winner ranked
+below the top is not while a tie is; and a hand-built best line that touches the pre-capture parity early pays the debt
+(`base 0`, `deficit 3.00`). **Remaining, by design:** below-floor moves are still *kept* by the leak (90 %) and the
+calibrated blindness, so a 1 %-weight move can appear; the inspector's modal chip says blocked while its arrow says
+~3 % — that is the player's own distribution, not a bug (set Leak 0 for "blocked means never").
 
 **Sharing one bot (`src/lib/modelV2/share.ts`, 2026-12-07).** "Share bot (.json)" writes `{ ...V2Model, bot: { format:
 'motif-chess-studio/v2-bot', version: 1, name, description, tuning } }` — the model's own fields stay at the top level, so

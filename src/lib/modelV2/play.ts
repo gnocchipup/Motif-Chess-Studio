@@ -326,10 +326,12 @@ export function winLabel(win: Pick<V2WinTarget, 'gain' | 'mateIn'>): string {
  * inspector gates 100 %): a win needs a line that **answered back** (`MIN_READ_PLIES`) — a one-move stub that grabs a
  * pawn proves nothing about the reply — and a line the material walk could not read at all (`short`) is never a win.
  *
- * `maxLoss` adds the third: the target must sit **inside the win floor**. A move the engine itself rates as a blunder
- * cannot be "a win this player saw" — reported 2026-12-06 (`5.Be2`, `converted +1.00 @p5`, −39 % win in a position the
- * inspector blocks almost entirely): the walk had read a pawn held to the end of a line whose refutation fell outside
- * it. With the bound in place that move falls back to the ordinary gate and weights, where the floor can remove it.
+ * `maxLoss` bounds which winner may be forced at all. `planV2Candidates` passes **0**: only the engine's own first
+ * choice (or a move that ties it) may be converted. A material win on any other move is not "a win this player saw" —
+ * it is a misread line, and the line is only worth as much as the engine says it is. Reported 2026-12-06 (`5.Be2`,
+ * `converted +1.00 @p5`, −39 % win, in a position the inspector plays only the recapture): the walk had read a pawn
+ * held to the end of a 7-ply line whose refutation fell outside it. With the bound at 0 that move is never promoted,
+ * and it falls back to the ordinary gate and weights, where the floor can remove it.
  *
  * Only candidates the gate kept are eligible: a seen win may never force a move the gate removed.
  */
@@ -452,10 +454,11 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
   const gate = applyGate(input.cands, config, missSourceFor(model, weighted, needBlindness), { clock: clockSeconds }, rng, material);
 
   // Win conversion, drawn *after* the gate so `decideV2Move` and the inspector consume the stream in one order: a
-  // seen win takes the whole play weight (100 % — no temperature, no weights), a missed one changes nothing. The
-  // target must also sit inside the win floor: a "win" the engine rates as a blunder is a misread line, not a win.
+  // seen win takes the whole play weight (100 % — no temperature, no weights), a missed one changes nothing.
+  // Only the engine's own first choice may be converted (`maxLoss` 0): anywhere else a "material win" is a misread
+  // line, not a win this player saw.
   const winTarget = conversionOn(convert) && material
-    ? winTargetOf(input.cands, material, gate.kept, config.floor)
+    ? winTargetOf(input.cands, material, gate.kept, 0)
     : null;
   const conversion = winTarget ? drawConversion(winTarget, convert.seen, rng) : undefined;
 
