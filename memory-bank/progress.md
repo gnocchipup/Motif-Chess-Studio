@@ -50,6 +50,14 @@
   was banded in 100 % of them) is flagged `mat ? · line too short to read` / `mat ? · no line to read` with a
   `Lines too short to read` cell, and the v2 pipeline re-prices it inside its own `searchmoves` batch
   (`AnalyzeSettings.minPv`, four plies) before the gate reads it — taking the PV only, never the score.
+  **A pool is a top-N slice, so a played move can be missing — pin it.** `29...Ra8` (`4nk2/rp3pr1/…`, 2026-12-06) sat at
+  SF #3, SF #10 and outside the top 10 in three passes of the same lost position (all 25 moves are 7–12 pawns worse than
+  best), and the builder could not show it at all. The inspector now takes `playedMove` and hands it to
+  `analyseCandidates` as the hero move, so it is priced with `searchmoves` and appears as a row labelled
+  `off-list · played` / `SF #n · played`, with its weight, loss, gate verdict and a note saying whether this pass ranked
+  it; the builder's **MOVE ACTUALLY PLAYED** box (SAN or UCI, resolved before any search) sets it.
+
+
 
 
   The inspector also reports the **opening book's own moves and weights** for the pasted FEN

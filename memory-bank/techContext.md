@@ -60,6 +60,11 @@ report cannot contain the move a ~d8 game pass played), and `seed-gnocchipup-bac
 `MATERIAL GATED`, 29.3 % → 0.0 %, 0 blunder gated / 7 material blocked).
 `mat31-probe.ts` + `short-pv-check.ts` (the `31.Nc6` report: every legal move's material profile at depth 12 — 28 of 29 end
 down material — and the stub-PV hole as a number, 0 % kept vs 89.3 % over 2 000 seeded gate draws).
+`ra8-probe.ts` (one UCI process, `ucinewgame` for a cold TT: every legal move's rank in a lost position, the app's own
+`go depth 12 movetime 2500` shape cold and warm, and a full `decideV2Move` — the `29...Ra8` report: 25 moves all 7–12 pawns
+worse than best, Ra8 at #3 / #10 / outside the top 10 depending on the pass).
+
+
 
 
 
@@ -104,6 +109,11 @@ Playwright output goes to `test-artifacts/` (gitignored).
   number); `analyseCandidates` re-prices a stub in its **own** `searchmoves` batch (one extra call, no duplicated candidate,
   `cp`/`rank` untouched, and nothing at all without `minPv`); and the inspector rows for a short line
   (`materialShort`, the chip, the note) and for a candidate with no line at all (`materialUnread`) are asserted.
+  **The played-move pin** is pinned as well: a move that is already in the pool is flagged `played` with a note naming
+  its rank, a move that is *not* reaches `inspectV2Position` as an extra row (`rank: 0`, `played: true`, priced through
+  `searchmoves`, loss base unchanged, note saying the pass does not rank it), and no pin adds nothing.
+
+
 
 
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate

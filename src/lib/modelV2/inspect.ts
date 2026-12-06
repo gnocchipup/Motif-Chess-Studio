@@ -99,6 +99,11 @@ export type V2CandidateReport = {
   rank: number;
   /** True for a move the pool found outside the MultiPV list and priced with `searchmoves`. */
   discovered: boolean;
+  /**
+   * True for the move the game actually played, when the caller pinned it (`V2InspectInput.playedMove`). Its
+   * rank is 0 when this pass did not list it — that is the whole point of pinning it.
+   */
+  played?: boolean;
   cp: number;
   mate?: number;
   /** Mover-POV evaluation label (`+1.20`, `#3`, `-#2`). */
@@ -242,6 +247,17 @@ export type V2InspectInput = {
    * move, so paste-from-game inspections only know this when it is stated (`captureValue(piece)`).
    */
   materialDebt?: number;
+  /**
+   * The move a game actually played here (UCI), when the report is meant to explain it.
+   *
+   * The pool is a top-N slice of one ranked pass, and in a lost position every move scores within noise of every
+   * other, so which N the pass returns is partly order rather than judgement (reported 2026-12-06: `29...Ra8` on
+   * `4nk2/rp3pr1/4qp1Q/…` was SF #3, #10 and outside the top 10 in three cold passes of the same position). A
+   * played move can therefore be absent from the list altogether, and then the report says nothing about it.
+   * Given this, `inspectV2Position` prices it as an extra candidate (`analyseCandidates`' hero move), so the row
+   * exists whether or not this pass ranks it — and the note says where it would have been.
+   */
+  playedMove?: string;
   /** Which Stockfish answered, so the report can say what it is comparable with. */
   engineBuild?: 'lite' | 'full';
 };
@@ -468,6 +484,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       san: cand.san ?? cand.uci,
       rank: cand.rank,
       discovered: cand.discovered === true,
+      ...(input.playedMove && cand.uci === input.playedMove ? { played: true } : {}),
       cp: cand.cp,
       ...(cand.mate !== undefined ? { mate: cand.mate } : {}),
       evalLabel: evalLabelOf(cand),
@@ -531,11 +548,22 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     : conversionOn(plan.convert)
       ? `The win-sight bands are ${seenBands}: a line that ends a pawn up (held to the end) or mates is forced when it is seen. No line here wins material that way, so nothing is forced on this move.`
       : '';
+  // The move a game actually played, when the caller pinned it: its row is the point of the pin, so the note says
+  // whether this pass even ranked it and what the gate did with it.
+  const playedRow = input.playedMove ? candidates.find((candidate) => candidate.uci === input.playedMove) : undefined;
+
+
   const notes = [
     `Analysed at depth ${engineDepth} × ${engineLines} engine lines${extras > 0 ? ` + ${extras} discovered` : ''} on Stockfish 19 ${input.engineBuild ?? 'unknown build'}. Book moves never reach the model, and this report has no game history, so the repetition prior is off — a move the game discounted for repeating is not discounted here.`,
     `${candidates.length} candidate move${candidates.length === 1 ? '' : 's'}: ${withinFloor} inside the ${plan.config.floor}% win floor, ${gated} gated out${materialGated > 0 ? ` (${materialGated} by the material band)` : ''}${mateGated > 0 ? ` (${mateGated} mated, ${mateBlocked} blocked by the mate band)` : ''}${leaked > 0 ? `, ${leaked} still reachable through leak or blindness` : ''}.`,
     `Every loss here is measured against the best line, whose win% is ${baseWin.toFixed(1)} — so a ${plan.config.floor}% floor gates anything under ${(baseWin - plan.config.floor).toFixed(1)}% win${plan.config.material ? `, and the ${plan.config.material.floor}% material floor only reaches moves worse than ${(baseWin - plan.config.material.floor).toFixed(1)}% that also end down material` : ''}. The gate removes what gives up more than the floor, unless the player's own sloppiness keeps it: leak ${pct(plan.config.leak)}, motif blindness ${plan.config.blunderLevel.toFixed(2)}× ${plan.needBlindness ? `(fitted miss rates, global ${pct(model.missGlobal)})` : '(off — the slider is 0, or this model has no miss rates in use)'}.`,
     `This is a reference pass at depth ${engineDepth} from a fixed ~2.5 s search. A game move can search less — a Tournament "Fast/Balanced/Thorough" cap or a short clock gives the ranked pass fewer milliseconds — and the engine's ranking changes with it, so a move the bot actually played may sit outside this list altogether (measured: 16...Kd7 was rank 16 at depth 12 and rank 9 at depth 8). The move note states the depth it actually reached (d…) and the review tooltip states the seconds and the build it bought.`,
+    ...(input.playedMove
+      ? [playedRow
+        ? `The move actually played, **${playedRow.san}**, is priced here on purpose: ${playedRow.rank > 0 ? `this pass ranks it SF #${playedRow.rank}` : 'this pass does not rank it at all, so it was analysed with searchmoves'}. The model gives it ${pct(playedRow.weight)} and it is played ${pct(playedRow.playWeight)} of the time, giving up ${playedRow.loss.toFixed(1)}% win${playedRow.kept ? ', and the gate keeps it' : playedRow.keepChance > 0 ? `, and the gate blocks it in ${pct(1 - playedRow.keepChance)} of draws` : ', and the gate blocks it every time'}. A pool is a top-N slice of one ranked pass: where every move scores within noise of every other, which N it returns is partly order rather than judgement, so a game's pool and this one never have to agree move for move.`
+        : `The move actually played (${input.playedMove}) is not in this report: the engine returned no line for it even under searchmoves, so nothing could be priced.`]
+      : []),
+
     'The **Lite** and **Full** Stockfish builds are not the same engine: on a sharp position they can disagree about the best move by pawns (measured 2026-12-06 on a 3-rook position — Full ranked Rxf2 first, Lite ranked Rxc1 first by 3.3), so compare a move note only with a report from the build the review tooltip names.',
     `The number after the arrow is the chance this move is actually played, so every Play-style slider moves it: it averages ${REPORT_GATE_DRAWS} seeded gate draws (Blunder floor, Leak, Motif blindness) with the temperature draw (Move randomness). The gated/kept verdict on each row is the modal one, from a single draw.`,
     ...(plan.repetitions.length
@@ -609,7 +637,8 @@ export async function inspectV2Position(input: V2InspectPositionInput): Promise<
     // Same contract as the live policy: a stub line is re-priced before the material walk reads it, so the
     // report and the game cannot disagree about whether a move ends down material.
     ...(needMaterial ? { minPv: MATERIAL_BANDS[0] } : {}),
-  });
+  // The played move is always in the pool when the caller pinned it, even if this pass does not rank it.
+  }, input.playedMove);
   if (!cands.length) throw new Error('The engine returned no candidate moves.');
   return inspectCandidates({ ...input, color, cands });
 }

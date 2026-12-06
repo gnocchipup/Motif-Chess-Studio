@@ -138,7 +138,10 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
       <div className="inspect-row-head">
         <strong>{candidate.san}</strong>
         <span className="inspect-eval">{candidate.evalLabel}</span>
-        <span className="inspect-rank">{candidate.rank > 0 ? `SF #${candidate.rank}` : candidate.discovered ? 'discovered' : 'off-list'}</span>
+        <span className={`inspect-rank ${candidate.played ? 'played' : ''}`}>
+          {candidate.rank > 0 ? `SF #${candidate.rank}` : candidate.discovered ? 'discovered' : 'off-list'}
+          {candidate.played ? ' · played' : ''}
+        </span>
         <span className="inspect-loss">{candidate.loss < 0.05 ? 'best' : `−${candidate.loss.toFixed(1)}% win`}</span>
         {materialChip}
         <span
@@ -334,6 +337,14 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const [inspectCapture, setInspectCapture] = useState('');
   /** The capture debt the report on screen was actually built with — so a new pick can be shown as "not priced yet". */
   const [inspectDebtUsed, setInspectDebtUsed] = useState(0);
+  /**
+   * The move a game actually played here, as typed (SAN or UCI). A FEN cannot carry it, and the pool is a top-N
+   * slice of the engine's ranking — in a lost position every move scores within noise, so the played move can sit
+   * outside the list entirely — so pinning it is the only way a report can explain it.
+   */
+  const [inspectPlayed, setInspectPlayed] = useState('');
+  /** The played move (UCI) the report on screen was built with, so a new pin can be shown as "not priced yet". */
+  const [inspectPlayedUsed, setInspectPlayedUsed] = useState('');
   const [inspectFlip, setInspectFlip] = useState(false);
   const [inspectBusy, setInspectBusy] = useState(false);
   const [inspection, setInspection] = useState<V2Inspection | null>(null);
@@ -388,6 +399,32 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     setInspectFen(START_FEN);
     setInspectCapture('');
     setInspectDebtUsed(0);
+    setInspectPlayed('');
+    setInspectPlayedUsed('');
+  }
+
+  /**
+   * The typed played move as UCI, resolved on a throwaway board (SAN such as `Nf4`, or long algebraic such as
+   * `e2f4`). `undefined` means "not pinned", `null` means it cannot be read or is not legal here.
+   */
+  function playedUci(text: string): string | undefined | null {
+    const trimmed = text.trim();
+    if (!trimmed) return undefined;
+    if (!inspectBoard) return null;
+    try {
+      const probe = new Chess(inspectBoard.fen());
+      const move = probe.move(trimmed);
+      if (move) return `${move.from}${move.to}${move.promotion ?? ''}`;
+    } catch { /* fall through to the long-algebraic form */ }
+    const long = trimmed.toLowerCase().replace(/[^a-h1-8qrbn]/g, '');
+    if (long.length >= 4) {
+      try {
+        const probe = new Chess(inspectBoard.fen());
+        const move = probe.move({ from: long.slice(0, 2), to: long.slice(2, 4), promotion: long[4] });
+        if (move) return `${move.from}${move.to}${move.promotion ?? ''}`;
+      } catch { /* not legal either */ }
+    }
+    return null;
   }
 
   /** Busy text plus the app-level flag that locks the engine switch while a build runs. */
@@ -589,6 +626,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     if (!engineReady) return notify('Start Stockfish first: the inspection needs its ranked lines.', true);
     if (!inspectBoard) return notify('That FEN is not a legal position.', true);
     if (inspectBoard.isGameOver()) return notify('That position is already over — there is no move to weigh.', true);
+    // Pinned before any search starts: an unreadable or illegal pin must not cost a pass.
+    const played = playedUci(inspectPlayed);
+    if (played === null) return notify('That move is not legal in this position.', true);
     setInspectBusy(true);
     const analyzer = new PostGameAnalyzer();
     // What the opponent's last move took, if the board's picker says it was a capture. Read once, and remembered, so
@@ -614,6 +654,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         winSeen12,
         // Without it a line that fails to win the piece back reads as level from a root that already excludes it.
         materialDebt,
+        // The move the game played is priced whether or not this pass ranks it (a pool is a top-N slice, and in a
+        // lost position which N comes back is partly order) — without it the report cannot explain the move at all.
+        ...(played ? { playedMove: played } : {}),
         // The same extra candidates the bot asks its engine for at play time, so the report is the pool the
         // bot really sees (10 MultiPV lines + up to `model.discover` discovered ones).
         discover: model.discover,
@@ -624,6 +667,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
       setInspection(result);
       setInspectFen(fen);
       setInspectDebtUsed(materialDebt);
+      setInspectPlayedUsed(played ?? '');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not inspect that position.', true);
     } finally {
@@ -1049,6 +1093,33 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                     staged={inspection !== null && captureValue(inspectCapture) !== inspectDebtUsed}
                     onChange={setInspectCapture}
                   />
+                )}
+                {/* The other thing a FEN cannot say: which move the game played. Pinned so the report can price it
+                    even when this pass does not rank it — a pool is a top-N slice of the engine's own order. */}
+                {inspectBoard && (
+                  <div className="capture-picker">
+                    <div className="capture-picker-head">
+                      <span className="eyebrow">MOVE ACTUALLY PLAYED</span>
+                      <span className="capture-debt">
+                        {inspectPlayed.trim() === '' ? 'not pinned' : playedUci(inspectPlayed) ?? 'not legal here'}
+                      </span>
+                    </div>
+                    <input
+                      className="capture-input"
+                      value={inspectPlayed}
+                      onChange={(event) => setInspectPlayed(event.target.value)}
+                      spellCheck={false}
+                      placeholder="e.g. Nf4 or e2f4"
+                      aria-label="The move the game actually played in this position, in SAN or UCI"
+                    />
+                    <p className={`field-caption capture-note ${inspection && inspectPlayed.trim() !== '' && playedUci(inspectPlayed) !== inspectPlayedUsed ? 'stale' : ''}`}>
+                      {inspection && inspectPlayedUsed && playedUci(inspectPlayed) === inspectPlayedUsed
+                        ? 'Priced in the report below — its row reads “played”, whatever rank this pass gave it.'
+                        : inspection && inspectPlayed.trim() !== '' && playedUci(inspectPlayed) !== inspectPlayedUsed
+                          ? 'Pinned — press Inspect to price it. The report below was built without it.'
+                          : 'A pasted FEN carries no game move. Pin the move that was played and press Inspect: it is priced even when this pass does not rank it.'}
+                    </p>
+                  </div>
                 )}
               </div>
               <div className="inspect-report">

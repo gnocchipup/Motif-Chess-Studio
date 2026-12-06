@@ -161,6 +161,15 @@ every band. A line the engine hands back too short to read — a stub PV from th
 not clean**: the live policy re-prices such a line in that same batch (to four plies, the shallowest band) before the gate
 reads it, so a report and a game cannot disagree about whether a move ends down material (reported 2026-12-06 as `31.Nc6`).
 
+A pool is a top-N slice of one ranked pass, so the move a game actually played need not be in it at all — measured on
+`29...Ra8` (`4nk2/rp3pr1/4qp1Q/…`, 2026-12-06), the same position ranked it SF #3, SF #10 and outside the top 10 in three
+cold passes, because every one of Black's 25 moves there is ~7-12 pawns worse than best and the order among them is noise.
+The **MOVE ACTUALLY PLAYED** box under the board pins it (SAN such as `Nf4`, or UCI such as `a7a8`, staged like the capture
+picker — a pin never starts a pass on its own): the report prices it with `searchmoves` and its row reads `off-list · played`
+(or `SF #n · played`), carrying the model's weight, the loss and the gate's verdict, so a report can always explain the move
+a game made even when this pass cannot rank it.
+
+
 **The ranked pass is the whole policy, so it is never starved.** On the v2 path one search decides the move, so the
 pass takes the entire budget the clock allows (the two cheap follow-ups — a depth-4 discovery scan and the off-list
 pricing — run on 120/200 ms floors instead of taking a share), and a v2 move is never given less than **2.5 s** of

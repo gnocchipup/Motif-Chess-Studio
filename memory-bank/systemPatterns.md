@@ -219,6 +219,17 @@ memory-bank/              # this documentation
   caller is byte-identical) and `createPlayAnalyser` forwards it. Without it the extras were unpriceable and dropped,
   and a v2 bot played 10 candidates where the model was fitted on 10 + ≤4 (training even sees 15 with the hero line).
   The inspector passes `discover: model.discover` for the same reason, and labels those rows `discovered`.
+  **A pool is a top-N slice, so the played move can be missing from it — and the report must be able to price it.**
+  The order among moves that all lose is partly noise: on `4nk2/rp3pr1/4qp1Q/…` (Black, 2026-12-06) every one of 25 legal
+  moves is 7–12 pawns worse than best and `Ra8` ranked SF #3, SF #10 and outside the top 10 in three passes of the same
+  position. So the inspector takes `playedMove` and gives it to `analyseCandidates` as the hero move (the `searchmoves`
+  path training already uses): the row is appended with `rank: 0` — which keeps the loss base on the ranked pass's own
+  best — flagged `played`, labelled `off-list · played` (or `SF #n · played`), and explained by a note that says outright
+  that a pool is a top-N slice of one pass. The builder's **MOVE ACTUALLY PLAYED** box (SAN or UCI, resolved on a throwaway
+  board before any search, staged like the capture picker) is the input; `inspectCandidates` marks the same row when the pin
+  was already in the pool.
+
+
 - **A fallback is never silent.** `decideBotMove` retries the v2 pass once at half budget (a shared engine worker can
   be reclaimed by `BrowserEngine` mid-flight) and, if it still cannot decide, records `BotDecision.fallback`; the
   runner and live play put that in the move note as `model v2 fell back: …`. A v2 bot that plays the v1 path must be

@@ -26,7 +26,7 @@ import {
 } from '../src/lib/modelV2/model';
 import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
 import { fitV2Model } from '../src/lib/modelV2/fit';
-import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates } from '../src/lib/modelV2/inspect';
+import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates, inspectV2Position } from '../src/lib/modelV2/inspect';
 import { createPlayAnalyser, conversionOn, drawConversion, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS, winLabel, winTargetOf } from '../src/lib/modelV2/play';
 import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, WIN_THRESHOLD, type MaterialProfile } from '../src/lib/modelV2/material';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
@@ -1398,6 +1398,67 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const requested = toModelLine({ uci: 'a1a2', rank: 0, whiteCp: 10, whiteMate: null, pv: ['a1a2'] }, 'w', 12);
   assert.equal(requested.depth, 12, 'a line without a realised depth falls back to the request');
 }
+
+{
+  // ---- a played move can be pinned: a pool is a top-N slice, so it need not be in the list ----------
+  // Reported 2026-12-06 on build 8b77472: `29...Ra8` was played on
+  // `4nk2/rp3pr1/4qp1Q/p2p4/3P1N2/P6P/1PR2PPK/2R5 b - - 2 29` and was not in the inspector at all.
+  // Measured on the bundled engine: every one of Black's 25 legal moves is ~7-12 pawns worse than best
+  // (White is winning), and three cold passes of the same position put Ra8 at SF #3, SF #10 and outside the
+  // top 10 — the order among moves that all lose is partly noise, and a game's warm worker drew SF #7. So
+  // the report is asked for the played move explicitly; it is priced whether or not the pass ranks it.
+  const FEN = '4nk2/rp3pr1/4qp1Q/p2p4/3P1N2/P6P/1PR2PPK/2R5 b - - 2 29';
+  // A minimal model of its own: the inspector block's fixture is scoped to that block.
+  const pinWeights = new Array<number>(LAYOUT.F).fill(0);
+  pinWeights[LAYOUT.offSf + 0] = 0.6;
+  const inspected = normalizeV2Model({
+    version: 1,
+    cfg: { sf: true, traj: false, move: true, motifA: true, motifB: true, ctx: false, phase: false, progress: false },
+    motifIds: MOTIF_IDS,
+    w: pinWeights,
+    lam: DEFAULT_LAM,
+    depth: 12,
+    multipv: 10,
+    calibration: { ...DEFAULT_V2_CALIBRATION, floor: 20, leak: 0, blunderLevel: 0 },
+  });
+  assert.ok(inspected, 'the pin fixture model validates');
+  const quietPool: V2Cand[] = [
+    cand('e6d7', -746, 1, 0, 0, { pv: ['e6d7', 'f4e6', 'f7e6'], san: 'Qd7' }),
+    cand('a7a6', -770, 2, 0, 0, { pv: ['a7a6', 'f4e6', 'f7e6'], san: 'Ra6' }),
+  ];
+  // In the pool already: the row is flagged, and the note says which rank this pass gave it.
+  const inPool = inspectCandidates({ fen: FEN, color: 'b', model: inspected!, cands: quietPool, randomness: 55, playedMove: 'a7a6' });
+  assert.equal(inPool.candidates[1].played, true, 'the pinned move is marked even when the pass ranked it');
+  assert.equal(inPool.candidates[0].played, undefined, 'and nothing else is');
+  assert.ok(inPool.notes.some((note) => /Ra6/.test(note) && /ranks it SF #2/.test(note)), 'the note names the rank');
+  // Not in the pool: `inspectV2Position` prices it as an extra, so the row exists with rank 0.
+  const calls: (string[] | undefined)[] = [];
+  const stubEngine = {
+    analyse: async (_fen: string, options: { depth: number; multipv: number; searchmoves?: string[] }) => {
+      calls.push(options.searchmoves);
+      if (options.searchmoves?.length) {
+        return options.searchmoves.map((uci) => ({ uci, cp: -830, depth: options.depth, pv: [uci, 'f4e6', 'f7e6'] }));
+      }
+      return quietPool.map((entry) => ({ uci: entry.uci, cp: entry.cp, depth: options.depth, pv: entry.pv }));
+    },
+  };
+  const pinned = await inspectV2Position({
+    fen: FEN, model: inspected!, analyser: stubEngine, randomness: 55, playedMove: 'a7a8', discover: 0,
+  });
+  assert.equal(pinned.candidates.length, 3, 'the played move is priced into the pool');
+  const playedRow = pinned.candidates.find((row) => row.uci === 'a7a8');
+  assert.ok(playedRow, 'the row exists at all — the whole point of pinning it');
+  assert.equal(playedRow!.played, true);
+  assert.equal(playedRow!.rank, 0, 'rank 0: this pass did not list it');
+  assert.equal(playedRow!.san, 'Ra8');
+  assert.deepEqual(calls.at(-1), ['a7a8'], 'and it was priced with searchmoves');
+  assert.ok(pinned.candidates[0].loss <= pinned.candidates[2].loss, 'the loss base stays the ranked pass\'s best');
+  assert.ok(pinned.notes.some((note) => /does not rank it at all/.test(note)), 'the note says the pass did not rank it');
+  const unpinned = await inspectV2Position({ fen: FEN, model: inspected!, analyser: stubEngine, randomness: 55, discover: 0 });
+  assert.equal(unpinned.candidates.length, 2, 'without a pin nothing is added');
+  assert.ok(unpinned.candidates.every((row) => row.played === undefined));
+}
+
 
 console.log(`model v2 · layout F=${LAYOUT.F} (${LAYOUT.baseF} base + ${LAYOUT.offProgress - LAYOUT.baseF} slopes) · all checks passed`);
 

@@ -1,6 +1,47 @@
 # Active Context
 
-## Current focus (2026-12-06 — an unread line is not a clean line: `31.Nc6`)
+## Current focus (2026-12-06 — pin the played move: a pool is a top-N slice, not the truth)
+
+**The report.** On build 8b77472, Black played **29...Ra8** on what was pasted as
+`4nk2/rp3fr1/4qp1Q/p2p4/3P1N2/P6P/1PR2PPK/2R5 b - - 2 29` — which is not a legal FEN (`f` where `p` belongs on f7; the
+move list's `30.Nxe6+ fxe6` needs f7 = p, so the position is `4nk2/rp3pr1/…` and Ra8 is `a7a8`). The note read
+`model v2 · 4% · SF #7 · 14 cand · d12 · gate 30` and **Ra8 was not in the inspector at all**.
+
+**Measured (`test-artifacts/ra8-probe.ts`, bundled Lite, one process, `ucinewgame` for a cold TT).**
+- The position is dead for Black: White's best is **+7.46** (Qd7), and **all 25 legal moves are 7–12 pawns worse than
+  best**. Nothing here is a judgement call about material or safety.
+- Ra8's rank is noise: **SF #3** (cold, MultiPV 14, +8.10) and **SF #10** (cold, MultiPV 25, +12.15) in two passes of the
+  same position — and outside the top 10 in the app's own shape (`go depth 12 movetime 2500`, MultiPV 10), where a warm
+  worker (the previous position searched first) put it at **#10** instead. My own `decideV2Move` on a warm worker drew a
+  pool without it and chose `Qd6`.
+- So the game's `SF #7` is a different draw of the same noise, and **nothing was gated**: the note's bare `gate 30` means
+  no floor, material or mate removal, Ra8's loss is **1.2 % win**, and its material deficit (9.00 at p4) never reaches the
+  5 % material floor. The gate behaved; the *tool* could not report the move.
+
+**What shipped.** The inspector can now be told which move the game played, and prices it:
+- `inspect.ts`: `V2InspectInput.playedMove` (UCI) and `V2CandidateReport.played`; `inspectV2Position` passes it to
+  `analyseCandidates` as the **hero move**, so it rides the existing `searchmoves` batch and is appended with `rank: 0`
+  (the loss base stays the ranked pass's own best, because extras are appended). The row is flagged `played`, and a note
+  states whether this pass ranked it (`SF #n`) or not at all, with the model's weight, the play chance, the win% it gives
+  up, the gate's verdict, and the top-N-slice explanation; `inspectCandidates` marks the row when the pin is already in
+  the pool, so both paths agree.
+- `BuilderV2`: a **MOVE ACTUALLY PLAYED** box under the board (the capture picker's box), a text field taking SAN
+  (`Nf4`) or UCI (`a7a8`), resolved on a throwaway board **before** any search starts (an unreadable or illegal pin must
+  not cost a pass), staged with an amber caption until the report below includes it; the row label reads
+  `SF #7 · played` or `off-list · played`. CSS: `.capture-input`, `.inspect-rank.played`.
+- `README.md`: the box, the measurement, and what the row means.
+
+**Evidence.** `tests/modelv2.ts`: a pinned move that *is* in the pool is flagged and its note names the rank; a pinned
+move that is *not* in the pool reaches `inspectV2Position` as a third row with `rank: 0`, `played: true`, priced through
+`searchmoves`, with the loss base unchanged, and the note saying the pass does not rank it; without a pin nothing is added
+and no row is flagged. `tsc` clean, `vite build` 3,846.62 kB, `modelv2` passes, and `MOVE ACTUALLY PLAYED` /
+`does not rank it at all` / `not pinned` are in the built bundle.
+
+**What to remember.** Every report of "the inspector cannot show the move that was played" (Kd7, Rxb4, Rxc6, Nc6, Ra8) is
+the same structural fact: the pool is the top `multipv + discover` of **one** ranked pass, and in a lost position the order
+among 25 losing moves is noise. Don't chase the rank — pin the move.
+
+## Earlier focus (2026-12-06 — an unread line is not a clean line: `31.Nc6`)
 
 **The report.** `mbot_gnocchipup` played **31.Nc6** on `2k1rb2/2pq2p1/p5r1/1p1b1p2/3N1P2/3P3P/PPP2QB1/3R1RK1 w - - 2 31`
 (note: `model v2 · 3% · SF #7 · 14 cand · d12 · gate 30 · material −12 · −36% win`), and the builder's inspector gated the
