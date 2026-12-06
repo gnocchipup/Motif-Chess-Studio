@@ -72,27 +72,25 @@ game, i.e. the **draft was never saved onto the bot record** (the *model* JSON e
 `modelMaterialFloor` lives on `BotProfile.tuning`, so "saving the json" cannot save it); `model v2 fell back: …` ⇒ the v1
 pipeline played the move, which no inspector report can describe.
 
-**Third report: 40...Rc5 — the floor was a coin flip (`material.ts`, 2026-12-07).** Gauntlet, same bot, 3 % material
-floor, bands **100 / 100 / 80**: `r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`, note
+**Third report: 40...Rc5 — the pass was warm, the report's is cold (`engine.ts`, `play.ts`, 2026-12-07).** Gauntlet, same
+bot, 3 % material floor, bands 100 / 100 / 80: `r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`, note
 `model v2 · 6% · SF #4 · 14 cand · d12 · gate 15 · material −3 · mate −5`; the inspector had 8 material-blocked (incl.
-Rc5) + 5 mated and played nothing but `Ke8`. Measured (`rc5-40-parity.ts`, both passes side by side): Rc5's **material
-walk is identical** in both (`root −3.00 · end −7.00 · def 4.00 · band 4`); what differed was the **loss** — **2.8 %** in
-the warm game pass (its `SF #1` was `Nd5` at −680) and **8.7 %** in the cold inspector pass (`Ke8` at −522). Under a 3 %
-floor that is the difference between "no material verdict at all, kept at 6 %" and "material error, p4 100 %". The mate
-counts agree exactly (5 = 5) because a mate comes from the *score*, not the PV walk — which is the tell.
+Rc5) + 5 mated and played nothing but `Ke8`. `rc5-40-parity.ts` printed the two passes side by side: **the material walk
+is identical** (`root −3.00 · end −7.00 · def 4.00 · band 4`), the **loss** is not — **2.8 %** warm (its `SF #1` was
+`Nd5` at −680) vs **8.7 %** cold (`Ke8` at −522) — and a 3 % floor sits between them. The mate count agreed exactly
+(5 = 5) because a mate comes from the *score*, not the PV walk: the tell.
 
-**The rule now (`material.ts`).** `materialError(profile, cfg, loss, bestDeficit)` fires when **either** arm clears the
-floor: `loss` (the engine's judgement, as before) **or** `materialWinLoss(deficit) − materialWinLoss(bestDeficit)` — the
-material the move gives up over the best material outcome in the pool (`poolBestDeficit`, which skips null/`short`
-lines). `loss <= 0` is exempt, so the engine's own first line can never be a material error and the pool always has
-something to play. `gate.ts` and `inspect.ts` compute the same reference, so a report row and the live gate cannot
-disagree about *why* a move is an error. Sound sacrifices stay safe (their line ends level, or they *are* the best line,
-so the material arm is 0). Measured effect on the reported position: the game note became `material −8` and kept **1**
-of 14 — its own `SF #1` — with Rc5 `p4 100 %` blocked in **both** passes, while the inspector's rows for that position
-did not change (same 8 errors, same bands). What a gate still cannot fix is a pool that *ranks* differently: warm `Nd5`
-vs cold `Ke8`. Parity now holds on "a blocked move is never played", not on "the same move is played". Pinned in
-`tests/modelv2.ts`: the win%-arm boundary (with the reference passed), the material arm at 3 % / 12 %, the best-line
-exemption, `poolBestDeficit` skipping null and unread lines, and the Rc5 shape blocked in a cold **and** a warm pool.
+**The cause is the transposition table.** The builder inspects on a fresh `PostGameAnalyzer` worker every time (empty
+table); a game reuses one `BrowserEngine` for every move, and a tournament pool reuses that worker across games. A warm
+table re-ranks near-equal losing moves, and in a lost position that is the whole difference. **Rejected fix:** a second
+"material arm" on the floor (`materialWinLoss(deficit) − materialWinLoss(bestDeficit)`) — it made the game match by
+blocking 13 of 14 candidates, turning every material loss in a lost position into an error, which kills sound sacrifices
+and legitimate material preferences. Reverted on request (engine judgement only). **The fix that landed:** a v2 ranked
+pass is now **cold** — `BrowserEngine.newGame()` (`ucinewgame` + `isready`, awaited through a `resetWaiters` queue) is
+called by `decideV2Move` before `analyseCandidates`; `V2Engine.newGame` is optional, so every fake and probe still works,
+and the legacy motif paths keep their warm table. After it, the game's pass reproduced the inspector **exactly** —
+`0 of 14 candidates read differently`, `material −8 · mate −5`, kept 1, and the bot drew **`Ke8`**. Pinned in
+`tests/modelv2.ts` (the table is cleared *before* the ranked pass; an engine without the hook still decides).
 
 **Sharing one bot (`src/lib/modelV2/share.ts`, 2026-12-07).** "Share bot (.json)" writes `{ ...V2Model, bot: { format:
 'motif-chess-studio/v2-bot', version: 1, name, description, tuning } }` — the model's own fields stay at the top level, so

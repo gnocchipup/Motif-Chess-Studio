@@ -70,10 +70,7 @@ report on `3r2k1/p1R1B1b1/6p1/5p2/2N5/1r3PP1/1P3P2/5K1R b - - 0 33`: the pool at
 for the off-list move, and §E — a one-ply `b3b2` reading `gain 100 · gainPly 1` and being *forced* by the win-sight tier,
 which is what the game's move note shows: `material −5 · converted +1.00 @p1`). `bot-tuning-check.mjs` (prints the gate
 every bot *record* carries from a workspace backup, flags a v2 bot with the material tier off, duplicate names, and says
-so when handed a model JSON, which carries no tuning at all). `rc5-40-parity.ts` (the **40...Rc5** report on
-`r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`: the game's warm pass and the inspector's cold pass printed side
-by side with every candidate's material walk, band and gate, plus a per-move diff — the measurement that showed the same
-deficit read as 2.8 % worse in one pass and 8.7 % in the other). `material-floor-persist-check.ts` (edit → save → reload keeps
+so when handed a model JSON, which carries no tuning at all). `material-floor-persist-check.ts` (edit → save → reload keeps
 the sliders).
 
 

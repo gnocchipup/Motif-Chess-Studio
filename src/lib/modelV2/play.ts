@@ -25,6 +25,13 @@ export type V2Engine = {
     fen: string, depth: number, multipv: number, maxTimeMs: number,
     options?: { wantPv?: boolean; trajDepths?: number[]; searchmoves?: string[] },
   ): Promise<{ best: string | null; lines: ScoredLine[]; complete: boolean }>;
+  /**
+   * Optional: clear the transposition table before the ranked pass. The builder's report is a *cold* pass (a fresh
+   * analyser worker per inspection), so a game that searches with a warm table ranks the same position differently —
+   * measured on `40...Rc5` (2026-12-06): `Nd5` first warm, `Ke8` first cold, and the move's win% loss moved from 2.8 %
+   * to 8.7 % across a 3 % material floor. A fake without it simply keeps its one table.
+   */
+  newGame?: () => Promise<void> | void;
 };
 
 export type V2DecideInput = {
@@ -454,6 +461,11 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
   const floor = gateConfig.floor;
 
   const analyser = createPlayAnalyser(input.engine, input.budgetMs, input.onActivity, input.shouldAbort);
+  // Start the pass cold, like the builder's report (a fresh analyser worker per inspection). A warm table is what made
+  // the same position read `Nd5`-first in a game and `Ke8`-first in the report, moving a move's win% loss across the
+  // material floor — see `BrowserEngine.newGame` for the measurement.
+  await input.engine.newGame?.();
+  if (input.shouldAbort?.()) throw new Error('Search cancelled.');
   const { cands } = await analyseCandidates(input.fen, input.color, analyser, {
     depth: model.depth,
     multipv: model.multipv,

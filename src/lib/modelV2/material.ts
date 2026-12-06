@@ -67,10 +67,8 @@ export function captureValue(piece?: string | null): number {
  */
 export type MaterialGateConfig = {
   /**
-   * How much a material error must be worth before it is checked, in win% points — the same units as the blunder
-   * floor, so the two thresholds sit side by side. A move clears it when **either** its own win% loss beats it
-   * (the engine's judgement) **or** the material it gives up over the best line's material is worth more than it
-   * (the material's own worth, see `materialError`). 0 = off.
+   * The move's own win% error must reach this before its material is looked at — the same units as the blunder
+   * floor, so the two thresholds sit side by side. 0 = off.
    */
   floor: number;
   /** Chance the error is blocked, keyed by the band where the deficit first appears. */
@@ -240,65 +238,25 @@ export function applyMaterialDebt(
 
 
 /**
- * The best (smallest) material deficit in a pool — the reference a material error is measured against.
- *
- * The material tier used to fire only when *the move's win% loss* (against the engine's first line) beat the floor,
- * and that baseline is noise in a lost position: on `r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`
- * (2026-12-06, `40...Rc5`) a warm pass ranked `Nd5` first at −680 and read Rc5 as **2.8 %** worse — under a 3 % floor,
- * so no material verdict at all — while a cold pass ranked `Ke8` first at −522 and read the same move as **8.7 %**
- * worse and gated it 100 %. Same move, same deficit (4.00 at band 4), opposite outcomes, purely from which losing move
- * the engine put first. The deficit relative to the best *material* outcome in the pool does not move like that.
- */
-export function poolBestDeficit(profiles: (MaterialProfile | null | undefined)[]): number {
-  let best = Infinity;
-  for (const profile of profiles) {
-    if (!profile || profile.short) continue;
-    if (profile.deficit < best) best = profile.deficit;
-  }
-  return Number.isFinite(best) ? best : 0;
-}
-
-/**
- * The gate's view of one profile: is this a material error, and what chance does its band give it of being blocked?
- *
- * Two things make it one, and either is enough:
- * - **the move is a real error by the engine's own measure** — `loss` (its win% loss against the pool's best line)
- *   beats the floor — the original rule; or
- * - **the move gives up material the best line kept** — the deficit's notional worth (`materialWinLoss`) minus that of
- *   `bestDeficit` (the smallest deficit in the pool, see `poolBestDeficit`) beats the floor.
- *
- * The second trigger is what makes the tier reproducible: it reads the *material*, not the engine's ranking. A move
- * that ends a piece down where the best line ends level is an error in every pass; a sound sacrifice (its line ends
- * level, or it *is* the best line) never is.
- *
- * `cfg.floor` is in win% points either way. `null` when the material gate is off, the line is not down material, the
- * line is too short to read (`MaterialProfile.short`), the move gives up no more than the floor (the same inclusive
- * boundary the blunder floor uses), or the move *is* the engine's best (`loss` 0 — the best line can never be a
- * material error, which is what keeps "the bot always has something to play" true).
+ * The gate's view of one profile: is this a material error, and what chance does its band give it of being
+ * blocked? `loss` is the move's own win% error against the best line — the floor is compared with *that*, not
+ * with the material deficit's notional worth, so a 12 % floor cannot gate a move that only gives up 6 % win in
+ * a lost position. `null` when the material gate is off, the line is not down material, the line is too short to
+ * read (`MaterialProfile.short`), or the move gives up no more than the floor (the same inclusive boundary the
+ * blunder floor uses: the floor is the most it may give up).
  */
 export function materialError(
   profile: MaterialProfile | null | undefined,
   cfg: MaterialGateConfig | undefined,
   loss: number,
-  bestDeficit = 0,
-): {
-  band: MaterialBand; deficit: number; winLoss: number; materialLoss: number; trigger: number; gate: number; leak: number;
-} | null {
+): { band: MaterialBand; deficit: number; winLoss: number; gate: number; leak: number } | null {
   if (!profile || !cfg || cfg.floor <= 0) return null;
   // An unread line (`short`) is never a verdict either way: the pipeline re-prices those, and the report says so.
   if (profile.short) return null;
   if (profile.band === null || profile.deficit <= 0) return null;
-  // The engine's own first line is never a material error, however much material its line gives up: it is the line
-  // everything else is measured against, and removing it is how a pool ends up with nothing to play.
-  if (loss <= 0) return null;
-  // What the material is worth against the best line's material, on the same Lichess curve the rest of the gate uses.
-  const materialLoss = Math.max(0, profile.winLoss - materialWinLoss(Math.max(0, bestDeficit)));
-  const trigger = Math.max(loss, materialLoss);
-  if (trigger <= cfg.floor) return null;
+  if (loss <= cfg.floor) return null;
   const gate = Math.min(1, Math.max(0, cfg.gate[profile.band] ?? 0));
-  return {
-    band: profile.band, deficit: profile.deficit, winLoss: profile.winLoss, materialLoss, trigger, gate, leak: 1 - gate,
-  };
+  return { band: profile.band, deficit: profile.deficit, winLoss: profile.winLoss, gate, leak: 1 - gate };
 }
 
 /** `−1.00` → "-1.00": pawns, two decimals, the sign always shown. */

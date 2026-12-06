@@ -134,6 +134,8 @@ export class BrowserEngine {
   private request: SearchRequest | null = null;
   private generation = 0;
   private build: EngineBuild = 'lite';
+  /** Callers waiting for a `readyok` that answers a `newGame()` reset (see below), oldest first. */
+  private resetWaiters: (() => void)[] = [];
   public status: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
 
   /**
@@ -179,6 +181,29 @@ export class BrowserEngine {
     return this.ready;
   }
 
+  /**
+   * Clear the transposition table, so the next search starts **cold** — the way the builder's report does.
+   *
+   * The builder inspects on a fresh `PostGameAnalyzer` worker (a new worker per inspection, so an empty table), while a
+   * game reuses one `BrowserEngine` whose table already holds every position this game has searched — and a tournament
+   * pool reuses that worker across games. That is not cosmetic: measured on
+   * `r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40` (2026-12-06, `40...Rc5`), the same 2.5 s depth-12
+   * MultiPV pass ranked `Nd5` first on a warm worker and `Ke8` first on a cold one, which moved Rc5's win% loss from
+   * 2.8 % to 8.7 % — straight across a 3 % material floor. The v2 policy calls this before its ranked pass, so the game
+   * searches the pass the report describes; the legacy motif paths keep their warm table.
+   *
+   * It never interleaves with a search: a caller that owns the worker (nothing else searching) is the only one let in,
+   * and it returns immediately when the engine is not ready.
+   */
+  async newGame(): Promise<void> {
+    if (!this.worker || this.status !== 'ready' || this.request) return;
+    await new Promise<void>((resolve) => {
+      this.resetWaiters.push(resolve);
+      this.worker?.postMessage('ucinewgame');
+      this.worker?.postMessage('isready');
+    });
+  }
+
   private handleLine(line: string) {
     if (line === 'uciok') {
       this.worker?.postMessage('setoption name Hash value 16');
@@ -186,6 +211,9 @@ export class BrowserEngine {
       return;
     }
     if (line === 'readyok') {
+      // A `readyok` that answers `newGame()` (a reset, not the initial load) belongs to its waiter.
+      const waiter = this.resetWaiters.shift();
+      if (waiter) { waiter(); return; }
       window.clearTimeout(this.loadingTimer);
       this.setStatus('ready');
       this.resolveReady?.();

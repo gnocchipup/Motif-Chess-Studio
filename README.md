@@ -132,21 +132,16 @@ Three sliders adjust the policy — move randomness
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.
 
-**Material banding.** A sixth control holds a move to its *material*: a move whose engine line **ends down material** is a
-*material error* when **either** it gives up at least the **Material error floor** by its own win% loss, **or** the
-material it gives up over the best line's material is worth at least that floor (the deficit is priced on the same
-Lichess curve, so "3%" means about a third of a pawn). The three small **band** sliders then decide how often it is
-blocked — by the ply at which its material deficit first appears: **100%** if it shows on or before ply 4 (a human sees
-that), **80%** by ply 8, **60%** by ply 12, and the remainder is the chance it is played anyway. **Every floor — and
-every `−x% win` in the report — is relative to the best line's own win%** (`win%(best) − win%(move)`), never absolute
-win%: with the best line at 45% win, a 20% floor gates anything under 25%, a move that gives up exactly the floor is
-still inside it, and the summary prints `BEST 45.3% win (the base)` so the numbers can be read without guessing.
-**The material arm is what makes a material error reproducible:** measured on `r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`
-(2026-12-06, `40...Rc5`), the same move with the same deficit read **2.8% worse** in one engine pass (under a 3% floor —
-no verdict, played) and **8.7% worse** in another (blocked), purely because the two passes ranked different losing moves
-first. The deficit against the best line's material does not move like that, so a move that ends a piece down where the
-best line ends level is an error in every pass — while a sound sacrifice (its line ends level, or it *is* the best line)
-never is. The deficit is *root parity minus parity at the end of the line* (mover-POV;
+**Material banding.** A sixth control holds a move to its *material*: a move that gives up at least the **Material error
+floor** (in win%, the same units as the blunder floor) **and** whose engine line ends down material is a *material error*,
+and the three small **band** sliders then decide how often it is blocked — by the ply at which its material deficit first
+appears: **100%** if it shows on or before ply 4 (a human sees that), **80%** by ply 8, **60%** by ply 12, and the
+remainder is the chance it is played anyway. **Every floor — and every `−x% win` in the report — is relative to the best
+line's own win%** (`win%(best) − win%(move)`), never absolute win%: with the best line at 45% win, a 20% floor gates
+anything under 25%, a move that gives up exactly the floor is still inside it, and the summary prints
+`BEST 45.3% win (the base)` so the numbers can be read without guessing. The floor is compared with **the move's own win%
+loss**, not with what the material is worth from an even board: in a lost position a six-pawn line is worth ~33 win% from
+parity, so the other rule gated `h5`/`Qc7` (−6% win) at a 12% floor. The deficit is *root parity minus parity at the end of the line* (mover-POV;
 1 pawn = 100), so a line that dips and gives the material back before its end is not an error at all, and the band comes
 from the ply where it first goes below the root. The gate does **not** wait for the blunder floor — a −6% move that ends
 two pawns down is a material error even with a 30% fitted floor — and two rules keep it honest: the engine's own **first
@@ -185,13 +180,20 @@ picker — a pin never starts a pass on its own): the report prices it with `sea
 a game made even when this pass cannot rank it.
 
 
-**The ranked pass is the whole policy, so it is never starved.** On the v2 path one search decides the move, so the
+**The ranked pass is the whole policy, so it is never starved — and it starts cold.** On the v2 path one search decides
+the move, so the
 pass takes the entire budget the clock allows (the two cheap follow-ups — a depth-4 discovery scan and the off-list
 pricing — run on 120/200 ms floors instead of taking a share), and a v2 move is never given less than **2.5 s** of
 real search in a tournament or in Play. That floor is the builder inspector's own pass length, so a reviewed game and
 a report describe the same search; it is still clamped by the clock (`20 % of what is left`, `remaining − 35 s`) and
-divided by **Simulation speed**. A legacy bot is unchanged and still obeys a "Fast (200 ms)" or "Thorough (1000 ms)"
-cap exactly. Every committed move records how much search it actually bought (`searchMs`), the depth reached, and the
+divided by **Simulation speed**. The pass also **clears the transposition table first** (`ucinewgame`): the inspector
+runs on a fresh analyser worker every time, while a game reuses one worker (and a tournament pool reuses it across
+games), and a warm table re-orders near-equal moves. Measured 2026-12-06 on
+`r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`: the same 2.5 s depth-12 pass ranked `Nd5` first warm and
+`Ke8` first cold, which moved `Rc5`'s win% loss from 2.8 % to 8.7 % — across a 3 % material floor, so the bot played a
+move the report blocked. A legacy bot is unchanged and still obeys a "Fast (200 ms)" or "Thorough (1000 ms)"
+cap exactly, and keeps its warm table. Every committed move records how much search it actually bought (`searchMs`), the
+depth reached, and the
 engine build that decided it, so the review tooltip reads `Clock 10:05 / spent 0.7s (2.5s search) / motif on lite ·
 model v2 · …` instead of leaving the real budget to be guessed.
 

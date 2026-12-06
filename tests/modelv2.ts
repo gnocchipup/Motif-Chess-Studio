@@ -30,7 +30,7 @@ import { fitV2Model, heldOutAgreementRows } from '../src/lib/modelV2/fit';
 import { COVERAGE_MASSES, agreementStats, coverageOf, playedAgreement } from '../src/lib/modelV2/agreement';
 import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates, inspectV2Position } from '../src/lib/modelV2/inspect';
 import { createPlayAnalyser, conversionOn, drawConversion, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS, winLabel, winTargetOf } from '../src/lib/modelV2/play';
-import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, poolBestDeficit, WIN_THRESHOLD, type MaterialProfile } from '../src/lib/modelV2/material';
+import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, WIN_THRESHOLD, type MaterialProfile } from '../src/lib/modelV2/material';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { SHARED_BOT_FORMAT, SHARED_BOT_VERSION, readSharedBotFile, sharedBotFile } from '../src/lib/modelV2/share';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
@@ -117,31 +117,8 @@ assert.equal(lossOf(0, 50), 0, 'a better-than-best score never counts as a loss'
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss }, {}, {}, mulberry32(1)).kept.length, 2, 'exactly at the floor is inside it');
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss - 0.01 }, {}, {}, mulberry32(1)).kept.length, 1, 'a hair worse and the floor gates it');
   const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, gain: 0, gainPly: null, band: 4 as const, short: false };
-  // The 4th argument is the pool's best material outcome; passing the candidate's own deficit makes the *material*
-  // arm worth nothing, so what is tested here is the win%-loss boundary (the original rule).
-  assert.equal(materialError(materialProfileAt, { floor: edgeLoss, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss, 100), null, 'exactly at the floor is not a material error');
-  assert.equal(materialError(materialProfileAt, { floor: edgeLoss - 0.01, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss, 100)?.band, 4, 'a hair worse is');
-  // The material arm: a one-pawn loss against a level best line is worth ~9.1 win%, so a 3 % floor reaches a move whose
-  // own win% loss is far below it — the 40...Rc5 case (2026-12-06: 2.8 % against a warm pass's baseline, 0 % here).
-  const pawnDown = { ...materialProfileAt, deficit: 100, winLoss: 9.1, band: 4 as const };
-  assert.equal(materialError(pawnDown, { floor: 3, gate: { 4: 1, 8: 1, 12: 1 } }, 2.8, 0)?.band, 4, 'the material alone clears a 3 % floor');
-  assert.equal(materialError(pawnDown, { floor: 3, gate: { 4: 1, 8: 1, 12: 1 } }, 2.8, 100), null, 'but not when the best line is down the same pawn');
-  assert.equal(materialError(pawnDown, { floor: 12, gate: { 4: 1, 8: 1, 12: 1 } }, 2.8, 0), null, 'and a floor above the material worth leaves it alone');
-  assert.equal(materialError(pawnDown, { floor: 3, gate: { 4: 1, 8: 1, 12: 1 } }, 0, 0), null, 'the best line is never a material error');
-  assert.equal(poolBestDeficit([null, materialProfileAt, { ...pawnDown, deficit: 300, short: true }]), 100, 'the reference skips null and unread lines');
-
-  // The reported `40...Rc5` shape (2026-12-06, `r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`): the same
-  // move with the same deficit (4.00 at band 4), in two pools that rank the losing moves differently. A 3 % floor read
-  // it as 2.8 % worse in one pass (under the floor, no verdict, played) and 8.7 % in the other (blocked); the material
-  // arm blocks it in both, because the best line ends level in both.
-  const level = { ...materialProfileAt, deficit: 0, winLoss: 0, band: null };
-  const rc5 = { ...materialProfileAt, deficit: 400, winLoss: materialWinLoss(400), band: 4 as const };
-  const rc5Config = { leak: 0, blunderLevel: 0, missMode: 'max' as const, floor: 3, material: { floor: 3, gate: { 4: 1, 8: 1, 12: 1 } } };
-  const coldPool = [cand('a1a2', -522, 1), cand('b1b2', -862, 2)];
-  const warmPool = [cand('a1a2', -680, 1), cand('b1b2', -813, 2)];
-  assert.ok(!applyGate(coldPool, rc5Config, {}, {}, mulberry32(7), [level, rc5]).kept.includes(1), 'Rc5 blocked in the cold pass (8.7 % worse)');
-  assert.ok(!applyGate(warmPool, rc5Config, {}, {}, mulberry32(7), [level, rc5]).kept.includes(1), 'and blocked in the warm pass, where it is only 2.8 % worse');
-  assert.ok(applyGate(warmPool, rc5Config, {}, {}, mulberry32(7), [level, rc5]).kept.includes(0), 'while the best line is always kept');
+  assert.equal(materialError(materialProfileAt, { floor: edgeLoss, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss), null, 'exactly at the floor is not a material error');
+  assert.equal(materialError(materialProfileAt, { floor: edgeLoss - 0.01, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss)?.band, 4, 'a hair worse is');
 }
 
 // ---- sparse rows: phase mirroring, progress, out-of-MPV, trajectory ------------------------------
@@ -272,17 +249,13 @@ const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
   assert.equal(profile.band, 4, 'below the root at ply 2 -> band 4');
   assert.ok(Math.abs(profile.winLoss - materialWinLoss(100)) < 1e-9);
   assert.ok(profile.winLoss > 9 && profile.winLoss < 10, '100 cp is ~9.5 win% on the Lichess curve');
-  assert.equal(materialError(profile, { floor: 5, gate: bands }, 20, 0)?.band, 4, 'a 20 % error that ends a pawn down is a material error');
-  assert.equal(materialError(profile, { floor: 5, gate: bands }, 4.9, 0)?.band, 4, 'and so is a 4.9 % error: the pawn is worth ~9 % on its own (the material arm)');
+  assert.equal(materialError(profile, { floor: 5, gate: bands }, 20)?.band, 4, 'a 20 % error that ends a pawn down is a material error');
+  assert.equal(materialError(profile, { floor: 5, gate: bands }, 4.9), null, 'the same line under the floor is not one');
   assert.equal(
-    materialError(profile, { floor: 5, gate: bands }, 4.9, 100), null,
-    'unless the best line gives up the same pawn, so the move costs nothing in material (the Rxb4 shape: -6 % win, -2 material)',
+    materialError(profile, { floor: 12, gate: bands }, 6), null,
+    'the floor is the move\'s win% error, not what its material is worth from an even board (reported: Rxb4 -6 % win, -2 material, 12 % floor)',
   );
-  assert.equal(
-    materialError(profile, { floor: 12, gate: bands }, 6, 0), null,
-    'and a floor above what the material is worth leaves it alone',
-  );
-  assert.equal(materialError(profile, { floor: 0, gate: bands }, 20, 0), null, 'floor 0 = off');
+  assert.equal(materialError(profile, { floor: 0, gate: bands }, 20), null, 'floor 0 = off');
 }
 {
   // Same loss, but the bill comes due at ply 6: the deeper band is the one that may let it through.
@@ -556,8 +529,7 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   assert.equal(paidShuffle!.deficit, 300, 'the line that does not win it back now ends a piece down');
   assert.equal(paidShuffle!.band, 4, 'first below the pre-capture parity at ply 1 → band 4');
   assert.equal(materialError(paidShuffle, { floor: 5, gate: bands }, 20)?.band, 4, 'so the band can block it');
-  assert.equal(materialError(paidShuffle, { floor: 5, gate: bands }, 4.9, 0)?.band, 4, 'and the 3.00 deficit alone clears a 5 % floor, whatever the engine thinks of the move');
-  assert.equal(materialError(paidShuffle, { floor: 30, gate: bands }, 4.9, 0), null, 'a floor above what the piece is worth leaves it alone');
+  assert.equal(materialError(paidShuffle, { floor: 5, gate: bands }, 4.9), null, 'still only past the material floor');
   assert.match(materialLabel(paidShuffle!), /root −3\.00 · debt \+3\.00 → base 0\.00/, 'and the inspector line says why');
 
   // The debt is only re-paid when the engine's own best line proves it is recoverable. Here nothing can win the
@@ -1137,6 +1109,31 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.ok(v2Game!.moves.some((move) => /model v2/.test(move.tacticalNote ?? '')), 'the v2 policy really decided those moves');
   assert.ok(v2Game!.moves.some((move) => /· d9 ·/.test(move.tacticalNote ?? '')), 'and their notes carry the realised depth');
   assert.ok(v2Game!.moves.every((move) => move.engineBuild === 'lite'), 'every move names the build that decided it');
+
+  // ---- a v2 pass starts cold, like the builder's report ----------------------------------------------
+  // The report is a fresh analyser worker's pass; a game shares one worker (and a tournament pool shares it across
+  // games), whose transposition table reorders near-equal losing moves. Measured 2026-12-06 (`40...Rc5`): the same
+  // 2.5 s depth-12 pass ranked `Nd5` first warm and `Ke8` first cold, moving a move's win% loss from 2.8 % to 8.7 % —
+  // across a 3 % material floor. So the v2 policy clears the table before its ranked pass.
+  {
+    const order: string[] = [];
+    const coldEngine = {
+      newGame: async () => { order.push('newgame'); },
+      searchScored: async () => {
+        order.push('search');
+        return { best: 'a2a3', lines: [{ uci: 'a2a3', rank: 1, whiteCp: 0, whiteMate: null, pv: ['a2a3'] }], complete: true };
+      },
+    };
+    const cold = await decideBotMove(new Chess(), bot, undefined, coldEngine as never, 2500, null, { deterministic: true });
+    assert.ok(cold.model, 'the v2 path decided');
+    assert.deepEqual(order.slice(0, 2), ['newgame', 'search'], 'the table is cleared before the ranked pass');
+    // A fake without `newGame` still works: the policy asks, it never requires.
+    const plainEngine = {
+      searchScored: async () => ({ best: 'a2a3', lines: [{ uci: 'a2a3', rank: 1, whiteCp: 0, whiteMate: null, pv: ['a2a3'] }], complete: true }),
+    };
+    const plain = await decideBotMove(new Chess(), bot, undefined, plainEngine as never, 2500, null, { deterministic: true });
+    assert.ok(plain.model, 'and an engine without the reset still decides');
+  }
 
   // The floor is a v2 rule, not a tournament rule: a legacy bot still obeys the cap.
   const legacyBot: BotProfile = { ...bot, id: 'v1-arena', name: 'Arena v1', modelV2: undefined, tuning: { ...bot.tuning, policy: undefined } };
