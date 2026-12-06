@@ -78,14 +78,21 @@ the player's own move is always priced too, even when it fell outside the top 10
 for every candidate: the motifs right after the move, and the motifs at the end of the engine's line. A motif that is off
 after the move but on at the end of the line is a **hidden** motif — the refutation only appears if you calculate.
 
-**What is fitted.** A conditional logit (`softmax(w · x)`) over 264 weights, shrunk per group (motif weights hardest),
+**What is fitted.** A conditional logit (`softmax(w · x)`) over 288 weights, shrunk per group (motif weights hardest),
 with domain bounds that forbid the model from rewarding a bigger evaluation loss, a slower mate, or a move outside
 MultiPV. A quarter of the games is held out by game id, and the motif λ is chosen by game-grouped 3-fold
 cross-validation, so neither number can be inflated by consecutive moves of the same game.
 
 **The report.** Held-out agreement (how often the model's top pick is the player's move) next to the "always play
 Stockfish #1" baseline — a model that cannot beat that baseline has not earned its place, and the report says so. Then
-the 3-fold CV curve, the learned motif weights (signed, with their phase shift), and the **realism gate**: a move that
+the same positions asked as a **distribution**: take moves from the top of the weight list until they carry 50 / 75 / 90 %
+of the model's probability and check whether the played move is in that set. Top-1 is a harsh test — with several
+near-equal moves the argmax is close to a coin flip — so the report shows the whole ladder (share covered **and** how
+many moves the set holds), the pool ceiling (how often the played move is in the candidate list at all), the played move's
+mean weight-rank, and **what the bot actually plays** once the gate and the temperature draw are applied. A held-out draw
+below the numbers lists every position it was measured on (player's move, model's pick, ✓/✗ in the 75 % set); clicking a
+row loads that position into the inspector, with the move that was played already pinned. Then the 3-fold CV curve, the
+learned motif weights (signed, with their phase shift), and the **realism gate**: a move that
 gives up more than the floor in win% is removed, unless the player's own fitted leak or one of their measured
 **blind spots** (hidden motifs they do not calculate) keeps it. The gate is chosen by matching the simulated severity
 table (`>5%`, `>10%`, `>20%`, mean, p95) to the player's measured one, and the report shows all three tables: player,
@@ -217,7 +224,7 @@ is dropped on load and the bot falls back to the original path instead of half-p
 
 The builder accepts multiple standard-chess PGNs or, on request, downloads public games. **Lichess** takes a username, a game limit, rated/casual/all and any combination of bullet/blitz/rapid/classical speed checkboxes. **Chess.com** takes a username and a month/year (the public API has no game-count limit; that month's archive is downloaded), with the same rated and speed filters applied to each game's time class. **Sample from** then decides which moves the profile learns: **One player** (the exact `White`/`Black` header), **All players** (every move in the collection, so several players can be blended into one personality), **Winners** (only the moves of the side that won each game) or **Losers** (only the losing side). Winners and losers come from the PGN's `Result` tag, so draws and unfinished games are skipped there. Choose a random position count and analyze. For each sampled decision it compares 3-ply motifs after the played move with motifs after up to eight legal alternatives. The resulting preference lift is stored in the bot profile.
 
-This browser implementation ports **30 binary predicates** (material, safety/hanging pieces, mobility, bishop pair, central presence, checks and forking checks, king-zone pressure, holes, infiltration, space, passed pawns, pawn health, development, and more) from the published [BinProp](https://github.com/oripress/BinProp) chess motif libraries. It does not run the original Python/LLM discovery and inference pipeline or claim coverage of all 192 published chess motifs. Unsupported variants/invalid PGNs are skipped.
+This browser implementation ports **36 binary predicates** (material, safety/hanging pieces, mobility, bishop pair, central presence and central-square control, checks and forking checks, a safe check, king safety, king-zone pressure, holes, infiltration, space, passed pawns, pawn health, a wing pawn majority, bad bishops, king activity in simplified positions, castling rights, development, and more) from the published [BinProp](https://github.com/oripress/BinProp) chess motif libraries. It does not run the original Python/LLM discovery and inference pipeline or claim coverage of all 192 published chess motifs (the catalogue in the reference project holds 192 predicates across eight libraries; the six added most recently — centre control, bad bishop, queenside majority, safe check, active king, castling rights — were each proposed independently by two or more of those libraries and had no counterpart here). Unsupported variants/invalid PGNs are skipped.
 
 The integrated book maker writes real sorted, weighted Polyglot `.bin` entries from PGNs, optionally restricted to the sampled moves (one player, all players, winners or losers) and a maximum ply. Upload individual `.bin` files, import all `.bin` files from a selected folder, download generated books, or attach books from the library to any bot. Castling and en-passant follow the Polyglot encoding/hash rules.
 

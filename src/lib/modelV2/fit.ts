@@ -10,6 +10,7 @@
  *    reported agreement is inflated.
  */
 import { Chess } from 'chess.js';
+import { agreementStats, playedAgreement, type AgreementRow } from './agreement';
 import { fitMissRates, type MissModel } from './blindness';
 import { DEFAULT_V2_CALIBRATION, histDistance, heroLoss, lossesFor, meanHeroLoss, severity, type SeverityStats } from './calibration';
 import { buildDataset } from './features';
@@ -134,6 +135,8 @@ export type GateTuning = {
   hero: SeverityStats;
   botUngated: SeverityStats;
   botGated: SeverityStats;
+  /** What the chosen gate + temperature actually plays, against the player's real moves. */
+  played: { share: number; insideSet75: number };
   /** The motif blindness model fitted at the chosen floor. */
   miss: MissModel;
   /** True when the chosen gate matched the player's severity table at least as well as no gate. */
@@ -159,6 +162,10 @@ export function tuneGateOnHoldout(
   options: { temperature: number; seeds: number[]; nMotifs: number; missSamples: V2Analyzed[] },
 ): GateTuning {
   const positions: SimPosition[] = [];
+  /** Played-move index per simulated position, and that position's model probabilities — the sim drops
+   *  one-candidate positions, so these must be collected in the same pass to stay aligned. */
+  const heros: number[] = [];
+  const probsList: number[][] = [];
   for (const raw of samples) {
     const sample = liveCandidateView(raw);
     if (sample.cands.length < 2) continue;
@@ -167,22 +174,29 @@ export function tuneGateOnHoldout(
     };
     const { probs } = rankCandidates(model, root, sample.cands, layout);
     positions.push({ cands: sample.cands, probs, loss: lossesFor(sample.cands), clock: sample.clock });
+    heros.push(sample.heroIdx);
+    probsList.push(probs);
   }
   const hero = severity(samples.map(heroLoss).filter((value) => Number.isFinite(value)));
-  const ungated = severity(simulateMoves(positions, { temperature: options.temperature, seeds: options.seeds, gate: null }).flat);
+  const ungatedSim = simulateMoves(positions, { temperature: options.temperature, seeds: options.seeds, gate: null });
+  const ungated = severity(ungatedSim.flat);
 
   let step1Best = { floor: DEFAULT_V2_CALIBRATION.floor, leak: DEFAULT_V2_CALIBRATION.leak, distance: Infinity };
   let gatedStats = ungated;
+  /** The simulation behind `gatedStats` — the configuration that actually won, so its draws can be re-read. */
+  let gatedSim = ungatedSim;
   const sweep: GateSweepRow[] = [];
   for (const floor of SWEEP_FLOORS) {
     for (const leak of SWEEP_LEAKS) {
       const gate = { floor, leak, blunderLevel: 0, missMode: 'max' as const };
-      const stats = severity(simulateMoves(positions, { temperature: options.temperature, seeds: options.seeds, gate }).flat);
+      const sim = simulateMoves(positions, { temperature: options.temperature, seeds: options.seeds, gate });
+      const stats = severity(sim.flat);
       const distance = histDistance(hero, stats);
       sweep.push({ floor, leak, blunderLevel: 0, distance });
       if (distance < step1Best.distance) {
         step1Best = { floor, leak, distance };
         gatedStats = stats;
+        gatedSim = sim;
       }
     }
   }
@@ -195,12 +209,14 @@ export function tuneGateOnHoldout(
   for (const blunderLevel of SWEEP_BLUNDER_LEVELS) {
     for (const leak of [0, step1Best.leak]) {
       const gate = { floor: step1Best.floor, leak, blunderLevel, missMode: 'max' as const };
-      const stats = severity(simulateMoves(positions, { temperature: options.temperature, seeds: options.seeds, gate, miss: missSource }).flat);
+      const sim = simulateMoves(positions, { temperature: options.temperature, seeds: options.seeds, gate, miss: missSource });
+      const stats = severity(sim.flat);
       const distance = histDistance(hero, stats);
       sweep.push({ floor: step1Best.floor, leak, blunderLevel, distance });
       if (distance < best.distance) {
         best = { floor: step1Best.floor, leak, blunderLevel, distance, stats };
         gatedStats = stats;
+        gatedSim = sim;
       }
     }
   }
@@ -221,9 +237,26 @@ export function tuneGateOnHoldout(
     hero,
     botUngated: ungated,
     botGated: gatedStats,
+    played: playedAgreement(gatedSim.picks, probsList, heros),
     miss,
     beatsUngated: best.distance <= histDistance(hero, ungated) + 1e-9,
   };
+}
+
+/**
+ * The per-position rows behind a model's reported agreement, for the builder's held-out draw table.
+ *
+ * It re-derives the evaluation split with the same `splitByGame` the build used (and the same
+ * "too few games ⇒ evaluate on train, and say so" fallback), then scores the honest candidate view — so a row
+ * can never disagree with the numbers in the report above it. Nothing here is persisted: the model stores
+ * scalars only, because 400 rows of board positions do not belong in a bot profile.
+ */
+export function heldOutAgreementRows(samples: V2Analyzed[], model: V2Model, holdoutFraction = 0.25): AgreementRow[] {
+  const layout = layoutOfModel(model);
+  const { train, holdout } = splitByGame(samples, holdoutFraction);
+  const evaluationSet = holdout.length >= 2 ? holdout : train;
+  const honest = buildDataset(evaluationSet, layout, model.cfg, false);
+  return agreementStats(honest, evaluationSet, Float64Array.from(model.w)).rows;
 }
 
 export type BuildV2Options = {
@@ -317,7 +350,12 @@ export async function fitV2Model(samples: V2Analyzed[], options: BuildV2Options)
   // measured on the training split and the report says so instead of pretending.
   const evaluationSet = holdout.length >= 2 ? holdout : train;
   const honest = buildDataset(evaluationSet, layout, cfg, false);
-  const evaluation = evaluateModel(honest, Float64Array.from(fitted.model.w));
+  const weight = Float64Array.from(fitted.model.w);
+  const evaluation = evaluateModel(honest, weight);
+  // The distribution view of the same positions: how far down the weight list the player's move sits, and
+  // whether it is inside the sets that carry 50 / 75 / 90 % of the model's mass. Its `top1` is the same
+  // statistic as `evaluation.acc` (same dataset, same weights), so the report has one source for it.
+  const agreement = agreementStats(honest, evaluationSet, weight);
   let sfHits = 0;
   for (let index = 0; index < honest.nS; index++) if (honest.heroIdx[index] === 0) sfHits += 1;
 
@@ -336,9 +374,17 @@ export async function fitV2Model(samples: V2Analyzed[], options: BuildV2Options)
     positionsHoldout: holdout.length,
     evaluationSet: holdout.length >= 2 ? 'holdout' : 'train',
     skipMoves: options.skipMoves,
-    holdoutAgreement: evaluation.acc,
+    holdoutAgreement: agreement.stats.top1,
     sfTop1Agreement: honest.nS ? sfHits / honest.nS : 0,
     holdoutNll: evaluation.nll,
+    agreement: {
+      inPool: agreement.stats.inPool,
+      coverage: agreement.stats.coverage,
+      played: tuning.played.share,
+      playedInside: tuning.played.insideSet75,
+      meanHeroProb: agreement.stats.meanHeroProb,
+      meanHeroRank: agreement.stats.meanHeroRank,
+    },
     cvFoldCount: fitted.cvCurve ? 3 : 0,
     cvFolds: fitted.cvCurve ?? [],
     cvBest: fitted.cvNll ?? null,

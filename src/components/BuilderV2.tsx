@@ -16,7 +16,8 @@ import { getEngineBuildPreference } from '../lib/engine';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { botUsername } from '../lib/identity';
 import type { SeverityStats } from '../lib/modelV2/calibration';
-import { fitV2Model, layoutOfModel, sampleV2Positions } from '../lib/modelV2/fit';
+import { fitV2Model, heldOutAgreementRows, layoutOfModel, sampleV2Positions } from '../lib/modelV2/fit';
+import type { AgreementRow } from '../lib/modelV2/agreement';
 import { inspectV2Position, type V2CandidateReport, type V2Inspection } from '../lib/modelV2/inspect';
 import { captureValue, pawnsLabel } from '../lib/modelV2/material';
 import { V2_CFG_ALL, type V2FeatureConfig } from '../lib/modelV2/layout';
@@ -44,7 +45,7 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const FEATURE_LABELS: { key: keyof V2FeatureConfig; label: string; hint: string }[] = [
   { key: 'traj', label: 'Search trajectory', hint: 'How early the engine liked the move (depths 1–11): obvious vs calculated.' },
   { key: 'move', label: 'Move-type priors', hint: 'capture, check, recapture, piece type, centralisation …' },
-  { key: 'motifA', label: 'BinProp motifs · after the move', hint: 'The 30 motifs in the position the move creates.' },
+  { key: 'motifA', label: 'BinProp motifs · after the move', hint: 'The 36 motifs in the position the move creates.' },
   { key: 'motifB', label: 'BinProp motifs · end of the PV', hint: 'The motifs after the engine’s principal variation plays out.' },
   { key: 'phase', label: 'Phase-dependent preferences', hint: 'A separate weight for middlegame and endgame, interpolated by material.' },
   { key: 'progress', label: 'Mate-progress penalty', hint: 'Prefer the faster forced mate; do not shuffle in a won endgame.' },
@@ -349,6 +350,12 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const [inspectBusy, setInspectBusy] = useState(false);
   const [inspection, setInspection] = useState<V2Inspection | null>(null);
   const [fenCopied, setFenCopied] = useState(false);
+  /**
+   * Held-out positions with the player's move, the model's pick and whether that move is inside the model's
+   * 75 % set. Re-derived from the samples this build analysed (never persisted on the bot), so the table and
+   * the report above it are the same measurement.
+   */
+  const [heldOut, setHeldOut] = useState<AgreementRow[]>([]);
   const cancelRef = useRef(false);
 
   /** The saved profile this workshop was opened on, if any — kept for the source caption only. */
@@ -401,6 +408,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     setInspectDebtUsed(0);
     setInspectPlayed('');
     setInspectPlayedUsed('');
+    setHeldOut([]);
   }
 
   /**
@@ -549,6 +557,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
         },
       }));
       setProgress(100); setStage('');
+      setHeldOut(heldOutAgreementRows(analysed, fitted));
       const counted = available > samples.length ? `${samples.length} of ${available}` : `${samples.length}`;
       notify(`Model v2 fitted on ${counted} positions from ${matchingGames} games. Save the bot to keep it.`);
     } catch (error) {
@@ -744,6 +753,14 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   })();
   const bookHereWeight = bookHere.reduce((sum, choice) => sum + choice.weight, 0);
   const topWeight = Math.max(0.01, ...(report?.topMotifs ?? []).map((entry) => Math.abs(entry.weight)));
+  /**
+   * The distribution view of the agreement numbers. `undefined` on a report saved before 2026-12-07 — the
+   * block is additive, so an older bot still renders its four original cells.
+   */
+  const agreement = report?.agreement;
+  const ladder = agreement?.coverage ?? [];
+  const pointAt = (mass: number) => ladder.find((point) => Math.abs(point.mass - mass) < 1e-9);
+  const cover75 = pointAt(0.75);
 
   function downloadModel() {
     if (!draft.modelV2) return;
@@ -868,7 +885,58 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 {report.cvFolds.length > 0 && (
                   <p className="calib-meta">Motif λ by 3-fold CV: {report.cvFolds.map((fold) => `${fold.lam} → ${fold.nll.toFixed(3)}`).join(' · ')} · chose <b>{model.lam.motif}</b>.</p>
                 )}
+                {agreement && ladder.length > 0 && (
+                  <>
+                    <div className="calib-stats">
+                      <div><strong>{Math.round((cover75?.share ?? 0) * 100)}%</strong><span>Played move inside the 75 % set</span></div>
+                      <div><strong>{(cover75?.setSize ?? 0).toFixed(1)}</strong><span>Moves that set holds</span></div>
+                      <div><strong>{Math.round(agreement.inPool * 100)}%</strong><span>Played move in the pool at all (ceiling)</span></div>
+                      <div><strong>{agreement.played === undefined ? '—' : `${Math.round(agreement.played * 100)}%`}</strong><span>Bot as played (gate + draw)</span></div>
+                    </div>
+                    <p className="calib-meta">
+                      Coverage by weight: {ladder.map((point) => `${Math.round(point.mass * 100)}% → ${Math.round(point.share * 100)}% (${point.setSize.toFixed(1)} moves)`).join(' · ')}.
+                      The played move sits {agreement.meanHeroRank.toFixed(1)} down the weight list on average, holding {Math.round(agreement.meanHeroProb * 100)}% of the model's probability.
+                    </p>
+                    <p className="calib-meta">
+                      “Picks the player’s move” is the strict test — the top weight has to be the move itself, and with several near-equal moves that is close to a coin flip. The set figures are the same question asked honestly: take moves from the top of the weight list until they carry 50 / 75 / 90 % of the model’s probability, and ask whether the played move is in that group. A model that ranks like its player keeps the played move inside the group even when it prefers another move.
+                    </p>
+                  </>
+                )}
               </div>
+
+              {heldOut.length > 0 && (
+                <div className="sf-fit-card">
+                  <div className="motif-results-header"><span>HELD-OUT DRAW</span><span>{heldOut.length} positions the model never trained on · click a row to load it into the inspector</span></div>
+                  <div style={{ maxHeight: 360, overflow: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ opacity: 0.6 }}>
+                          {['Move', 'Player played', 'Model picks', 'In the 75 % set'].map((head) => (
+                            <th key={head} style={{ textAlign: 'left', fontWeight: 500, padding: '2px 4px' }}>{head}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {heldOut.slice(0, 200).map((row) => {
+                          const same = row.bestSan === row.san;
+                          return (
+                            <tr
+                              key={row.id}
+                              onClick={() => { setInspectFen(row.fen); setInspectPlayed(row.uci); }}
+                              style={{ cursor: 'pointer', borderTop: '1px solid rgba(255,255,255,0.06)', background: same ? 'rgba(52,211,153,0.08)' : undefined }}
+                            >
+                              <td style={{ padding: '2px 4px', opacity: 0.65 }}>{row.moveNo}{row.color === 'w' ? '.' : '…'}</td>
+                              <td style={{ padding: '2px 4px' }}>{row.san}{row.rank === 0 ? ' · off-list' : ''}</td>
+                              <td style={{ padding: '2px 4px' }}>{row.bestSan} {same ? '✓' : '✗'}</td>
+                              <td style={{ padding: '2px 4px', color: row.covered75 ? '#6ee7b7' : undefined }}>{row.covered75 ? '✓' : '✗'}{row.rank > 0 ? ` rank ${row.rank}` : ''}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               <div className="sf-fit-card">
                 <div className="motif-results-header"><span>REALISM GATE</span><span>{report.gateBeatsUngated ? 'matches the player at least as well as no gate' : 'does NOT beat the ungated model'}</span></div>
@@ -1175,6 +1243,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
             <div className="builder-aside-note">
               <h3>{Math.round(model.report.holdoutAgreement * 100)}% honest agreement</h3>
               <p>
+                {model.report.agreement?.coverage.length
+                  ? `${Math.round((model.report.agreement.coverage.find((point) => Math.abs(point.mass - 0.75) < 1e-9)?.share ?? 0) * 100)}% of the moves it was tested on sit inside its 75% weight set. `
+                  : ''}
                 {[
                   model.cfg.motifA ? 'motifs after the move' : '',
                   model.cfg.motifB ? 'motifs at the end of the PV' : '',

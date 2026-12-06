@@ -1,6 +1,62 @@
 # Active Context
 
-## Current focus (2026-12-06 — pin the played move: a pool is a top-N slice, not the truth)
+## Current focus (2026-12-07 — agreement as a distribution, and six more motifs)
+
+**The ask.** Three questions in one: how are v2 bots tested, is "best match vs actual" the right measure, and could the
+report show a **75 % coverage** statistic — take moves from the top of the weight list until their weights sum to 75 %,
+then ask whether the player's move is inside that set? Plus: how many BinProp motifs do we use, and does the
+`test-artifacts/binprop-chess-move-modeling.zip` catalogue hold predicates we have no counterpart for?
+
+**Answers.**
+- Testing is five layers: `tests/modelv2.ts` (engine-free unit suite), the build-time `V2Report` (held-out agreement +
+  NLL + CV + gate sweep + severity tables), `v2-probe.ts` (same numbers offline with real Stockfish), the position
+  inspector (one FEN), and `runCalibration` (replay through `decideBotMove`, which routes a v2 bot through `decideV2Move`).
+- "Best match vs actual" **is** `holdoutAgreement` — the argmax of the model's own probabilities over the honest candidate
+  view, game-grouped holdout. Three things were missing from it: the pool ceiling (a move outside the top-`multipv`
+  slice can never be predicted, so top-1 is capped), the *played* number (gate + temperature, not the model's preference),
+  and any statement about ranking rather than argmax.
+- The zip holds **192 motifs across 8 libraries**; we used 30 of them. Six concepts recurred across two or more libraries
+  with no counterpart here: centre control (attacks on d4/d5/e4/e5), bad bishop / blocked bishop, wing pawn majority,
+  a safe check, king activity in simplified positions, and castling rights.
+
+**What shipped.**
+- **`src/lib/modelV2/agreement.ts`** (new): `coverageOf(probs, heroIdx, mass)` → `{ covered, setSize, rank, massBefore }`,
+  `agreementStats(dataset, samples, weight)` → scalars + per-position rows, `playedAgreement(picks, probs, heros)`.
+  `covered` is defined as `rank <= setSize`, never as a separate comparison with `mass`, so the two cannot disagree on a
+  boundary. Ties break on candidate index — the same rule `predictSample` uses for its argmax.
+- **The ladder** is `[0.5, 0.75, 0.9, 1]` (`COVERAGE_MASSES`); the 100 % point is the pool ceiling by construction, and a
+  test pins `coverage(1) === inPool`, the monotone chain, and set sizes 1..n.
+- **`fit.ts`**: `agreementStats` on the honest dataset, `holdoutAgreement` now comes from `agreement.stats.top1` (one
+  source, identical to `evaluateModel().acc`); `tuneGateOnHoldout` keeps the winning `SimResult` and reports
+  `played` / `playedInside`; new `heldOutAgreementRows(samples, model)` re-derives the same split for the builder's table.
+- **`V2Report.agreement`** (optional, additive — a report saved before today still renders): `inPool`, `coverage[]`,
+  `played?`, `playedInside?`, `meanHeroProb`, `meanHeroRank`.
+- **BuilderV2 §05**: four new cells (75 % set share, the set's size, the pool ceiling, the bot as played), the coverage
+  ladder as a line, and a **HELD-OUT DRAW** table — player's move, model's pick, ✓/✗ in the 75 % set, rank; clicking a row
+  loads that FEN into the inspector with the played move pinned. The aside names the 75 % figure too.
+- **Six motifs ported** (`src/lib/motifs.ts`): `center_control`, `bad_bishop`, `wing_pawn_majority`,
+  `safe_check_available`, `active_king`, `castling_rights` → **36 motifs**, layout `F = 288` (146 base + 140 slopes).
+- **The mask had to be widened first.** `bitsA`/`bitsB` were one `number` (`1 << index`), i.e. a hard ceiling of 32 bits —
+  30 used, 2 spare. `MotifBits = number | readonly [number, number]` plus `motifBitOn(bits, index)` in `types.ts`; word 0 is
+  motifs 0–31 and word 1 the rest, and the single-word shape is still returned while the catalogue fits in it, so nothing
+  persisted had to change (candidate bits are never stored on a bot — only weights, `motifIds`, gate and report).
+- **`castling_rights` had an off-by-one**: the castling field is `fen().split(' ')[2]`, not `[3]` (that is en passant). The
+  new fixture caught it before it shipped.
+
+**Evidence.** `tests/modelv2.ts` — layout 36/146/288; `coverageOf` on `[0.5, 0.3, 0.2]` (index 1 inside, index 2 outside,
+`massBefore` 0.8), the exact boundary `[0.5, 0.25, 0.25]`, a hero outside the pool, tie-breaking, `playedAgreement`
+3/4 + 2/4; mask boundary (bit 31 readable, bit 32 in word 1, `hiddenMotifIndices` decoding word 1); the six predicates each
+pinned on **and** off (two fixtures for active king, both for bad bishop, plus the start position as the neutral case); the
+report's ladder is monotone and `coverage(1) === inPool`; the draw table's ✓ share and top-1 share equal the report's to
+1e-12. `tsc` clean, `smoke` (36 motifs) / `quality` / `features2` / `material` / `modelv2` pass.
+
+**What to remember.** Top-1 agreement is a *harsh* test, not a broken one: with several near-equal moves the argmax is
+close to a coin flip, and the artifact's own calibration measured 51.6 % top-1 against a 44.8 % "always SF #1" baseline on
+397 held-out positions. Report the ladder beside it, always with the set size — "81 % of played moves are inside the 75 %
+set" means something different when that set is two moves wide than when it is six — and remember the ceiling: a pool is a
+top-N slice, so `inPool` bounds every number above it.
+
+## Earlier focus (2026-12-06 — pin the played move: a pool is a top-N slice, not the truth)
 
 **The report.** On build 8b77472, Black played **29...Ra8** on what was pasted as
 `4nk2/rp3fr1/4qp1Q/p2p4/3P1N2/P6P/1PR2PPK/2R5 b - - 2 29` — which is not a legal FEN (`f` where `p` belongs on f7; the

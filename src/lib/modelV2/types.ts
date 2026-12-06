@@ -33,18 +33,33 @@ export type V2EngineLine = {
   discovered?: boolean;
 };
 
+/**
+ * One BinProp motif snapshot (bit `k` = `MOTIF_IDS[k]`).
+ *
+ * A `number` rather than the original's hex string because the vocabulary started at 30 predicates, which
+ * fit in one 32-bit word. It is no longer capped there: past 32 motifs the snapshot becomes a two-word
+ * tuple (word 0 = motifs 0–31, word 1 = 32–63), so growing the catalogue cannot silently wrap every bit
+ * onto motif 0. Readers must go through `motifBitOn`, never a raw shift — that is what makes both shapes
+ * decode identically and keeps every persisted model readable.
+ */
+export type MotifBits = number | readonly [number, number];
+
+/** Is motif `index` on in this snapshot? Accepts both the single-word and the two-word shape. */
+export function motifBitOn(bits: MotifBits | undefined, index: number): boolean {
+  if (bits === undefined || index < 0) return false;
+  const word = typeof bits === 'number' ? (index < 32 ? bits : 0) : (bits[index < 32 ? 0 : 1] ?? 0);
+  return ((word >>> (index & 31)) & 1) === 1;
+}
+
 /** A candidate move: an engine line plus its MultiPV rank and its BinProp motif bits. */
 export type V2Cand = V2EngineLine & {
   /** 1-based MultiPV rank; 0 = analysed separately with `searchmoves` (off-list). */
   rank: number;
   san?: string;
-  /**
-   * BinProp motif bitmask immediately after the move (bit `k` = `MOTIF_IDS[k]`). A `number` rather than
-   * the original's hex string because this app has 30 motifs, which fit in one 32-bit word.
-   */
-  bitsA?: number;
-  /** BinProp motif bitmask at the end of the engine's principal variation. */
-  bitsB?: number;
+  /** BinProp motif snapshot immediately after the move. */
+  bitsA?: MotifBits;
+  /** BinProp motif snapshot at the end of the engine's principal variation. */
+  bitsB?: MotifBits;
 };
 
 /** A position where the profiled player was to move and their actual move is known. */

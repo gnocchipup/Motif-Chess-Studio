@@ -8,7 +8,7 @@
  */
 
 import { N_SF_BASE, phaseValue, progressPenalty, type Layout, type V2FeatureConfig } from './layout';
-import { TRAJ_DEPTHS, hashStr, type Color, type TimeClass, type V2Analyzed, type V2Cand } from './types';
+import { TRAJ_DEPTHS, hashStr, motifBitOn, type Color, type TimeClass, type V2Analyzed, type V2Cand } from './types';
 import { liveCandidateView, withHeroLine } from './normalize';
 
 /** Lichess win probability mapped to [−1, 1]; multiply a difference by 50 for win% points. */
@@ -88,7 +88,6 @@ const sqFile = (square: string) => square.charCodeAt(0) - 97;
 const sqRank = (square: string) => square.charCodeAt(1) - 49;
 /** Chebyshev distance from the centre, 0..3.5. */
 const cdist = (square: string) => Math.max(Math.abs(sqFile(square) - 3.5), Math.abs(sqRank(square) - 3.5));
-const bitOn = (mask: number | undefined, index: number) => mask !== undefined && ((mask >>> index) & 1) === 1;
 
 /**
  * One sparse row per candidate. `cands` must be ordered best-first (MultiPV order) because the loss
@@ -182,10 +181,10 @@ export function buildRows(root: RootCtx, cands: V2Cand[], layout: Layout, cfg: V
       push(o + 18, move.piece === 'p' ? relativeRank / 7 : 0);
     }
     if (cfg.motifA && cand.bitsA !== undefined) {
-      for (let motif = 0; motif < layout.nMotifs; motif++) if (bitOn(cand.bitsA, motif)) push(layout.offA + motif, 1);
+      for (let motif = 0; motif < layout.nMotifs; motif++) if (motifBitOn(cand.bitsA, motif)) push(layout.offA + motif, 1);
     }
     if (cfg.motifB && cand.bitsB !== undefined) {
-      for (let motif = 0; motif < layout.nMotifs; motif++) if (bitOn(cand.bitsB, motif)) push(layout.offB + motif, 1);
+      for (let motif = 0; motif < layout.nMotifs; motif++) if (motifBitOn(cand.bitsB, motif)) push(layout.offB + motif, 1);
     }
     if (cfg.progress) push(layout.offProgress, progressPenalty(best, cand.cp));
     if (cfg.sf && cand.rank === 0) push(layout.offOutMpv, 1);

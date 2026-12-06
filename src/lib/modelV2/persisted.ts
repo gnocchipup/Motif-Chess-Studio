@@ -26,6 +26,22 @@ export type V2Report = {
   holdoutAgreement: number;
   sfTop1Agreement: number;
   holdoutNll: number;
+  /**
+   * The distribution view of the same held-out positions (see `agreement.ts`): how far down the weight list
+   * the player's move actually sits. Optional because reports saved before 2026-12-07 do not carry it.
+   */
+  agreement?: {
+    /** Ceiling: the played move is in the candidate pool at all. */
+    inPool: number;
+    /** The ladder: share of positions covered, and how many moves the set holds, at 50 / 75 / 90 / 100 %. */
+    coverage: { mass: number; share: number; setSize: number }[];
+    /** What the bot actually plays once the gate and the temperature draw are applied. */
+    played?: number;
+    /** Share of those draws that landed inside the 75 % set. */
+    playedInside?: number;
+    meanHeroProb: number;
+    meanHeroRank: number;
+  };
   /** Motif L2 strengths tried by game-grouped 3-fold CV, and the one that won. */
   cvFoldCount: number;
   cvFolds: { lam: number; nll: number }[];
@@ -145,6 +161,7 @@ function emptyReport(): V2Report {
     ranAt: new Date(0).toISOString(),
     gamesTrain: 0, positionsTrain: 0, gamesHoldout: 0, positionsHoldout: 0, evaluationSet: 'train',
     skipMoves: 0, holdoutAgreement: 0, sfTop1Agreement: 0, holdoutNll: 0,
+    agreement: { inPool: 0, coverage: [], meanHeroProb: 0, meanHeroRank: 0 },
     cvFoldCount: 0, cvFolds: [], cvBest: null, gateSweep: [], gateBeatsUngated: false,
     severityHero: zero, severityBotUngated: zero, severityBotGated: zero, topMotifs: [], learned: [],
   };

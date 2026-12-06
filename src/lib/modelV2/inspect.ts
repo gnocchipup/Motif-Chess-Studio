@@ -22,7 +22,7 @@ import { applyMaterialDebt, materialError, materialLabel, materialProfile, MATER
 import { conversionOn, drawConversion, gateConfigFor, missSourceFor, planV2Candidates, winLabel } from './play';
 import { analyseCandidates, trajectoryDepthsFor, type Analyser } from './pipeline';
 import { normalizeSubset, temperatureOf, temperedSubset } from './sampling';
-import { mulberry32, type Color, type V2Cand } from './types';
+import { motifBitOn, mulberry32, type Color, type V2Cand } from './types';
 import type { V2Model } from './persisted';
 
 /** Feature families in `Layout.group` order (0..6). */
@@ -286,7 +286,7 @@ function pillsFor(model: V2Model, layout: Layout, cand: V2Cand, phase: number): 
   const pills: V2MotifPill[] = [];
   const weightAt = (column: number) => (model.w[column] ?? 0) + phase * (model.w[layout.baseF + column] ?? 0);
   for (let motif = 0; motif < layout.nMotifs; motif++) {
-    if (cand.bitsA === undefined || ((cand.bitsA >>> motif) & 1) === 0) continue;
+    if (!motifBitOn(cand.bitsA, motif)) continue;
     pills.push({
       id: layout.motifIds[motif],
       label: stripPrefix(layout.names[layout.offA + motif]),

@@ -11,7 +11,7 @@
  */
 import { Chess } from 'chess.js';
 import { MOTIFS } from '../motifs';
-import type { Color } from './types';
+import type { Color, MotifBits } from './types';
 
 export const MOTIF_IDS = MOTIFS.map((motif) => motif.id);
 export const MOTIF_LABELS = MOTIFS.map((motif) => motif.label);
@@ -19,19 +19,30 @@ export const MOTIF_LABELS = MOTIFS.map((motif) => motif.label);
 /** The PV window the end-of-PV snapshot is taken from. */
 export const PV_PLIES = 4;
 
-/** Bitmask of the motifs that hold for `color` in this position. */
-export function bitsFromBoard(board: Chess, color: Color): number {
-  let mask = 0;
+/**
+ * Motif snapshot for `color` in this position.
+ *
+ * Two words, not one: a JS number holds 32 bits and the catalogue is past that. Word 0 carries motifs
+ * 0–31 and word 1 the rest, and the single-word shape is still returned while the catalogue fits in it,
+ * so an existing model reads exactly as it was fitted.
+ */
+export function bitsFromBoard(board: Chess, color: Color): MotifBits {
+  let low = 0;
+  let high = 0;
   for (let index = 0; index < MOTIFS.length; index++) {
     // A motif predicate is analytics, never a control-flow decision: one throwing must not stop a build.
+    let on = false;
     try {
-      if (MOTIFS[index].test(board, color)) mask |= 1 << index;
+      on = MOTIFS[index].test(board, color);
     } catch { /* treat as "motif not observed" */ }
+    if (!on) continue;
+    if (index < 32) low = (low | (1 << index)) >>> 0;
+    else high = (high | (1 << (index - 32))) >>> 0;
   }
-  return mask;
+  return MOTIFS.length > 32 ? ([low, high] as const) : low;
 }
 
-export function bitsAt(fen: string, color: Color): number {
+export function bitsAt(fen: string, color: Color): MotifBits {
   try {
     return bitsFromBoard(new Chess(fen), color);
   } catch {
@@ -65,7 +76,7 @@ export function pvPoints(rootFen: string, pv: string[]): { after: string; end: s
 }
 
 /** Both motif snapshots of one candidate, plus its SAN. */
-export function bitsForPv(rootFen: string, pv: string[], color: Color): { a: number; b: number; san: string } {
+export function bitsForPv(rootFen: string, pv: string[], color: Color): { a: MotifBits; b: MotifBits; san: string } {
   const { after, end, san } = pvPoints(rootFen, pv);
   return { a: bitsAt(after, color), b: bitsAt(end, color), san };
 }

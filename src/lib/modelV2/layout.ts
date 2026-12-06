@@ -1,13 +1,14 @@
 /**
- * The model's feature layout, rebuilt for this app's 30-motif vocabulary.
+ * The model's feature layout, rebuilt for this app's 36-motif vocabulary.
  *
  * Column order is the original's: the legacy block (SF + trajectory, move-type, motifs after the move,
  * motifs at the end of the PV, clock context), then one phase-slope column per non-context column, then
  * the mate-progress column, then the out-of-MultiPV indicator. A weight vector shorter than `F` (a model
  * trained without phase slopes) reads as zero slopes, so old models score exactly as they were fitted.
  *
- * With 30 motifs: 49 SF/trajectory + 19 move-type + 30 + 30 motifs + 6 context = 134 base columns,
- * 128 slopes, 1 progress and 1 out-of-MultiPV flag → F = 264.
+ * With `n` motifs: `49` SF/trajectory + `19` move-type + `2n` motif + `6` context = `74 + 2n` base columns,
+ * `68 + 2n` slopes (the context block gets none), `1` progress and `1` out-of-MultiPV flag →
+ * **F = 144 + 4n**. At the shipped 36 motifs that is 146 base, 140 slopes and F = 288.
  */
 
 import { TRAJ_DEPTHS } from './types';

@@ -287,6 +287,31 @@ function ringPressure(board: Chess, color: Color): number {
     board.attackers(square, enemy).every((sq) => board.get(sq)?.type === 'k')).length;
 }
 
+/** The four central squares, the ones "control of the centre" is measured on. */
+const CENTRE: Square[] = ['d4', 'd5', 'e4', 'e5'];
+
+/** Chebyshev distance from the nearest central square (0 = sitting on one). */
+function centreDistance(square: Square): number {
+  let best = 7;
+  for (const target of CENTRE) {
+    best = Math.min(best, Math.max(Math.abs(fileOf(square) - fileOf(target)), Math.abs(rankOf(square) - rankOf(target))));
+  }
+  return best;
+}
+
+/** Bishops of `side` that stand behind three or more of their own pawns: no scope, no targets. */
+function lockedBishops(board: Chess, side: Color): number {
+  const pawns = piecesOf(board, 'p', side);
+  const light = (square: Square) => (fileOf(square) + rankOf(square)) % 2 === 1;
+  return piecesOf(board, 'b', side).filter((bishop) =>
+    pawns.filter((pawn) => light(pawn) === light(bishop)).length >= 3).length;
+}
+
+/** Non-pawn pieces still on the board for `side` — what decides whether an active king is even relevant. */
+function heavyCount(board: Chess, side: Color): number {
+  return (['n', 'b', 'r', 'q'] as PieceSymbol[]).reduce((sum, kind) => sum + piecesOf(board, kind, side).length, 0);
+}
+
 // Browser translations of further published BinProp motifs (names/ideas from
 // claude-opus-5, fable-5, glm-5.2, gpt-5.6-sol libraries; simplified predicates).
 const EXTRA_MOTIFS: Motif[] = [
@@ -350,6 +375,30 @@ const EXTRA_MOTIFS: Motif[] = [
     },
   },
   { id: 'fewer_pawn_weaknesses', label: 'Healthier pawns', library: 'gpt-5.6-sol', description: 'At least two fewer doubled or isolated pawns than the opponent.', test: (b, c) => pawnWeaknesses(b, c) + 2 <= pawnWeaknesses(b, other(c)) },
+  // ---- Ported later (2026-12-07) from the same published catalogue, after auditing all 192 predicates:
+  // each of these was proposed independently by two or more libraries and had no counterpart here.
+  { id: 'center_control', label: 'Centre control', library: 'qwen3.5-397b-a17b', description: 'Attacks more of the four central squares than the opponent.', test: (b, c) => { const held = (side: Color) => CENTRE.filter((square) => b.attackers(square, side).length > 0).length; return held(c) > held(other(c)); } },
+  { id: 'bad_bishop', label: 'Bad bishop', library: 'deepseek-v4-pro', description: 'Own bishops run free of their own pawns while the opponent has one shut in behind them.', test: (b, c) => lockedBishops(b, c) < lockedBishops(b, other(c)) },
+  { id: 'wing_pawn_majority', label: 'Queenside majority', library: 'deepseek-v4-pro', description: 'More pawns on the queenside than the opponent, with both sides still owning a wing.', test: (b, c) => { const wing = (side: Color) => { const pawns = piecesOf(b, 'p', side); return { left: pawns.filter((square) => fileOf(square) <= 3).length, total: pawns.length }; }; const mine = wing(c); const theirs = wing(other(c)); return mine.total >= 5 && theirs.total >= 5 && mine.left > theirs.left; } },
+  {
+    id: 'safe_check_available', label: 'Safe check', library: 'claude-opus-5', description: 'A check the opponent cannot answer by simply taking the checking piece.',
+    test: (b, c) => {
+      const mover = asMover(b, c);
+      if (!mover) return false;
+      // Six is a cap, not a chess rule: a position with fifteen checks is not one where "having a check" is
+      // the interesting fact, and each one costs a board copy.
+      return checkingMoves(b, c).slice(0, 6).some((move) => {
+        const after = new Chess(mover.fen());
+        try { after.move({ from: move.from, to: move.to, promotion: move.promotion }); } catch { return false; }
+        const attackers = after.attackers(move.to, other(c));
+        if (!attackers.length) return true;
+        const cheapest = Math.min(...attackers.map((square) => VALUES[after.get(square)!.type]));
+        return cheapest > VALUES[move.piece];
+      });
+    },
+  },
+  { id: 'active_king', label: 'Active king', library: 'claude-opus-5', description: 'In a simplified position the player\'s king stands closer to the centre than the opponent\'s.', test: (b, c) => { if (heavyCount(b, c) + heavyCount(b, other(c)) > 6) return false; const own = piecesOf(b, 'k', c)[0]; const enemy = piecesOf(b, 'k', other(c))[0]; return !!own && !!enemy && centreDistance(own) < centreDistance(enemy); } },
+  { id: 'castling_rights', label: 'Castling rights', library: 'gpt-5.6-sol', description: 'The player can still castle on at least one side while the opponent cannot.', test: (b, c) => { const rights = b.fen().split(' ')[2] ?? '-'; const has = (letters: string[]) => letters.some((letter) => rights.includes(letter)); return has(c === 'w' ? ['K', 'Q'] : ['k', 'q']) && !has(c === 'w' ? ['k', 'q'] : ['K', 'Q']); } },
 ];
 
 export const MOTIFS: Motif[] = [...BASE_MOTIFS, ...EXTRA_MOTIFS];

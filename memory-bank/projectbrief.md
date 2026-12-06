@@ -13,15 +13,15 @@ no backend, no account, no server-side runtime and no remote database.
    interface preferences and the active study session live in localStorage. A JSON backup
    (format `motif-chess-studio`, version 2) round-trips everything except the latest tournament.
 2. **Human-like opponents.** Two policies coexist, chosen per bot by `tuning.policy`. The **original** policy is
-   30 BinProp motif weights + a measured five-band move-quality mix (with the rank → win%-loss curve behind it) + a
+   36 BinProp motif weights + a measured five-band move-quality mix (with the rank → win%-loss curve behind it) + a
    tuning block (pacing, Stockfish depth/filter, quality fidelity, quality shift, blunder realism, randomness, tactical
    depth and a four-point breadth curve, attack/defence awareness, blunder guard, trouble threshold) + optional Polyglot
    book + rating. The **v2** policy (`src/lib/modelV2/`) is a learned conditional logit over the engine's own ranked
    candidates — rank, eval/win-probability loss, shallow-search trajectory, move type, BinProp motifs after the move and
    at the end of the engine's line, phase slopes and mate progress — plus a *measured* realism gate (win%-loss floor,
    leak, motif blindness) and a temperature draw; no tactical search runs on that path. Both keep the book and rating.
-3. **Published-model honesty.** Only the documented subset of BinProp motifs is implemented; nothing
-   claims to reproduce the original Python/LLM discovery pipeline or all 192 motifs.
+3. **Published-model honesty.** Only the documented subset of BinProp motifs is implemented (36 of the 192 published
+   predicates); nothing claims to reproduce the original Python/LLM discovery pipeline or the whole catalogue.
 4. **Engine check for safety, style stays blind — for the original policy only.** A v1 bot runs one MultiPV pass per
    move: the rank order picks the candidate list and the cp/mate scores grade each candidate against the same Lichess
    win% curve the profile was measured with, so a move's cost is measured rather than inferred from a global

@@ -5,7 +5,7 @@
 - **Play:** setup/pause/resign, legal moves, drag + click, promotions, premoves, board flip,
   collapsible setup, live move-time and advantage charts, PGN copy/download with `[%clk]`/`[%emt]`.
 - **Bots:** PGN profiling (upload or Lichess/Chess.com fetch with rated/speed filters; sample one
-  player, every player, the winners or the losers), 30 BinProp motif weights, 3-ply motif scoring,
+  player, every player, the winners or the losers), 36 BinProp motif weights, 3-ply motif scoring,
   tuning sliders, crafted-puzzle check, save/duplicate/delete.
 - **Bot builder v2 (learned move model):** a second, independent builder (`src/lib/modelV2/`) that fits a
   conditional logit over Stockfish's ranked candidates — MultiPV ranks + eval/win-prob loss, shallow
@@ -14,6 +14,13 @@
   skips the opening book's moves, a quarter of the games is held out by game id, the motif λ is chosen by
   3-fold game-grouped CV, and the gate is chosen by matching the player's own severity table. The report
   prints held-out agreement beside the "always SF #1" baseline and says so when the model does not beat it.
+  **The same positions are also reported as a distribution**: 50 / 75 / 90 / 100 % coverage (take moves from the
+  top of the weight list until they carry that much probability, then check whether the player's move is in the
+  set), each with the set's own width, plus the pool ceiling, the played move's mean rank, and **what the bot
+  actually plays** once the gate and the temperature draw are applied. A **held-out draw** table lists those
+  positions (player's move, model's pick, ✓/✗ in the 75 % set); a row clicked loads the FEN into the inspector
+  with the played move pinned. Top-1 is a harsh test by nature — with several near-equal moves the argmax is
+  close to a coin flip — which is what the ladder exists to show.
   A v2 bot is an ordinary `BotProfile` (`tuning.policy` + `modelV2`), so library/Play/tournaments/Elo/books/
   backups and Calibration all keep working; without Stockfish it falls back to the original policy. The screen also
   has its **own opening-book section** (attach / upload `.bin` / Generate with max ply + Target only), a
@@ -99,9 +106,10 @@
 | --- | --- |
 | `tsc --noEmit` | clean |
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
-| `tests/modelv2.ts` | pass (layout F=264 / 134 base / 128 slopes, 4/2/1 phase axis, sparse rows incl. phase mirroring + progress + out-of-MPV + "not listed" trajectory, win% scale, blindness shrinkage/rates/context/calibrated keeps, gate invariants, sampling + seeded simulation, training-vs-honest views, legacy short weights, λ slopes, synthetic phase sign-flip and motif learning, game-grouped folds + 3-fold λ tuning + CV, `fitV2Model` report, `decideBotMove` v2 path with a fake engine + engine-failure fallback, `normalizeBot` v2 persistence/clamping) |
+| `tests/modelv2.ts` | pass (layout F=288 / 146 base / 140 slopes for 36 motifs, 4/2/1 phase axis, sparse rows incl. phase mirroring + progress + out-of-MPV + "not listed" trajectory, win% scale, blindness shrinkage/rates/context/calibrated keeps, gate invariants, sampling + seeded simulation, training-vs-honest views, legacy short weights, λ slopes, synthetic phase sign-flip and motif learning, game-grouped folds + 3-fold λ tuning + CV, **coverage maths** — `coverageOf` on `[0.5, 0.3, 0.2]` (index 1 inside, index 2 outside), the exact boundary, a hero outside the pool, tie-breaking, `playedAgreement` 3/4 + 2/4 — the **two-word motif mask** (bit 31 readable, bit 32 in word 1, `hiddenMotifIndices` on word 1), the **six ported predicates** each pinned on and off, `fitV2Model` report incl. the monotone ladder with `coverage(1) === inPool` and a draw table that matches it to 1e-12, `decideBotMove` v2 path with a fake engine + engine-failure fallback, `normalizeBot` v2 persistence/clamping) |
 | `test-artifacts/v2-probe.ts` (scratch) | measured — real Stockfish under Node on `tests/fixtures/sample.pgn`: 11 positions, 14 candidates/position, 0.13 s/position (depth 8), CV curve 5→1.6435 … 100→1.6652, gate sweep chose floor 5 (gated mean 0.85 vs ungated 1.04 win%), model 9.8 KB |
 | Playwright `test-artifacts/builder-v2.mjs` | pass — builder v2 → PGN + 12 positions / skip 1 → real depth-12 build → report (3 severity rows) → save → bot appears in the library |
+| Playwright `test-artifacts/builder-v2.mjs` (after the agreement work) | pass — the report reads agreement 100 %, four coverage cells `100 % / 1.5 moves / 100 % pool / 71 % as played`, the ladder `50% → 100% (1.2) · 75% → 100% (1.5) · 90% → 100% (2.6) · 100% → 100% (14.0)` with the played move 1.0 down the list, a **held-out draw of 11 rows**, the severity table still exactly 3 rows (scoped to its own card), and save → library. The 71 % is the point of reporting `played`: the gate and the temperature draw move weight off the argmax even when the model's top pick is always right on this tiny fixture. Screenshots `v2-agreement-cards.png` / `v2-heldout-draw.png`. Fixed two stale selectors on the way (the PGN file input is no longer the only `input[type=file]`, and the severity table now shares the page with the draw table) |
 | Playwright `test-artifacts/v2-live-play.mjs` | pass — save a v2 bot, play it as Black: book move 1, then the model answers `1…e5 2.Nf3`-style with `clock 10:10 / spent 0.7 s / motif / model v2 · 91% · SF #1 · gate 5` (this is the only check that exercises `BrowserEngine.searchScored` with PV + trajectory) |
 | Playwright `test-artifacts/polish-check.mjs` | pass — backup-seeded v2 + legacy bots: v2 card → Bot builder v2 (`model v2` chip) and legacy card → v1 builder; the v2 book section has attach/upload/generate; the inspector on the 28.Qxh5 FEN returns 10 candidates / 9 gated / 50 pills / 4 notes with `Qxh5` the favourite; Copy FEN + flip work in both the inspector and a 200 ms tournament's review (`f`) |
 | `test-artifacts/qxb7-check.mjs` (scratch) | measured — the reported FEN is ply 50 of the reported PGN (right after `25.Bxb7`); Stockfish 19 MultiPV 10 at d13–14: `Qxb7 +1.95`, every alternative `−3.2 … −4.4`, so no engine-scored path can play `25…b5` (the game's move came from the v1 fallback that the `reclaimStale` + `fallback` fixes now prevent and report) |
@@ -117,7 +125,7 @@
 | `tests/features2.ts` | pass (search-ply breadth curve, slider → reply counts 2..14 / 4..20, width↔depth budget, long-clock budget: 11 s plans 11 plies at breadth 50 / 10 at 100 and its ceiling is `MAX_SEARCH_NODES`, the ceiling hands over exactly at `NODE_CAP_BUDGET_MS`, a 2.6 s budget still asks for 239 200 nodes and a 200 ms cap for 19 780, legacy + quality migration, premove, arena pairing, API filters, rollouts) |
 | `tests/tactics.ts` | pass (verified mate, quiet depth, K+P conversion, Qxh5 over Rxf6/Rf4, engine-score lookup, measured-loss gating, undo-pool stress, unsearched-root honesty, long-clock depth 9/11 plies at 11 s vs 7/10 at 2.6 s, telemetry `qShare` / `realisedWidth` / `nodesPerMs`, clock/cancel) |
 | `tests/material.ts` | pass (option B: perft 20/400/8902 vs chess.js, identical scores at d5, determinism, 100 = no pruning, 12-ply clamp, clock-derived budget — a 53 s slice completes **12/12 plies**, `GATE_SAFETY_MS` is the only absolute ceiling, a 3+2 slice and option A's 12 s cap are byte-identical — Qc2 gated / Rf4 kept, attack + defense thresholds, SF #1 exemption, mate-in-one, cancellation, legacy → A / new → B, `maxThinkSeconds` default 1200 / clamp 3600, replay determinism, and **endgame conversion**: the reported threefold-draw position now mates with zero repeated positions, K+R vs K ranks by the plan, the `Rh2…Rh1` shuttle is penalised, `repetitionPenalty` cases) |
-| `tests/smoke.ts` | pass (5 games, 65 book moves, 30 motifs, `onMove` progress plies, `onActivity` watchdog arming, stall-limit scaling, clocks, backup round-trip) |
+| `tests/smoke.ts` | pass (5 games, 65 book moves, 36 motifs, `onMove` progress plies, `onActivity` watchdog arming, stall-limit scaling, clocks, backup round-trip) |
 | `tests/rating-fit.ts` | pass (gauntlet, Elo, `mbot_`, SF-fit, 32 puzzles, backup) |
 | `tests/matchmaking-analysis.ts` | pass |
 | `tests/tactics.ts` | pass (… plus option A reports `onActivity` beats while it searches) |

@@ -15,12 +15,13 @@ src/
     materialGate.ts       # option B: parity gate, attack/defense thresholds, SF exemption, band hand-off
     selection.ts          # band assignment + two-stage sampler (pure, injectable RNG)
     modelV2/              # the v2 policy (ported BinProp move model); see the v2 section below
-      layout.ts           # 264-column feature layout for the 30 motifs, phase axis, mate distance
+      layout.ts           # 288-column feature layout for the 36 motifs, phase axis, mate distance
       features.ts         # sparse rows + packed dataset (training view vs honest view)
-      motifBits.ts        # the two motif snapshots (after move / end of PV) over our 30 predicates
+      motifBits.ts        # the two motif snapshots (after move / end of PV), two-word mask past 32 motifs
       model.ts            # bounded L-BFGS, conditional-logit objective, fit + CV + honest eval
       blindness.ts        # hidden-motif miss rates, context multiplier, calibrated keep probability
       calibration.ts      # win%-loss, severity tables, histogram distance to the player
+      agreement.ts        # top-1 vs cumulative-mass coverage (50/75/90/100 %), played-vs-actual
       gate.ts             # the realism gate (floor, leak, blindness, discovered moves)
       sampling.ts         # temperature draw + slider mapping
       simulate.ts         # seeded simulation shared by the gate sweep and tests
@@ -34,7 +35,7 @@ src/
     qualityAssess.ts      # assessment pass: scored MultiPV per sampled position (analysis worker only)
     winPercent.ts         # the one Lichess win% / accuracy / classification definition
     tacticalGeometry.ts   # packed-board attack potential + static eval (GigaChess)
-    motifs.ts             # 30 BinProp predicates, position features, 3-ply profiling
+    motifs.ts             # 36 BinProp predicates, position features, 3-ply profiling
     timing.ts             # think-time model + clock bookkeeping
     storage.ts            # IndexedDB schema/CRUD, bot normalization/migration, backup import/export
     polyglot.ts           # real Polyglot hashing/book read/write
@@ -133,12 +134,18 @@ memory-bank/              # this documentation
   promise; breadth below 100 is what makes the horizon reliable.
 
 **The v2 policy — `src/lib/modelV2/`** (ported from the BinProp move-modelling project)
-- **Layout.** 134 base columns for our 30 motifs (`49` SF + trajectory, `19` move-type, `30` after-move motifs,
-  `30` end-of-PV motifs, `6` clock context), plus one phase slope for each of the 128 non-context columns, the
-  mate-progress column and the out-of-MultiPV flag → **F = 264**. Motif order is frozen with the model (`motifIds`), so
-  a reordered catalogue cannot silently corrupt an old weight vector. `phaseValue` uses BinProp's **4/2/1** non-pawn
-  scale — *not* `tacticalGeometry.MATERIAL` (which is pawn-valued), or every position would sit somewhere else on the
-  slope than in training.
+- **Layout.** `n` motifs cost four columns each: `49` SF + trajectory, `19` move-type, `2n` motif (after the move and
+  at the end of the PV), `6` clock context = `74 + 2n` base columns, plus one phase slope for each of the `68 + 2n`
+  non-context columns, the mate-progress column and the out-of-MultiPV flag → **F = 144 + 4n**. At the shipped 36 motifs
+  that is 146 base, 140 slopes and **F = 288**. Motif order is frozen with the model (`motifIds`), so a reordered
+  catalogue cannot silently corrupt an old weight vector. `phaseValue` uses BinProp's **4/2/1** non-pawn scale — *not*
+  `tacticalGeometry.MATERIAL` (which is pawn-valued), or every position would sit somewhere else on the slope than in
+  training.
+- **The motif snapshot is two words.** A JS number holds 32 bits and the catalogue outgrew that, so `MotifBits` is
+  `number | readonly [number, number]` and every reader goes through `motifBitOn(bits, index)` (word 0 = motifs 0–31,
+  word 1 = the rest). The single-word shape is still produced while the catalogue fits in it, and candidate bits are never
+  persisted (a bot stores weights, `motifIds`, gate and report), so widening the mask cost no migration. A raw shift anywhere
+  is the bug this prevents: `1 << 32` wraps onto motif 0 and silently merges two predicates.
 - **Units.** Every cp inside the folder is **mover-POV**, with mates saturated to `±(3000 − 10n)` so `mateDistance` can
   read them. `engine.ts` and `gameAnalysis.ts` convert at their own boundary (White-POV → mover-POV, `±10000` mates →
   `±3000`), and `lossOf` reuses the app's one Lichess curve, so a gate floor in win% means the same thing everywhere.
@@ -146,6 +153,19 @@ memory-bank/              # this documentation
   slopes `4×` their source group), fitted by bounded L-BFGS with projected gradients. `modelBounds` forbids a positive
   weight on eval loss, shallow-depth loss or mate progress and pins the out-of-MPV weight to `−0.8` when the dataset has
   no negative rank-0 moves — that pin is what stops an oracle hero line from teaching the model its own identity.
+- **Agreement is reported as a distribution, not only as an argmax** (`agreement.ts`). `top1` is the strict question —
+  the model's highest-weight move *is* the move that was played — and it is capped by `inPool` (a move outside the
+  top-`multipv` slice can never be predicted), so the report always shows that ceiling next to it. The **coverage ladder**
+  asks the ranking question instead: sort candidates by weight, take the shortest prefix whose probabilities reach
+  `mass` ∈ {0.5, 0.75, 0.9, 1}, and check whether the played move is in it. `covered` is defined as `rank <= setSize`
+  (never a second comparison with `mass`, or the two can disagree at the boundary) and ties break on candidate index,
+  the same rule `predictSample` uses for its argmax — which is why `coverage(1) === inPool` and
+  `top1 ≤ coverage(.5) ≤ coverage(.75) ≤ coverage(.9)` hold exactly. The set's **width** is always reported with the
+  share: "81 % of played moves are inside the 75 % set" means something different when the set holds two moves than six.
+  `playedAgreement` reads the gate sweep's own `SimResult`, so the report can also say what the **bot** plays once the
+  leak, the blindness draws and the temperature draw are applied — a number that is always ≤ the model's own agreement.
+  The per-position rows are returned by `heldOutAgreementRows`, which re-derives the *same* split as `fitV2Model`; they
+  stay in React state and are never persisted.
 - **Training view vs honest view.** `withHeroLine` appends the player's separately priced move (rank 0) for fitting and
   blindness; `liveCandidateView` drops oracle-only lines for evaluation and play. `foldsOf` and `splitByGame` group by
   `hashStr(gameId)`, so no fold or holdout can contain a game it trained on.

@@ -81,12 +81,16 @@ Playwright output goes to `test-artifacts/` (gitignored).
 - `tests/quality.ts` — Lichess band thresholds vs `classifyWinDrop`, mover-POV win%, Dirichlet
   smoothing, monotone rank curve, band-mixture invariants, a 4,000-draw sampler check, profile
   persistence/clamping, and the endgame static eval.
-- `tests/modelv2.ts` — the BinProp v2 policy, engine-free: the 264-column layout, phase axis on the
+- `tests/modelv2.ts` — the BinProp v2 policy, engine-free: the 288-column layout (36 motifs), phase axis on the
   4/2/1 scale, sparse rows (phase mirroring, progress, out-of-MPV, trajectory "not listed"), the win%
   scale, blindness shrinkage/rates/context/calibrated keeps, the gate's invariants (best kept, leak,
   discovered never passes), sampling + seeded simulation, training-vs-honest views, legacy short weight
   vectors, λ-vector slopes, synthetic learning (phase sign flip, motif preference), game-grouped folds +
-  3-fold λ tuning + CV, the full `fitV2Model` report, `decideBotMove` on the v2 path with a fake engine
+  3-fold λ tuning + CV, the full `fitV2Model` report, **the coverage ladder** (`coverageOf` on hand-built
+  distributions, the exact boundary, ties, a hero outside the pool; `coverage(1) === inPool`, the monotone
+  chain and the set widths in a real fit; `playedAgreement` over seeded draws; `heldOutAgreementRows`
+  matching the report to 1e-12), **the two-word motif mask** (bit 31, bit 32 in word 1, hidden motifs on
+  word 1) and **the six ported predicates** pinned on and off, `decideBotMove` on the v2 path with a fake engine
   (gate removes the losing move, deterministic replay, engine failure falls back), `normalizeBot`
   persistence (round-trip, truncated vector rejected → legacy policy), and the **position inspector**
   (play weights are a distribution over survivors, `w · x` splits exactly across families, a below-floor

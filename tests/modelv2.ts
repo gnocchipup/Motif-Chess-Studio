@@ -24,8 +24,10 @@ import {
 import {
   DEFAULT_LAM, crossValidate, evaluateModel, fitModel, foldsOf, lambdaVector, rankCandidates, takeSamples,
 } from '../src/lib/modelV2/model';
-import { MOTIF_IDS, MOTIF_LABELS } from '../src/lib/modelV2/motifBits';
-import { fitV2Model } from '../src/lib/modelV2/fit';
+import { MOTIF_IDS, MOTIF_LABELS, bitsFromBoard } from '../src/lib/modelV2/motifBits';
+import { MOTIFS } from '../src/lib/motifs';
+import { fitV2Model, heldOutAgreementRows } from '../src/lib/modelV2/fit';
+import { COVERAGE_MASSES, agreementStats, coverageOf, playedAgreement } from '../src/lib/modelV2/agreement';
 import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates, inspectV2Position } from '../src/lib/modelV2/inspect';
 import { createPlayAnalyser, conversionOn, drawConversion, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS, winLabel, winTargetOf } from '../src/lib/modelV2/play';
 import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, WIN_THRESHOLD, type MaterialProfile } from '../src/lib/modelV2/material';
@@ -33,7 +35,7 @@ import { analyseCandidates } from '../src/lib/modelV2/pipeline';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
 import { simulateMoves, type SimPosition } from '../src/lib/modelV2/simulate';
-import { mulberry32, type V2Analyzed, type V2Cand } from '../src/lib/modelV2/types';
+import { mulberry32, motifBitOn, type V2Analyzed, type V2Cand } from '../src/lib/modelV2/types';
 
 const LAYOUT = makeLayout(MOTIF_IDS, MOTIF_LABELS);
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -54,19 +56,19 @@ function sample(over: Partial<V2Analyzed> & { cands: V2Cand[]; heroIdx: number }
 /** Small deterministic RNG so every stochastic assertion is reproducible. */
 const rnd = mulberry32(20261205);
 
-// ---- layout: our 30 motifs, the artifact's column order -------------------------------------------
-assert.equal(MOTIF_IDS.length, 30, 'the app ships 30 BinProp motifs');
-assert.equal(LAYOUT.nMotifs, 30);
-assert.equal(LAYOUT.baseF, 134, 'baseF = 49 SF+trajectory + 19 move-type + 30 + 30 motifs + 6 context');
+// ---- layout: our 36 motifs, the artifact's column order -------------------------------------------
+assert.equal(MOTIF_IDS.length, 36, 'the app ships 36 BinProp motifs');
+assert.equal(LAYOUT.nMotifs, 36);
+assert.equal(LAYOUT.baseF, 146, 'baseF = 49 SF+trajectory + 19 move-type + 36 + 36 motifs + 6 context');
 assert.equal(LAYOUT.offMove, 49);
 assert.equal(LAYOUT.offA, 68);
-assert.equal(LAYOUT.offB, 98);
-assert.equal(LAYOUT.offCtx, 128);
-assert.equal(LAYOUT.offProgress, 262, 'one phase slope per SF / move / motif column');
-assert.equal(LAYOUT.offOutMpv, 263);
-assert.equal(LAYOUT.F, 264);
+assert.equal(LAYOUT.offB, 104);
+assert.equal(LAYOUT.offCtx, 140);
+assert.equal(LAYOUT.offProgress, 286, 'one phase slope per SF / move / motif column');
+assert.equal(LAYOUT.offOutMpv, 287);
+assert.equal(LAYOUT.F, 288, 'F = 144 + 4n; n = 36');
 assert.equal(LAYOUT.names[LAYOUT.baseF], `${LAYOUT.names[0]} × phase`);
-assert.equal(LAYOUT.names[LAYOUT.offProgress - 1], `${LAYOUT.names[LAYOUT.offB + 29]} × phase`);
+assert.equal(LAYOUT.names[LAYOUT.offProgress - 1], `${LAYOUT.names[LAYOUT.offB + LAYOUT.nMotifs - 1]} × phase`);
 assert.equal(LAYOUT.names[LAYOUT.offProgress], 'slower mate than best (moves/3, cap 2)');
 assert.equal(LAYOUT.group[0], 0);
 assert.equal(LAYOUT.group[LAYOUT.offMove], 1);
@@ -806,10 +808,41 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   }
   const model = await fitV2Model(toySamples, { depth: 8, multipv: 3, discover: 0, skipMoves: 0, randomness: 55 });
   assert.equal(model.version, 1);
-  assert.equal(model.motifIds.length, 30);
+  assert.equal(model.motifIds.length, 36);
   assert.equal(model.w.length, LAYOUT.F);
   assert.ok(model.report.gateSweep.length > 0, 'the gate sweep is reported');
-  assert.equal(model.missRates.length, 30);
+  assert.equal(model.missRates.length, 36);
+
+  // ---- the agreement block: the strict question and the distribution view of it --------------------
+  const agreement = model.report.agreement;
+  assert.ok(agreement, 'a fresh report carries the agreement block');
+  assert.deepEqual(agreement!.coverage.map((point) => point.mass), [0.5, 0.75, 0.9, 1], 'the ladder is 50 / 75 / 90 / 100 %');
+  // Every candidate list here is 3 wide and the hero is index 0 or 1, so nothing can be missing from the pool.
+  assert.ok(Math.abs(agreement!.inPool - 1) < 1e-12, 'the pool ceiling is 100 % in this fixture');
+  assert.ok(model.report.holdoutAgreement <= agreement!.inPool + 1e-12, 'top-1 agreement can never beat the ceiling');
+  assert.ok(model.report.holdoutAgreement >= 0 && model.report.holdoutAgreement <= 1);
+  const shares = agreement!.coverage.map((point) => point.share);
+  assert.ok(shares[0] <= shares[1] + 1e-12 && shares[1] <= shares[2] + 1e-12 && shares[2] <= shares[3] + 1e-12,
+    'the ladder never goes down as the set grows');
+  assert.ok(Math.abs(shares[3] - agreement!.inPool) < 1e-12, 'the 100 % set is the pool itself');
+  const sizes = agreement!.coverage.map((point) => point.setSize);
+  assert.ok(sizes[0] <= sizes[1] && sizes[1] <= sizes[2] && sizes[2] <= sizes[3], 'and the set never shrinks');
+  assert.ok(sizes[0] >= 1 && sizes[3] <= 3, 'set sizes stay inside the pool (1..3 candidates here)');
+  assert.ok(agreement!.meanHeroRank >= 1 && agreement!.meanHeroRank <= 3, 'the played move has a real rank');
+  assert.ok(agreement!.meanHeroProb >= 0 && agreement!.meanHeroProb <= 1);
+  assert.equal(typeof agreement!.played, 'number', 'what the bot actually plays is reported');
+  assert.ok(agreement!.played! >= 0 && agreement!.played! <= 1, 'and it is a rate');
+  assert.ok(agreement!.playedInside! >= 0 && agreement!.playedInside! <= 1);
+
+  // The builder's draw table re-derives the split, so it must agree with the scalars above exactly.
+  const agreementRows = heldOutAgreementRows(toySamples, model);
+  assert.ok(agreementRows.length > 0, 'the held-out draw has rows');
+  const coveredShare = agreementRows.filter((row) => row.covered75).length / agreementRows.length;
+  const reportShare = agreement!.coverage.find((point) => Math.abs(point.mass - 0.75) < 1e-9)!.share;
+  assert.ok(Math.abs(coveredShare - reportShare) < 1e-12, 'the draw table and the report are the same measurement');
+  const top1Share = agreementRows.filter((row) => row.rank === 1).length / agreementRows.length;
+  assert.ok(Math.abs(top1Share - model.report.holdoutAgreement) < 1e-12, 'and so is the top-1 number');
+  assert.ok(agreementRows.every((row) => row.fen && row.uci && row.san), 'each row can be shown and re-inspected');
 
   const bot: BotProfile = {
     id: 'v2-bot', name: 'Model bot', description: 'test',
@@ -1459,6 +1492,91 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.ok(unpinned.candidates.every((row) => row.played === undefined));
 }
 
+
+// ---- coverage: the cumulative-mass question, and the 32-bit motif boundary ------------------------
+{
+  // [0.5, 0.3, 0.2]: the 75 % set is the top two moves (50 % → 80 %), so index 1 is inside and index 2 is not.
+  const probs = [0.5, 0.3, 0.2];
+  const inside = coverageOf(probs, 1, 0.75);
+  assert.equal(inside.covered, true, '0.5 is 50 % and 0.8 reaches 75 %, so the second move is in the set');
+  assert.equal(inside.setSize, 2);
+  assert.equal(inside.rank, 2);
+  const outside = coverageOf(probs, 2, 0.75);
+  assert.equal(outside.covered, false, 'the third move lies beyond a set that closed at 80 %');
+  assert.equal(outside.rank, 3);
+  assert.ok(Math.abs(outside.massBefore - 0.8) < 1e-12, '80 % of the weight sits ahead of it');
+  // A set that lands exactly on the boundary does not reach one move further.
+  const exact = coverageOf([0.5, 0.25, 0.25], 2, 0.75);
+  assert.equal(exact.setSize, 2);
+  assert.equal(exact.covered, false);
+  // Endpoints, a hero outside the pool, and tie-breaking (the same rule predictSample uses for its argmax).
+  assert.equal(coverageOf(probs, 0, 1).covered, true, 'the 100 % set is the pool itself');
+  assert.equal(coverageOf(probs, 9, 0.5).covered, false, 'a move that is not in the pool is never covered');
+  assert.equal(coverageOf(probs, -1, 0.5).rank, 0);
+  assert.equal(coverageOf([0.5, 0.5], 0, 0.5).rank, 1);
+  assert.equal(coverageOf([0.5, 0.5], 1, 0.5).rank, 2);
+  assert.deepEqual([...COVERAGE_MASSES], [0.5, 0.75, 0.9, 1]);
+
+  // The played-move view: every seed counts, and "inside the set" is judged per position, not per draw.
+  const simProbs = [[0.5, 0.3, 0.2], [0.5, 0.3, 0.2]];
+  const played = playedAgreement([[0, 1], [0, 2]], simProbs, [0, 2]);
+  assert.equal(played.share, 3 / 4, 'two of four seeded draws picked the player’s move');
+  assert.equal(played.insideSet75, 2 / 4, 'the favourite is inside the set at both seeds; the third move is not');
+}
+
+{
+  // ---- the two-word motif snapshot -------------------------------------------------------------
+  assert.equal(MOTIFS.length, 36, 'the catalogue grew by six');
+  assert.equal(motifBitOn(1 << 5, 5), true);
+  assert.equal(motifBitOn(1 << 5, 6), false);
+  assert.equal(motifBitOn((1 << 31) >>> 0, 31), true, 'bit 31 is readable — the old single-word ceiling');
+  assert.equal(motifBitOn([0, 1], 32), true, 'bit 32 lives in the second word');
+  assert.equal(motifBitOn([0, 1], 0), false);
+  assert.equal(motifBitOn(undefined, 3), false);
+  assert.deepEqual(hiddenMotifIndices({ bitsA: [0, 0], bitsB: [0, 1 << 5] }, 40), [37], 'hidden motifs decode word 1 too');
+  assert.deepEqual(hiddenMotifIndices({ bitsA: 1, bitsB: 1 | (1 << 7) }, 8), [7]);
+
+  // ---- the six ported predicates, each pinned on and off in a real position ---------------------
+  const has = (id: string, fen: string, color: 'w' | 'b') => {
+    const index = MOTIF_IDS.indexOf(id);
+    assert.ok(index >= 0, `${id} is in the catalogue`);
+    return motifBitOn(bitsFromBoard(new Chess(fen), color), index);
+  };
+
+  // centre control: two pawns on the fourth rank attack all four central squares; the lone king attacks none.
+  const centreFen = '4k3/pp3ppp/8/8/3PP3/8/PP3PPP/4K3 w - - 0 1';
+  assert.equal(has('center_control', centreFen, 'w'), true, 'd4 + e4 attack d5 and e5');
+  assert.equal(has('center_control', centreFen, 'b'), false, 'and the opponent holds fewer');
+  assert.equal(has('center_control', MID_FEN, 'w'), false, 'a balanced centre is not an advantage');
+
+  // bad bishop: three white pawns on the dark squares shut the c1 bishop in, while Black's bishops are free
+  // on both colours. With the full pawn wall each bishop sees four of its own pawns, so neither side is bad.
+  const badBishopFen = 'rnbqkbnr/pppppppp/8/8/8/8/PP3PPP/RNBQKBNR w KQkq - 0 1';
+  assert.equal(has('bad_bishop', badBishopFen, 'w'), true, 'three dark pawns shut c1 in; f1 has only two');
+  assert.equal(has('bad_bishop', badBishopFen, 'b'), false);
+  assert.equal(has('bad_bishop', START_FEN, 'w'), false, 'the starting wall locks both sides equally');
+
+  // queenside majority: 3 v 2 with both sides still owning a wing.
+  const majorityFen = '4k3/pp3ppp/8/8/8/8/PPP2PPP/4K3 w - - 0 1';
+  assert.equal(has('wing_pawn_majority', majorityFen, 'w'), true, 'a2 b2 c2 against a7 b7');
+  assert.equal(has('wing_pawn_majority', majorityFen, 'b'), false);
+  assert.equal(has('wing_pawn_majority', START_FEN, 'w'), false, '4 v 4 is not a majority');
+
+  // safe check: an undefended rook check, and a position with no check at all.
+  assert.equal(has('safe_check_available', '4k3/8/8/8/8/8/8/R3K3 w Q - 0 1', 'w'), true, 'Ra8+ cannot be taken');
+  assert.equal(has('safe_check_available', '4k3/8/8/8/8/8/8/R3K3 w Q - 0 1', 'b'), false, 'no check exists for Black');
+  assert.equal(has('safe_check_available', '4k3/8/8/8/8/8/8/4K3 w - - 0 1', 'w'), false, 'nothing can check');
+
+  // active king: a bare rook ending, where d5 beats d2; and a middlegame, where the motif stands down.
+  assert.equal(has('active_king', END_FEN, 'b'), true, 'the black king is on a central square');
+  assert.equal(has('active_king', END_FEN, 'w'), false, 'the white king is two squares away');
+  assert.equal(has('active_king', MID_FEN, 'w'), false, 'too much material for an active king to mean anything');
+
+  // castling rights: only Black may still castle here.
+  assert.equal(has('castling_rights', 'r3k2r/8/8/8/8/8/8/R3K2R w q - 0 1', 'b'), true);
+  assert.equal(has('castling_rights', 'r3k2r/8/8/8/8/8/8/R3K2R w q - 0 1', 'w'), false);
+  assert.equal(has('castling_rights', START_FEN, 'w'), false, 'when both can castle, neither has the edge');
+}
 
 console.log(`model v2 · layout F=${LAYOUT.F} (${LAYOUT.baseF} base + ${LAYOUT.offProgress - LAYOUT.baseF} slopes) · all checks passed`);
 

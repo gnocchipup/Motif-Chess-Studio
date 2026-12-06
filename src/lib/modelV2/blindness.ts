@@ -16,7 +16,7 @@
 import { lossesFor } from './calibration';
 import { winChance } from './features';
 import { withHeroLine } from './normalize';
-import type { MissMode, V2Analyzed } from './types';
+import { motifBitOn, type MissMode, type MotifBits, type V2Analyzed } from './types';
 
 export type MissModel = {
   missRates: number[];
@@ -28,13 +28,11 @@ export type MissModel = {
 };
 
 /** Indices of motifs that are off in `bitsA` but on in `bitsB` ("hidden until the PV plays out"). */
-export function hiddenMotifIndices(cand: { bitsA?: number; bitsB?: number }, nMotifs: number): number[] {
+export function hiddenMotifIndices(cand: { bitsA?: MotifBits; bitsB?: MotifBits }, nMotifs: number): number[] {
   if (!nMotifs) return [];
-  const a = cand.bitsA ?? 0;
-  const b = cand.bitsB ?? 0;
   const hidden: number[] = [];
   for (let motif = 0; motif < nMotifs; motif++) {
-    if (((b >>> motif) & 1) === 1 && ((a >>> motif) & 1) === 0) hidden.push(motif);
+    if (motifBitOn(cand.bitsB, motif) && !motifBitOn(cand.bitsA, motif)) hidden.push(motif);
   }
   return hidden;
 }
