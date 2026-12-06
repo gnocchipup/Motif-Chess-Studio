@@ -12,7 +12,7 @@
  */
 import { hiddenMotifIndices, keepProbability, missRateFor, type MissSource } from './blindness';
 import { lossesFor } from './calibration';
-import { bandFor, materialError, type MaterialBand, type MaterialGateConfig, type MaterialProfile } from './material';
+import { bandFor, materialError, poolBestDeficit, type MaterialBand, type MaterialGateConfig, type MaterialProfile } from './material';
 import type { MissMode, V2Calibration, V2Cand } from './types';
 
 export type GateConfig = {
@@ -112,6 +112,9 @@ export function applyGate(
   const nClose = losses.filter((loss) => loss <= 10).length;
   const bestCp = cands[0]?.cp ?? 0;
   const nMotifs = miss.missRates?.length ?? 0;
+  // The material reference: the best material outcome available in this pool. A material error is a move that ends
+  // further down than that — a reading that does not depend on which losing move the engine happened to rank first.
+  const bestDeficit = cfg.material ? poolBestDeficit(material ?? []) : 0;
   /**
    * The mate tier, banded like the material tier. The legacy path has always excluded "a move that allows mate
    * while any alternative exists", and the v2 pool had no such rule at all — which in a lost position turns the
@@ -145,7 +148,7 @@ export function applyGate(
     // No `cfg.mate` (an old profile, or a unit test that only cares about the floor) means "block every mated
     // line", which is the pre-banding behaviour.
     const mateKeep = mateBand ? 1 - clamp01(cfg.mate?.gate[mateBand] ?? 1) : 1;
-    const banded = materialError(material?.[index], cfg.material, losses[index]);
+    const banded = materialError(material?.[index], cfg.material, losses[index], bestDeficit);
     const materialKeep = banded ? banded.leak : 1;
     const bandedApplies = mated || banded !== null;
     // The binding tier is the one with the smaller keep; material wins a tie, because its band is the more

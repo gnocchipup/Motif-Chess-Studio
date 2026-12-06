@@ -1093,7 +1093,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
               <Slider
                 label="Material error floor" value={materialFloorValue}
                 display={materialFloorValue === 0 ? 'off' : `${materialFloorValue}% win`}
-                hint="A move that gives up at least this much win% AND whose engine line ends down material is a material error; the bands below decide how often it is blocked. Same units as the blunder floor. 0 leaves material alone."
+                hint="A move whose engine line ends down material is a material error when the material it gives up over the best line is worth at least this much win% — or when its own win% loss is. The bands below say how often one is blocked. 0 leaves material alone."
                 onChange={(value) => updateTuning({ modelMaterialFloor: value })}
               />
             </div>

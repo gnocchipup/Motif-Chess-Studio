@@ -132,16 +132,21 @@ Three sliders adjust the policy — move randomness
 shuffle in a drawn position; the player does not). Without Stockfish a v2 bot falls back to the original motif path
 rather than pretending to have a model.
 
-**Material banding.** A sixth control holds a move to its *material*: a move that gives up at least the **Material error
-floor** (in win%, the same units as the blunder floor) **and** whose engine line ends down material is a *material error*,
-and the three small **band** sliders then decide how often it is blocked — by the ply at which its material deficit first
-appears: **100%** if it shows on or before ply 4 (a human sees that), **80%** by ply 8, **60%** by ply 12, and the
-remainder is the chance it is played anyway. **Every floor — and every `−x% win` in the report — is relative to the best
-line's own win%** (`win%(best) − win%(move)`), never absolute win%: with the best line at 45% win, a 20% floor gates
-anything under 25%, a move that gives up exactly the floor is still inside it, and the summary prints
-`BEST 45.3% win (the base)` so the numbers can be read without guessing. The floor is compared with **the move's own win%
-loss**, not with what the material is worth from an even board: in a lost position a six-pawn line is worth ~33 win% from
-parity, so the other rule gated `h5`/`Qc7` (−6% win) at a 12% floor. The deficit is *root parity minus parity at the end of the line* (mover-POV;
+**Material banding.** A sixth control holds a move to its *material*: a move whose engine line **ends down material** is a
+*material error* when **either** it gives up at least the **Material error floor** by its own win% loss, **or** the
+material it gives up over the best line's material is worth at least that floor (the deficit is priced on the same
+Lichess curve, so "3%" means about a third of a pawn). The three small **band** sliders then decide how often it is
+blocked — by the ply at which its material deficit first appears: **100%** if it shows on or before ply 4 (a human sees
+that), **80%** by ply 8, **60%** by ply 12, and the remainder is the chance it is played anyway. **Every floor — and
+every `−x% win` in the report — is relative to the best line's own win%** (`win%(best) − win%(move)`), never absolute
+win%: with the best line at 45% win, a 20% floor gates anything under 25%, a move that gives up exactly the floor is
+still inside it, and the summary prints `BEST 45.3% win (the base)` so the numbers can be read without guessing.
+**The material arm is what makes a material error reproducible:** measured on `r1r2k2/6R1/4p2B/1n2Np2/3P4/P1nP4/5PP1/2R1K3 b - - 18 40`
+(2026-12-06, `40...Rc5`), the same move with the same deficit read **2.8% worse** in one engine pass (under a 3% floor —
+no verdict, played) and **8.7% worse** in another (blocked), purely because the two passes ranked different losing moves
+first. The deficit against the best line's material does not move like that, so a move that ends a piece down where the
+best line ends level is an error in every pass — while a sound sacrifice (its line ends level, or it *is* the best line)
+never is. The deficit is *root parity minus parity at the end of the line* (mover-POV;
 1 pawn = 100), so a line that dips and gives the material back before its end is not an error at all, and the band comes
 from the ply where it first goes below the root. The gate does **not** wait for the blunder floor — a −6% move that ends
 two pawns down is a material error even with a 30% fitted floor — and two rules keep it honest: the engine's own **first

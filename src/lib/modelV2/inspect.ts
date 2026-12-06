@@ -18,7 +18,7 @@ import { buildRows } from './features';
 import { layoutOfModel } from './fit';
 import { applyGate } from './gate';
 import { phaseLabel, phaseValue, type Layout } from './layout';
-import { applyMaterialDebt, materialError, materialLabel, materialProfile, MATERIAL_BANDS, type MaterialProfile } from './material';
+import { applyMaterialDebt, materialError, materialLabel, materialProfile, poolBestDeficit, MATERIAL_BANDS, type MaterialProfile } from './material';
 import { conversionOn, drawConversion, gateConfigFor, missSourceFor, planV2Candidates, winLabel } from './play';
 import { analyseCandidates, trajectoryDepthsFor, type Analyser } from './pipeline';
 import { normalizeSubset, temperatureOf, temperedSubset } from './sampling';
@@ -386,6 +386,8 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
     input.materialDebt ?? 0,
   );
   const gateRnd = mulberry32(REPORT_GATE_SEED);
+  // The same material reference the live gate uses: the best material outcome in this pool (see `poolBestDeficit`).
+  const bestDeficit = poolBestDeficit(profiles);
   const played = new Array<number>(input.cands.length).fill(0);
   const keptDraws = new Array<number>(input.cands.length).fill(0);
   const convertedDraws = new Array<number>(input.cands.length).fill(0);
@@ -430,7 +432,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       : '';
     const playedText = playWeight > 0 ? `played ${pct(playWeight)} of the time` : 'never played';
     const profile = profiles[index];
-    const reading = materialError(profile, plan.config.material, losses[index]);
+    const reading = materialError(profile, plan.config.material, losses[index], bestDeficit);
     const insideFloor = losses[index] <= plan.config.floor;
     const material: V2CandidateMaterial | undefined = profile ? {
       root: profile.root / 100,
@@ -570,7 +572,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       ? [`${plan.repetitions.length} move${plan.repetitions.length === 1 ? '' : 's'} recreate an earlier position → ×${plan.repeatFactor.toFixed(2)} before the gate.`]
       : []),
     plan.config.material
-      ? `Material banding is on (floor ${plan.config.material.floor}% win): a move that gives up at least that much win% *and* whose line ends down material is a material error — ${materialErrors} here — and each one is blocked on the chance of the band where the deficit first appears: ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked)` : ''}. The floor is compared with the move's own win% loss, not with what the material is worth. It does not wait for the blunder floor, the band is the only way such a move is played (blindness cannot rescue it), and the best line can never be one of these (its own loss is 0, so no floor reaches it). A line that dips and gives the material back before its end is not a material error.`
+      ? `Material banding is on (floor ${plan.config.material.floor}% win): a move is a material error when it clears that floor **either** by its own win% loss **or** by the material it gives up over the best line in this pool (the best material outcome here ends ${(bestDeficit / 100).toFixed(2)} down) — ${materialErrors} here — and each one is blocked on the chance of the band where the deficit first appears: ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked)` : ''}. The material arm of that test reads the deficit, not the engine's ranking, so it cannot flip between two passes over the same position; the win% arm is the engine's own judgement. It does not wait for the blunder floor, the band is the only way such a move is played (blindness cannot rescue it), and the best line can never be one of these (its own loss is 0, so no floor reaches it). A line that dips and gives the material back before its end is not a material error.`
       : 'Material banding is off (Material error floor 0): every candidate is judged on win% alone.',
     ...(materialUnread > 0
       ? [`${materialUnread} line${materialUnread === 1 ? ' is' : 's are'} too short or unreadable for the material walk (the PV stopped before the opponent replied), so the material tier passed no judgement on ${materialUnread === 1 ? 'it' : 'them'}. Unread is not clean: the row says which, and the live policy re-prices such a line in its pricing batch (to ${MATERIAL_BANDS[0]} plies) before the gate ever reads it — that is the difference between this report and a game.`]
