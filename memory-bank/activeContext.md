@@ -1,5 +1,19 @@
 # Active Context
 
+## Added (2026-12-07 — a hidden mass bot builder, Lichess only)
+
+`src/components/MassBuilder.tsx` is a spreadsheet that builds many v2 bots in one run. A **DEFAULTS** row holds the
+Lichess filters (rated + speed checkboxes), the sample-from-target and book-from-target flags, the book min-games
+(Polyglot `-min-game`, default 2) and max-ply (22), and every Play-style number (Temp, blunder floor, leak, motif
+blindness, rep penalty, material floor, the three error bands, the three win bands). Each player row overrides any
+cell — a blank cell inherits the default (numeric cells show the default as a placeholder, so an untouched row simply
+follows the defaults). **Start** walks the rows with a username **one at a time**: fetch Lichess → `sampleV2Positions`
+(mode `player`, or `all` when SAMPLE is off) → `analysePosition` per position (Stockfish d12, top 10 + 4 discovered)
+→ `fitV2Model` → a target-only book (`createBook(..., bookMinCount)`) → `normalizeBot` + `saveBot`, with a per-row
+status cell and a Stop button; a failed row shows its error and the batch continues. Reached only by **Ctrl+Alt+M** or
+`#mass` (App adds `'mass'` to `View`, a hidden `useEffect` keydown/hash hook, and a render block) — deliberately absent
+from the sidebar. `tsc` clean, `vite build` 3,872.40 kB. Not yet exercised against a live Lichess + engine run.
+
 ## Added (2026-12-07 — a Delete bot action in Bot builder v2)
 
 There was no way to delete a v2 bot: delete lived only in the **v1** builder footer (`deleteDraft`), and a bot that

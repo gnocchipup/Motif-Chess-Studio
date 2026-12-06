@@ -8,6 +8,7 @@ import {
   FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, X, Zap,
 } from 'lucide-react';
 import BuilderV2 from './components/BuilderV2';
+import MassBuilder from './components/MassBuilder';
 import ChessBoard from './components/ChessBoard';
 import GameCharts from './components/GameCharts';
 import PuzzleCheck from './components/PuzzleCheck';
@@ -1406,6 +1407,16 @@ export default function App() {
   const turn = viewedPosition.turn();
   const isHistorical = viewPly !== null;
   const activeControl = gameState === 'setup' ? timeControl : activeControlRef.current;
+  // Hidden mass builder: reachable by Ctrl+Alt+M or `#mass`, never from the sidebar.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.altKey && (event.key === 'm' || event.key === 'M')) { event.preventDefault(); setView('mass'); }
+    };
+    window.addEventListener('keydown', onKey);
+    if (window.location.hash === '#mass') setView('mass');
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const bookName = books.find((book) => book.id === draft?.bookId)?.name;
 
   return (
@@ -1803,6 +1814,21 @@ export default function App() {
                 />
               </motion.div>
             )}
+            {view === 'mass' && (
+              <motion.div key="mass" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+                <MassBuilder
+                  engineReady={engineStatus === 'ready'}
+                  notify={showNotice}
+                  onBusy={(busy) => setBuilderBusy(busy ? 'Mass builder' : '')}
+                  onWorkspaceChanged={(bot, book) => {
+                    setBots((current) => [...current.filter((item) => item.id !== bot.id), bot]);
+                    if (book) setBooks((current) => [...current.filter((item) => item.id !== book.id), book]);
+                    setSelectedBotId(bot.id);
+                  }}
+                />
+              </motion.div>
+            )}
+
             {view === 'builder' && (
               <motion.div key="builder" className="view-content builder-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
                 <Header eyebrow={builderMode === 'edit' ? '05 / PERSONALITY LAB · EDITING' : '05 / PERSONALITY LAB · NEW'} title={builderMode === 'edit' ? <>Editing <em>{draft?.name || 'this bot'}.</em></> : <>Build a player, <em>not a preset.</em></>} description="Give your bot a playing history, an opening repertoire, and its own sense of time." action={<button type="button" className="outline-button" onClick={startNewBot}><Plus size={16} /> New personality</button>} />

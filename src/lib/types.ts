@@ -1,7 +1,7 @@
 import type { Color, PieceSymbol, Square } from 'chess.js';
 import type { V2Model } from './modelV2/persisted';
 
-export type View = 'play' | 'study' | 'tournament' | 'library' | 'builder' | 'builder2' | 'books' | 'storage';
+export type View = 'play' | 'study' | 'tournament' | 'library' | 'builder' | 'builder2' | 'mass' | 'books' | 'storage';
 
 export type UserProfile = {
   username: string;
