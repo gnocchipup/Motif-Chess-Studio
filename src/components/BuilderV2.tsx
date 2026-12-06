@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Chess } from 'chess.js';
-import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Sparkles, Upload, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { getEngineBuildPreference } from '../lib/engine';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { botUsername } from '../lib/identity';
@@ -306,10 +306,12 @@ type Props = {
   /** Opened from the library: this bot's model, gate and identity are loaded into the workshop. */
   openBot?: BotProfile | null;
   onPlay: (botId: string) => void;
+  /** Delete a saved bot from the library and storage (App confirms, removes and navigates away). */
+  onDeleteBot?: (botId: string) => void;
   onOpenLibrary: () => void;
 };
 
-export default function BuilderV2({ bots, books, engineReady, notify, onBusy, onWorkspaceChanged, onBookSaved, openBot, onPlay, onOpenLibrary }: Props) {
+export default function BuilderV2({ bots, books, engineReady, notify, onBusy, onWorkspaceChanged, onBookSaved, openBot, onPlay, onDeleteBot, onOpenLibrary }: Props) {
   const [draft, setDraft] = useState<BotProfile>(() => openBot ? structuredClone(openBot) : blankV2Bot());
   const [rawPgn, setRawPgn] = useState('');
   const [sourceLabel, setSourceLabel] = useState('');
@@ -334,6 +336,8 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   // and the automatic one cover the same window rather than leaving one Black ply to the model.
   const [maxBookPly, setMaxBookPly] = useState(22);
   const [targetOnly, setTargetOnly] = useState(true);
+  // Polyglot `-min-game`: keep a book move only if the sampled population played it at least this many times.
+  const [minBookCount, setMinBookCount] = useState(1);
   const [bookBusy, setBookBusy] = useState(false);
   const [inspectFen, setInspectFen] = useState(START_FEN);
   const [inspectCapture, setInspectCapture] = useState('');
@@ -586,11 +590,11 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     try {
       const games = await bookGames();
       const name = `${draft.name.trim() || sampleSelectorLabel(selector)} · opening`;
-      const book = createBook(games, name, Math.max(1, Math.min(80, maxBookPly)), targetOnly ? selector : null);
+      const book = createBook(games, name, Math.max(1, Math.min(80, maxBookPly)), targetOnly ? selector : null, minBookCount);
       await saveBook(book);
       onBookSaved?.(book);
       setDraft((current) => ({ ...current, bookId: book.id }));
-      notify(`${book.name} created and attached (${book.entryCount} moves). Save the bot to keep the link.`);
+      notify(`${book.name} created and attached (${book.entryCount} moves${minBookCount > 1 ? ` · each played ≥ ${minBookCount}×` : ''}). Save the bot to keep the link.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not generate the book.', true);
     } finally { setBookBusy(false); }
@@ -1039,6 +1043,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
               </div>
               <div className="generate-options">
                 <label className="mini-field">MAX PLY <input type="number" min="1" max="80" value={maxBookPly} onChange={(event) => setMaxBookPly(Number(event.target.value))} /></label>
+                <label className="mini-field" title="Keep a book move only if the sampled players played it at least this many times from the same position (Polyglot's -min-game). 1 keeps every move; 2+ drops one-off novelties.">MIN TIMES PLAYED <input type="number" min="1" max="99" value={minBookCount} onChange={(event) => setMinBookCount(Math.max(1, Math.min(99, Number(event.target.value) || 1)))} /></label>
                 <label className="checkbox-field"><input type="checkbox" checked={targetOnly} onChange={(event) => setTargetOnly(event.target.checked)} /> Target only</label>
                 <button className="text-action" type="button" onClick={generateBook} disabled={!rawPgn || bookBusy || !!busy}>
                   {bookBusy ? <LoaderCircle className="spin" size={15} /> : null} Generate .bin <ArrowRight size={15} />
@@ -1054,6 +1059,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
             )}
             <p className="field-caption wrap">
               A book always starts at <strong>ply 1</strong> — SKIP MOVES never trims its beginning, it only decides where the book ends and the model takes over. The model decides from move {skipMoves}, so saving without a book builds one from ply 1 to ply {Math.max(2, Math.min(80, skipMoves * 2 - 2))} out of the same sampled population: no overlap, no gap.
+              {' '}<strong>MIN TIMES PLAYED</strong> applies the polyglot <em>-min-game</em> filter here: a move the sampled players made fewer than that many times from a position is dropped, so a one-off novelty stays out. The automatic save-time book ignores it and keeps every sampled move, so it never leaves a hole before the model takes over.
             </p>
           </section>
 
@@ -1325,6 +1331,13 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
           >
             <Play size={16} /> Play this bot
           </button>
+          {/* A saved bot can be removed from here: the v1 builder footer never shows for a v2 bot, so without
+              this there was no way to delete one. Shown only once the draft is actually on a saved record. */}
+          {onDeleteBot && bots.some((bot) => bot.id === draft.id) && (
+            <button type="button" className="delete-link" onClick={() => onDeleteBot(draft.id)} disabled={!!busy}>
+              <Trash2 size={15} /> Delete bot
+            </button>
+          )}
         </aside>
       </div>
     </div>

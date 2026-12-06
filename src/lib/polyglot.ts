@@ -129,7 +129,16 @@ export function bookMove(book: BookRecord, fen: string, legal: Move[]): Move | n
  * move, a name keeps one player's moves (legacy form), and a `SampleSelector` keeps the same
  * population the motif analysis sampled (all players / winners / losers).
  */
-export function createBook(games: ParsedGame[], name: string, maxPly: number, sample: SampleSelector | string | null = null): BookRecord {
+export function createBook(
+  games: ParsedGame[], name: string, maxPly: number,
+  sample: SampleSelector | string | null = null,
+  /**
+   * Polyglot `make-book -min-game`: keep a move only if the sampled population played it at least this many
+   * times from the same position. 1 keeps every move (the default, so existing callers are unchanged); a
+   * higher floor drops one-off novelties so they never enter the repertoire.
+   */
+  minCount = 1,
+): BookRecord {
   const entries = new Map<string, { key: bigint; move: number; count: number }>();
   const selector: SampleSelector | null = typeof sample === 'string' ? { mode: 'player', name: sample } : sample;
 
@@ -151,7 +160,16 @@ export function createBook(games: ParsedGame[], name: string, maxPly: number, sa
   }
 
   if (!entries.size) throw new Error('No matching moves found to make a book. Check the player name and PGN.');
-  const sorted = [...entries.values()].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : a.move - b.move);
+  // Drop a move the sampled population played fewer than `floor` times from this position — Polyglot's own
+  // `-min-game` filter, so a single novelty does not enter the repertoire.
+  const floor = Math.max(1, Math.floor(minCount));
+  const kept = [...entries.values()].filter((entry) => entry.count >= floor);
+  if (!kept.length) {
+    throw new Error(floor > 1
+      ? `No move was played at least ${floor} times — lower MIN TIMES PLAYED or add games.`
+      : 'No matching moves found to make a book. Check the player name and PGN.');
+  }
+  const sorted = kept.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : a.move - b.move);
   const buffer = new ArrayBuffer(sorted.length * 16);
   const view = new DataView(buffer);
   sorted.forEach((entry, index) => {

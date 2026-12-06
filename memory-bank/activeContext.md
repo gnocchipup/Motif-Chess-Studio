@@ -1,5 +1,59 @@
 # Active Context
 
+## Added (2026-12-07 — a Delete bot action in Bot builder v2)
+
+There was no way to delete a v2 bot: delete lived only in the **v1** builder footer (`deleteDraft`), and a bot that
+carries a `modelV2` opens in `builder2`, whose aside had Save / Save as new / Share / Import / Play but no delete.
+`BuilderV2` now takes an `onDeleteBot` prop and renders a `delete-link` **Delete bot** in the aside when the draft is a
+saved record (`bots.some(b => b.id === draft.id)`), disabled while a build or save runs. `App.deleteV2Bot` confirms,
+`removeBot`s it from IndexedDB, drops it from `bots`, clears `builderV2BotId` and returns to the library. `tsc` clean,
+`vite build` 3,859.30 kB.
+
+## Added (2026-12-07 — a "MIN TIMES PLAYED" filter on the v2 bookmaker)
+
+The Builder v2 opening-book generator (section 06) can now drop thin lines. `createBook(games, name, maxPly,
+sample, minCount = 1)` keeps a Polyglot entry only when the sampled population played that move at least
+`minCount` times from the same position — that is Polyglot's own `make-book -min-game`, the standard filter
+("times played"; the entry weight already *is* that count). It is wired into the manual **Generate .bin** only
+(new state `minBookCount`, a **MIN TIMES PLAYED** field beside MAX PLY, and the notify names the floor); the
+save-time auto-book still passes no floor, so it keeps every sampled move and never leaves a gap before the
+model takes over. A floor nothing reaches throws a clear error instead of writing an empty book. Pinned in
+`tests/smoke.ts` (the five starter games play 1.e4 ×3 / 1.d4 ×1 / 1.c4 ×1, so a floor of 2 leaves only 1.e4 at
+the start and drops the singles, and a floor of 99 throws). `tsc` clean, `smoke` / `modelv2` pass.
+
+## Fixed (2026-12-07 — a tournament PGN collapsed into one group and trained on nothing)
+
+**Report.** Building a v2 bot from an app-exported tournament PGN ("generic humans", All players) produced a
+model whose LEARNED PREFERENCES card read *"No motif weight survived the shrinkage"*. The exported bot JSON was
+decisive: `w` was all zeros except the pinned out-of-MPV `-0.8`, with `positionsTrain: 0`, `gamesTrain: 0`,
+`topMotifs: []`, `learned: []`, and `holdoutAgreement === sfTop1Agreement` (0.446) — a blank model that just copies
+Stockfish's #1. (The earlier "motif features were toggled off" theory was wrong: the JSON shows `cfg.motifA/motifB`
+both `true`.)
+
+**Cause.** `arena.ts` writes `[Site "Local browser"]` for every game it plays and no unique `[Link]`, and `gameKeyOf`
+returned `Site` as the game identity — so every game in the tournament collapsed to the single key `"Local browser"`.
+`splitByGame` therefore saw one "game": for that key's hash it landed entirely in the **holdout**, leaving `train`
+empty. `fitModel` on an empty dataset returns `w = 0` everywhere (only `modelBounds` pins the out-of-MPV column to
+`-0.8`), and with all-equal zero scores the argmax is candidate 0 = SF #1 — so `holdoutAgreement` equals
+`sfTop1Agreement` by construction. The old fallback (`holdout.length >= 2 ? holdout : train`) only guarded the
+holdout-empty side, never **train**-empty.
+
+**Fix (`src/lib/modelV2/fit.ts`).**
+- `gameKeyOf` treats a `Site` as a game identity only when it is a URL (Lichess/Chess.com put the game id in it); a
+  constant venue like `"Local browser"` falls through to `White/Black/Date/Round#index`, so distinct games can never
+  share a group and the collection index is a hard uniqueness tiebreaker. A `Link` numeric id still groups duplicate
+  imports (a repeated game stays one group).
+- `fitV2Model` (and `heldOutAgreementRows`) never train/evaluate on an empty split: if `train` is empty (a collapsed
+  grouping, or a single game whose hash lands in the holdout bucket) it trains on **all** samples, sets `holdout = []`,
+  and the report says `evaluationSet: 'train'` with `positionsHoldout 0`. Worst case is now an honest "not held out"
+  model, never a blank one.
+
+**Evidence.** `tests/modelv2.ts` new block: two `[Site "Local browser"]` games get different keys; the same `Link` id
+still groups; a sample set collapsed onto one holdout-hashing game id yields `positionsTrain > 0`,
+`evaluationSet 'train'`, and non-zero weights. `tsc` clean, `modelv2` and `smoke` pass. Rebuilding the reported PGN now
+splits ~75/25 and learns real motif/engine weights. (A constant *URL* `Site` would still collapse the grouping, but the
+empty-train guard keeps the model real — only the honest holdout is lost, which the report states plainly.)
+
 ## Reported: 39...Ra8 was played although the inspector says MATERIAL GATED (2026-12-06)
 
 **The report.** `mbot_oh_no_my_queen` (Black, v2) played **39...Ra8** against `mbot_batman_chess` on

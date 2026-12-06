@@ -67,12 +67,15 @@ const SAMPLE_MODE_SUBJECT: Record<SampleMode, string> = {
 type Notice = { message: string; error?: boolean };
 type PickerWindow = Window & { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> };
 
-const NAV: { id: View; label: string; icon: typeof Swords }[] = [
+const NAV: { id: View; label: string; icon: typeof Swords; /** In the list but not shown in the sidebar (still routable, e.g. a v1 bot opened from the library). */ hidden?: boolean }[] = [
   { id: 'play', label: 'Play a game', icon: Swords },
   { id: 'study', label: 'PGN / FEN study', icon: FlaskConical },
   { id: 'tournament', label: 'Tournament', icon: Trophy },
   { id: 'library', label: 'Bot library', icon: Library },
-  { id: 'builder', label: 'Bot builder', icon: SlidersHorizontal },
+  // The original (v1) builder is hidden while we move to v2. It is NOT removed — the view, the routing and
+  // every v1 bot still work, and a v1 bot opened from the library still lands here. Restore by deleting
+  // `hidden: true`.
+  { id: 'builder', label: 'Bot builder', icon: SlidersHorizontal, hidden: true },
   { id: 'builder2', label: 'Bot builder v2', icon: Sparkles },
   { id: 'books', label: 'Opening books', icon: BookOpen },
   { id: 'storage', label: 'Data & storage', icon: HardDrive },
@@ -1060,6 +1063,20 @@ export default function App() {
     } catch { showNotice('Could not delete this bot.', true); }
   }
 
+  /** Delete a saved v2 bot from the library, then return there (a v2 bot never renders the v1 delete footer). */
+  async function deleteV2Bot(botId: string) {
+    const target = bots.find((bot) => bot.id === botId);
+    if (!target) return;
+    if (!window.confirm(`Delete ${target.name || 'this bot'}? This cannot be undone unless you have a backup.`)) return;
+    try {
+      await removeBot(botId);
+      setBots((current) => current.filter((bot) => bot.id !== botId));
+      setBuilderV2BotId('');
+      setView('library');
+      showNotice('Model bot removed.');
+    } catch { showNotice('Could not delete this bot.', true); }
+  }
+
   async function uploadPgn(event: ChangeEvent<HTMLInputElement>, creator = false) {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -1401,7 +1418,7 @@ export default function App() {
           </button>
           <div className="sidebar-group-label">WORKSPACE</div>
           <nav className="nav-list" aria-label="Main navigation">
-            {NAV.map(({ id, label, icon: Icon }) => (
+            {NAV.filter((item) => !item.hidden).map(({ id, label, icon: Icon }) => (
               <button type="button" key={id} className={`nav-item ${view === id ? 'active' : ''}`} onClick={() => { if (id === 'builder') startNewBot(); else if (id === 'builder2') startNewModelBot(); else setView(id); }} aria-label={label} aria-current={view === id ? 'page' : undefined}>
                 <Icon size={18} strokeWidth={1.8} /><span>{label}</span>{view === id && <span className="nav-indicator" />}
               </button>
@@ -1781,6 +1798,7 @@ export default function App() {
                   }}
                   onBookSaved={(book) => setBooks((current) => [...current.filter((item) => item.id !== book.id), book])}
                   onPlay={(botId) => { setSelectedBotId(botId); setView('play'); }}
+                  onDeleteBot={(botId) => { void deleteV2Bot(botId); }}
                   onOpenLibrary={() => setView('library')}
                 />
               </motion.div>

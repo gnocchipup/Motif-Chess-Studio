@@ -22,6 +22,18 @@ async function main() {
   const book = createBook(games, 'Test repertoire', 18);
   assert.equal(inspectBook(book.data).entryCount, book.entryCount);
   assert.ok(bookMove(book, chess.fen(), chess.moves({ verbose: true })));
+  // MIN TIMES PLAYED (Polyglot -min-game): the starter collection plays 1.e4 in three games, 1.d4 and 1.c4 in
+  // one game each, so a floor of 2 keeps 1.e4 at the start and drops the single appearances.
+  const startBoard = new Chess();
+  const startLegal = startBoard.moves({ verbose: true });
+  assert.deepEqual(
+    bookOptions(book, startBoard.fen(), startLegal).map((choice) => choice.move.san).sort(),
+    ['c4', 'd4', 'e4'],
+  );
+  const flooredBook = createBook(games, 'Floored repertoire', 18, null, 2);
+  assert.deepEqual(bookOptions(flooredBook, startBoard.fen(), startLegal).map((choice) => choice.move.san), ['e4']);
+  assert.ok(flooredBook.entryCount < book.entryCount, 'the floor drops single-appearance moves');
+  assert.throws(() => createBook(games, 'Too strict', 18, null, 99), /at least 99 times/, 'a floor nothing reaches is refused');
   chess.move('e4');
   assert.equal(hashFen(chess.fen()).toString(16), '823c9b50fd114196');
   assert.ok(bookMove(book, chess.fen(), chess.moves({ verbose: true })));

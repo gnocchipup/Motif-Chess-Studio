@@ -9,7 +9,7 @@ import { Chess } from 'chess.js';
 import { playGame } from '../src/lib/arena';
 import { decideBotMove, uci } from '../src/lib/bot';
 import { normalizeBot } from '../src/lib/storage';
-import { DEFAULT_TUNING, NEW_V2_WIN_SEEN, type BotProfile } from '../src/lib/types';
+import { DEFAULT_TUNING, NEW_V2_WIN_SEEN, type BotProfile, type ParsedGame } from '../src/lib/types';
 import type { ScoredLine } from '../src/lib/engine';
 import { normalizeV2Model, type V2Model } from '../src/lib/modelV2/persisted';
 import {
@@ -26,7 +26,7 @@ import {
 } from '../src/lib/modelV2/model';
 import { MOTIF_IDS, MOTIF_LABELS, bitsFromBoard } from '../src/lib/modelV2/motifBits';
 import { MOTIFS } from '../src/lib/motifs';
-import { fitV2Model, heldOutAgreementRows } from '../src/lib/modelV2/fit';
+import { fitV2Model, gameKeyOf, heldOutAgreementRows } from '../src/lib/modelV2/fit';
 import { COVERAGE_MASSES, agreementStats, coverageOf, playedAgreement } from '../src/lib/modelV2/agreement';
 import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates, inspectV2Position } from '../src/lib/modelV2/inspect';
 import { createPlayAnalyser, conversionOn, drawConversion, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS, winLabel, winTargetOf } from '../src/lib/modelV2/play';
@@ -36,7 +36,7 @@ import { SHARED_BOT_FORMAT, SHARED_BOT_VERSION, readSharedBotFile, sharedBotFile
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
 import { simulateMoves, type SimPosition } from '../src/lib/modelV2/simulate';
-import { mulberry32, motifBitOn, type V2Analyzed, type V2Cand } from '../src/lib/modelV2/types';
+import { hashStr, mulberry32, motifBitOn, type V2Analyzed, type V2Cand } from '../src/lib/modelV2/types';
 
 const LAYOUT = makeLayout(MOTIF_IDS, MOTIF_LABELS);
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -848,6 +848,45 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.ok(cv.acc >= 0 && cv.acc <= 1 && Number.isFinite(cv.nll));
   const honest = evaluateModel(buildDataset(cvSamples, LAYOUT, cvCfg, false), Float64Array.from(tuned.model.w));
   assert.equal(honest.n, cvSamples.length);
+}
+
+// ---- a split that hands every game to the holdout must still train a real model -------------------
+{
+  // Reported 2026-12-06: a tournament PGN exported by this app stamps every game `[Site "Local browser"]`
+  // (arena.ts) and carries no unique Link. gameKeyOf returned that constant for every game, so splitByGame
+  // treated the whole collection as ONE game; when that bucket landed in the holdout, fitModel trained on
+  // nothing and returned an all-zero model — the builder showed "No motif weight survived the shrinkage" and a
+  // bot whose agreement merely equalled "always SF #1". A constant venue Site must never be a game identity.
+  const venueGame = (index: number): ParsedGame => ({
+    headers: { Site: 'Local browser', Date: '2026.12.06', Round: '1', White: 'A', Black: 'B', Result: '1-0' },
+    moves: [],
+  });
+  assert.ok(gameKeyOf(venueGame(0), 0) !== gameKeyOf(venueGame(1), 1),
+    'two games with the same venue Site get different keys');
+  const linked = (id: string, index: number): ParsedGame => ({ headers: { Link: `https://www.chess.com/game/live/${id}` }, moves: [] });
+  assert.equal(gameKeyOf(linked('12345678', 0), 5), gameKeyOf(linked('12345678', 9), 6),
+    'the same Link id still groups (a duplicate import is one game)');
+
+  // A collection that still collapses to one grouping key which hashes into the holdout bucket must train on
+  // everything and say so — never an all-zero model.
+  let singleId = '';
+  for (let i = 0; i < 500 && !singleId; i++) if (hashStr(`collapse${i}`) % 4 === 0) singleId = `collapse${i}`;
+  assert.ok(singleId, 'found a game id whose hash lands in the holdout bucket');
+  const collapsed: V2Analyzed[] = [];
+  for (let move = 0; move < 8; move++) {
+    collapsed.push(sample({
+      id: `${singleId}:${move}`, gameId: singleId, heroIdx: move % 2, fen: MID_FEN,
+      cands: [
+        cand('a1a2', 20, 1, 0, 0, { san: 'Ra2' }),
+        cand('h1h8', 15, 2, 1 << 5, 0, { san: 'Rh8+' }),
+        cand('b1b2', 10, 3, 0, 0, { san: 'Rb2' }),
+      ],
+    }));
+  }
+  const collapsedModel = await fitV2Model(collapsed, { depth: 8, multipv: 3, discover: 0, skipMoves: 0, randomness: 55 });
+  assert.ok(collapsedModel.report.positionsTrain > 0, 'an all-in-one-group split still trains on positions');
+  assert.equal(collapsedModel.report.evaluationSet, 'train', 'and reports that the number is not held out');
+  assert.ok(collapsedModel.w.some((value) => Math.abs(value) > 1e-9), 'the fitted model is not all zeros');
 }
 
 // ---- the frozen model on a bot profile, and the play path ---------------------------------------

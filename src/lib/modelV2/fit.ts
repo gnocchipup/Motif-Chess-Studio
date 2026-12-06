@@ -33,16 +33,26 @@ export type SampleV2Options = {
   seed?: number;
 };
 
-/** Game identity for fold grouping: a stable string, never the array index. */
+/**
+ * Game identity for fold grouping: a stable string, never the array index.
+ *
+ * A `Site` is only an identity when it names *this* game — Lichess and Chess.com put the game id in a URL
+ * (`https://lichess.org/abcd1234`). This app writes `Site "Local browser"` for every game it plays
+ * (`arena.ts`), and using that constant as the key collapsed a whole exported tournament into one holdout
+ * group: the split then handed every position to the holdout, `fitModel` trained on nothing, and the model
+ * came back all-zero — no motifs and no engine weights, which the builder showed as "No motif weight survived
+ * the shrinkage" (reported 2026-12-06). So a non-URL Site falls through to the participants/date/round, and the
+ * collection index is the final tiebreaker so two games between the same players can never share one group.
+ */
 export function gameKeyOf(game: ParsedGame, fallbackIndex: number): string {
   const link = game.headers.Link ?? '';
   const id = /(\d+)\s*$/.exec(link)?.[1];
   if (id) return id;
   const site = game.headers.Site?.trim();
-  if (site && site !== '?') return site;
-  const date = game.headers.UTCDate ?? game.headers.Date;
-  if (date) return `${game.headers.White ?? '?'}/${game.headers.Black ?? '?'}/${date}`;
-  return `game${fallbackIndex}`;
+  if (site && site !== '?' && /^https?:\/\//i.test(site)) return site;
+  const date = game.headers.UTCDate ?? game.headers.Date ?? '?';
+  const round = game.headers.Round ?? '?';
+  return `${game.headers.White ?? '?'}/${game.headers.Black ?? '?'}/${date}/${round}#${fallbackIndex}`;
 }
 
 /** Rough speed class from the PGN time control (only used by the clock-context features). */
@@ -254,7 +264,8 @@ export function tuneGateOnHoldout(
 export function heldOutAgreementRows(samples: V2Analyzed[], model: V2Model, holdoutFraction = 0.25): AgreementRow[] {
   const layout = layoutOfModel(model);
   const { train, holdout } = splitByGame(samples, holdoutFraction);
-  const evaluationSet = holdout.length >= 2 ? holdout : train;
+  // Mirror the build's fallback: never evaluate on an empty set (a collapsed grouping can empty either side).
+  const evaluationSet = holdout.length >= 2 && train.length > 0 ? holdout : (train.length ? train : samples);
   const honest = buildDataset(evaluationSet, layout, model.cfg, false);
   return agreementStats(honest, evaluationSet, Float64Array.from(model.w)).rows;
 }
@@ -332,7 +343,13 @@ export async function fitV2Model(samples: V2Analyzed[], options: BuildV2Options)
   const motifIds = options.motifIds ?? MOTIF_IDS;
   const layout = makeLayout(motifIds, labelsFor(motifIds));
   const cfg = options.cfg ?? V2_CFG_ALL;
-  const { train, holdout } = splitByGame(samples, options.holdoutFraction ?? 0.25);
+  // A split can hand every game to the holdout — a collection whose games all share one grouping key (the
+  // reported case: an exported tournament where every game carries `Site "Local browser"`), or a single game
+  // whose hash lands in the holdout bucket. Training on an empty set returns an all-zero model: no engine
+  // weights, no motifs, and a bot that only ever copies Stockfish's first move. When that happens, train on
+  // everything and score on everything, and let the report say the number is not held out.
+  let { train, holdout } = splitByGame(samples, options.holdoutFraction ?? 0.25);
+  if (!train.length) { train = samples; holdout = []; }
   const progress = options.onProgress ?? (() => {});
   const temperature = temperatureOf(options.randomness);
   const seeds = options.seeds ?? [101, 202, 303, 404, 505];
