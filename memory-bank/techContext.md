@@ -58,6 +58,10 @@ MultiPV 24: the rank of `16...Kd7` and `Rxb4` at depths 6/8/10/12 — Kd7 is 11/
 report cannot contain the move a ~d8 game pass played), and `seed-gnocchipup-backup.ts` +
 `reported-fen-check.mjs` (the reported model and FEN: `Rxb4` must read `mat −2.00 p4 · 100.0% blocked`,
 `MATERIAL GATED`, 29.3 % → 0.0 %, 0 blunder gated / 7 material blocked).
+`mat31-probe.ts` + `short-pv-check.ts` (the `31.Nc6` report: every legal move's material profile at depth 12 — 28 of 29 end
+down material — and the stub-PV hole as a number, 0 % kept vs 89.3 % over 2 000 seeded gate draws).
+
+
 
 Git is not on PATH; the usable binary is
 `C:\Users\Brennen Chua\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe`.
@@ -95,6 +99,13 @@ Playwright output goes to `test-artifacts/` (gitignored).
   always-consumed draw, a `decideBotMove` run that forces `bxc3` at randomness 100 (note `converted +3.00 @p1`) and does
   nothing with the bands at 0, the inspector row/summary/note, and `normalizeBot` keeping a legacy profile OFF while
   `NEW_V2_WIN_SEEN` is what a new bot starts with.
+  **Unread material lines** are pinned too: on the reported `31.Nc6` FEN the real line (`Nc6 Qxc6 Rd2`) is a ply-4 error
+  kept in 0 of 2 000 seeded gate draws, while a one-ply stub is `short: true` and kept in > 85 % of them (the hole, as a
+  number); `analyseCandidates` re-prices a stub in its **own** `searchmoves` batch (one extra call, no duplicated candidate,
+  `cp`/`rank` untouched, and nothing at all without `minPv`); and the inspector rows for a short line
+  (`materialShort`, the chip, the note) and for a candidate with no line at all (`materialUnread`) are asserted.
+
+
 - `tests/tactics.ts` — mate fixtures, fork recognition, quiet-position depth, tight-breadth mate
   regression, long-clock depth (11 s vs 2.6 s at breadth 50), clock limits and cancellation.
 - `tests/material.ts` — option B: port fidelity (perft 1-3 vs chess.js, identical scores, determinism),

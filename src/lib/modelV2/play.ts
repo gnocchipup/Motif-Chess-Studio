@@ -14,7 +14,7 @@ import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
 import { applyGate, type GateConfig } from './gate';
-import { applyMaterialDebt, bandFor, materialProfile, type MaterialBand, type MaterialProfile } from './material';
+import { applyMaterialDebt, bandFor, materialProfile, MATERIAL_BANDS, type MaterialBand, type MaterialProfile } from './material';
 import { normalizeSubset, sampleIndex, temperatureOf } from './sampling';
 import type { V2Model } from './persisted';
 import type { V2Cand, V2EngineLine } from './types';
@@ -434,7 +434,7 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
 export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
   const model = input.model;
   const rng = input.rng ?? Math.random;
-  const { config: gateConfig, needB } = gateConfigFor(model, input);
+  const { config: gateConfig, needB, needMaterial } = gateConfigFor(model, input);
   const floor = gateConfig.floor;
 
   const analyser = createPlayAnalyser(input.engine, input.budgetMs, input.onActivity, input.shouldAbort);
@@ -444,6 +444,9 @@ export async function decideV2Move(input: V2DecideInput): Promise<V2Decision> {
     trajDepths: model.cfg.traj ? trajectoryDepthsFor(model.depth) : undefined,
     needB,
     discover: model.discover,
+    // The gate reads material out of the PV, so a one-move line from the pricing floor must be re-priced rather
+    // than read as a clean line: four plies is the shallowest band, and below it no deficit can be placed at all.
+    ...(needMaterial ? { minPv: MATERIAL_BANDS[0] } : {}),
   });
   if (!cands.length) throw new Error('The engine returned no candidate moves.');
 

@@ -156,7 +156,10 @@ in one note.
 The inspector reports the whole story per candidate: `mat −2.00 p4 · 100% blocked` (or `· under floor`),
 `root 0.00 · p4 −2.00 · p8 −2.00 · p12 −2.00 · ends −2.00` in the tooltip, a `Material errors (n blocked)` cell beside
 `Blunder gated`, a `MATERIAL GATED` verdict so the two gates are never confused, and one note that states the floor and
-every band.
+every band. A line the engine hands back too short to read — a stub PV from the 200 ms pricing floor — is reported as
+`mat ? · line too short to read` (or `mat ? · no line to read`) with a `Lines too short to read` cell, because **unread is
+not clean**: the live policy re-prices such a line in that same batch (to four plies, the shallowest band) before the gate
+reads it, so a report and a game cannot disagree about whether a move ends down material (reported 2026-12-06 as `31.Nc6`).
 
 **The ranked pass is the whole policy, so it is never starved.** On the v2 path one search decides the move, so the
 pass takes the entire budget the clock allows (the two cheap follow-ups — a depth-4 discovery scan and the off-list

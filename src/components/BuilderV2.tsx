@@ -106,6 +106,7 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
         : candidate.verdict === 'leak' ? 'KEPT BY LEAK' : candidate.verdict === 'blind' ? 'BLIND SPOT' : '';
   // The line's material story, shown whenever it ends down material: `mat −1.00 p6 · 80% blocked` is the whole
   // band decision in one chip (ply = where the deficit first appears, % = the band's chance of blocking it).
+  // A line the walk could not read says so instead of showing nothing — unread must never look like clean.
   const material = candidate.material;
   const materialChip = material && material.deficit > 0 ? (
     <span
@@ -116,6 +117,20 @@ function InspectRow({ candidate, favourite }: { candidate: V2CandidateReport; fa
     >
       mat −{material.deficit.toFixed(2)} p{material.band ?? material.endPly}
       {material.error ? ` · ${pct(material.gate ?? 0)} blocked` : ' · under floor'}
+    </span>
+  ) : material?.short ? (
+    <span
+      className="inspect-material unknown"
+      title={`${material.label} — unread: the engine's line stops before the opponent replied, so the material walk measured nothing. That is not a clean line, and the tier passes no judgement either way.`}
+    >
+      mat ? · line too short to read
+    </span>
+  ) : candidate.materialUnread ? (
+    <span
+      className="inspect-material unknown"
+      title="Unread: this move has no readable engine line, so the material walk measured nothing. That is not a clean line."
+    >
+      mat ? · no line to read
     </span>
   ) : null;
   return (
@@ -1048,6 +1063,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                       <div><strong>{inspection.summary.blunderGated}</strong><span>Blunder gated</span></div>
                       {inspection.summary.materialFloor > 0 && (
                         <div><strong>{inspection.summary.materialErrors}</strong><span>Material errors{inspection.summary.materialGated ? ` (${inspection.summary.materialGated} blocked)` : ''}</span></div>
+                      )}
+                      {inspection.summary.materialUnread > 0 && (
+                        <div><strong>{inspection.summary.materialUnread}</strong><span>Lines too short to read</span></div>
                       )}
                       {inspection.summary.mateGated > 0 && (
                         <div><strong>{inspection.summary.mateGated}</strong><span>Mated lines{inspection.summary.mateBlocked ? ` (${inspection.summary.mateBlocked} blocked)` : ''}</span></div>

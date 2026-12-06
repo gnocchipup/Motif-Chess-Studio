@@ -45,6 +45,13 @@
   `bot.ts` reads it from the history's last move, and the inspector takes it from the *Opponent's last move* piece row under
   the board (picking only stages the value — the caption says when the report predates it) because a FEN cannot record the
   last move.
+  **An unread line is not a clean line**: a PV the walk cannot read (a stub from the 200 ms pricing floor — measured on
+  `31.Nc6`, where `endPly 1 / deficit 0` leaked through the 90 % floor leak in 89.3 % of seeded draws while the real line
+  was banded in 100 % of them) is flagged `mat ? · line too short to read` / `mat ? · no line to read` with a
+  `Lines too short to read` cell, and the v2 pipeline re-prices it inside its own `searchmoves` batch
+  (`AnalyzeSettings.minPv`, four plies) before the gate reads it — taking the PV only, never the score.
+
+
   The inspector also reports the **opening book's own moves and weights** for the pasted FEN
   (`Opening book plays here: c5 ×38 (95.0%) · e5 ×2 (5.0%)`) because the book, not the model, decides those
   moves — `bookOptions()` in `polyglot.ts` is the shared lookup behind both it and `bookMove`. The save-time

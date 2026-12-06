@@ -18,7 +18,7 @@ import { buildRows } from './features';
 import { layoutOfModel } from './fit';
 import { applyGate } from './gate';
 import { phaseLabel, phaseValue, type Layout } from './layout';
-import { applyMaterialDebt, materialError, materialLabel, materialProfile, type MaterialProfile } from './material';
+import { applyMaterialDebt, materialError, materialLabel, materialProfile, MATERIAL_BANDS, type MaterialProfile } from './material';
 import { conversionOn, drawConversion, gateConfigFor, missSourceFor, planV2Candidates, winLabel } from './play';
 import { analyseCandidates, trajectoryDepthsFor, type Analyser } from './pipeline';
 import { normalizeSubset, temperatureOf, temperedSubset } from './sampling';
@@ -84,6 +84,11 @@ export type V2CandidateMaterial = {
   gate: number | null;
   /** `root 0.00 · p4 −1.00 · p8 −1.00 · p12 −1.00 · ends −1.00` */
   label: string;
+  /**
+   * True when the line was too short to read (fewer than two plies), so the material gate could not judge it.
+   * Not a verdict either way — see `MaterialProfile.short` and `AnalyzeSettings.minPv`.
+   */
+  short: boolean;
 };
 
 export type V2CandidateReport = {
@@ -146,6 +151,13 @@ export type V2CandidateReport = {
   pills: V2MotifPill[];
   /** The line's material story (from the engine's own PV), and the material gate's reading of it. */
   material?: V2CandidateMaterial;
+  /**
+   * True when the line was too short for the material walk (see `V2CandidateMaterial.short`), so the material
+   * tier left it alone. The row says so instead of reading as clean.
+   */
+  materialShort?: boolean;
+  /** True when the candidate had no readable line at all (an empty or unparsable PV), so nothing was measured. */
+  materialUnread?: boolean;
   /** `w · x` split by feature family; the values sum to `score`. */
   contributions: V2FamilyContribution[];
   /** The score the softmax was taken over. */
@@ -184,6 +196,8 @@ export type V2Inspection = {
     materialFloor: number;
     materialErrors: number;
     materialGated: number;
+    /** Rows the material walk could not read (a stub or empty PV), so the tier passed no judgement on them. */
+    materialUnread: number;
     /** Win% of the best line (mover POV) — the base every floor and every loss is measured against. */
     baseWin: number;
     temperature: number;
@@ -414,10 +428,15 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       error: !!reading,
       gate: reading ? reading.gate : null,
       label: materialLabel(profile),
+      short: profile.short,
     } : undefined;
     const materialNote = reading && profile
       ? ` · Material: the line ends ${(profile.deficit / 100).toFixed(2)} down and first goes below ${profile.debt > 0 ? 'the pre-capture parity' : 'the root'} at ply ${profile.band} → the ≤${reading.band} band blocks ${pct(reading.gate)} of these.`
-      : '';
+      : profile?.short
+        ? ` · Material: the engine's line is only ${profile.endPly} ply long, so the material walk cannot read it — that is unread, not clean, and the tier passes no judgement.`
+        : !profile
+          ? ' · Material: this move has no readable line, so the material walk measured nothing (unread, not clean).'
+          : '';
     // A mated line is banded by its distance, like a material error, and the reason has to be said in full: in a
     // lost position ~29 moves can share one mate score, so the rank beside this row is whatever order the engine
     // happened to return.
@@ -469,6 +488,8 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       hidden,
       pills,
       ...(material ? { material } : {}),
+      ...(profile?.short ? { materialShort: true } : {}),
+      ...(profile ? {} : { materialUnread: true }),
       score: analysed[index].score,
       contributions: analysed[index].contributions,
       explain,
@@ -488,6 +509,9 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
   const gated = candidates.length - plan.gate.kept.length;
   const materialErrors = candidates.filter((candidate) => candidate.material?.error).length;
   const materialGated = candidates.filter((candidate) => candidate.material?.error && !candidate.kept).length;
+  // Lines the material walk could not read: a stub or empty PV is *unread*, and the report must not let that
+  // pass for "clean" — that is exactly how `31.Nc6` was gated here and played in the game.
+  const materialUnread = candidates.filter((candidate) => candidate.materialShort || candidate.materialUnread).length;
   // Mated lines the tier banded, and how many of those its band actually blocked (the rest leaked, by design).
   const mateGated = candidates.filter((candidate) => candidate.mateGated).length;
   const mateBlocked = candidates.filter((candidate) => candidate.mateGated && !candidate.kept).length;
@@ -518,8 +542,11 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       ? [`${plan.repetitions.length} move${plan.repetitions.length === 1 ? '' : 's'} recreate an earlier position → ×${plan.repeatFactor.toFixed(2)} before the gate.`]
       : []),
     plan.config.material
-      ? `Material banding is on (floor ${plan.config.material.floor}% win): a move that gives up at least that much win% *and* whose line ends down material is a material error — ${materialErrors} here — and each one is blocked on the chance of the band where the deficit first appears: ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked)` : ''}. The floor is compared with the move's own win% loss, not with what the material is worth. It does not wait for the blunder floor, the band is the only way such a move is played (blindness cannot rescue it), and the engine's first choice is always exempt. A line that dips and gives the material back before its end is not a material error.`
+      ? `Material banding is on (floor ${plan.config.material.floor}% win): a move that gives up at least that much win% *and* whose line ends down material is a material error — ${materialErrors} here — and each one is blocked on the chance of the band where the deficit first appears: ${pct(plan.config.material.gate[4])} at ply ≤ 4, ${pct(plan.config.material.gate[8])} at ≤ 8, ${pct(plan.config.material.gate[12])} at ≤ 12${materialGated ? ` (${materialGated} blocked)` : ''}. The floor is compared with the move's own win% loss, not with what the material is worth. It does not wait for the blunder floor, the band is the only way such a move is played (blindness cannot rescue it), and the best line can never be one of these (its own loss is 0, so no floor reaches it). A line that dips and gives the material back before its end is not a material error.`
       : 'Material banding is off (Material error floor 0): every candidate is judged on win% alone.',
+    ...(materialUnread > 0
+      ? [`${materialUnread} line${materialUnread === 1 ? ' is' : 's are'} too short or unreadable for the material walk (the PV stopped before the opponent replied), so the material tier passed no judgement on ${materialUnread === 1 ? 'it' : 'them'}. Unread is not clean: the row says which, and the live policy re-prices such a line in its pricing batch (to ${MATERIAL_BANDS[0]} plies) before the gate ever reads it — that is the difference between this report and a game.`]
+      : []),
     ...(debtUsed
       ? [`The opponent's last move was a capture worth ${(debtUsed.debt / 100).toFixed(2)}, which a root parity of ${(debtUsed.root / 100).toFixed(2)} already excludes. The engine's best line wins it back by the end of its variation, so every deficit above is measured from the pre-capture parity ${(debtUsed.base / 100).toFixed(2)} instead: a move that does not win the material back is a material error. When even the best line cannot, the material is treated as gone and the reference stays at the root.`]
       : []),
@@ -553,6 +580,7 @@ export function inspectCandidates(input: V2InspectInput): V2Inspection {
       materialFloor: plan.config.material?.floor ?? 0,
       materialErrors,
       materialGated,
+      materialUnread,
       baseWin,
       temperature,
       draws: REPORT_GATE_DRAWS,
@@ -571,13 +599,16 @@ export async function inspectV2Position(input: V2InspectPositionInput): Promise<
   const board = new Chess(input.fen);
   if (board.isGameOver()) throw new Error('This position is already over — there is no move to weigh.');
   const color = board.turn();
-  const { needB } = gateConfigFor(input.model, input);
+  const { needB, needMaterial } = gateConfigFor(input.model, input);
   const { cands } = await analyseCandidates(input.fen, color, input.analyser, {
     depth: input.model.depth,
     multipv: input.model.multipv,
     trajDepths: input.model.cfg.traj ? trajectoryDepthsFor(input.model.depth) : undefined,
     needB,
     discover: input.discover ?? 0,
+    // Same contract as the live policy: a stub line is re-priced before the material walk reads it, so the
+    // report and the game cannot disagree about whether a move ends down material.
+    ...(needMaterial ? { minPv: MATERIAL_BANDS[0] } : {}),
   });
   if (!cands.length) throw new Error('The engine returned no candidate moves.');
   return inspectCandidates({ ...input, color, cands });

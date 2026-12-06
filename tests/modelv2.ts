@@ -113,7 +113,7 @@ assert.equal(lossOf(0, 50), 0, 'a better-than-best score never counts as a loss'
   // Both gates share the same inclusive boundary: the floor is the most a move may give up.
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss }, {}, {}, mulberry32(1)).kept.length, 2, 'exactly at the floor is inside it');
   assert.equal(applyGate(edgePair, { ...strict, floor: edgeLoss - 0.01 }, {}, {}, mulberry32(1)).kept.length, 1, 'a hair worse and the floor gates it');
-  const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, gain: 0, gainPly: null, band: 4 as const };
+  const materialProfileAt = { root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, gain: 0, gainPly: null, band: 4 as const, short: false };
   assert.equal(materialError(materialProfileAt, { floor: edgeLoss, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss), null, 'exactly at the floor is not a material error');
   assert.equal(materialError(materialProfileAt, { floor: edgeLoss - 0.01, gate: { 4: 1, 8: 1, 12: 1 } }, edgeLoss)?.band, 4, 'a hair worse is');
 }
@@ -277,6 +277,44 @@ const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
 assert.equal(materialProfile(START_FEN, [], 'w'), null, 'an empty PV is never guessed at');
 assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI is never guessed at');
 {
+  // ---- a line the walk cannot read is *unread*, never clean ------------------------------------------
+  // Reported 2026-12-06: `31.Nc6` on `2k1rb2/2pq2p1/p5r1/1p1b1p2/3N1P2/3P3P/PPP2QB1/3R1RK1 w - - 2 31`
+  // hung a knight to `Qxc6`, read `MATERIAL GATED · mat −8.00 p4 · 100.0 % blocked` in the inspector, and was
+  // played in the game anyway. The game's line came back from the ~200 ms pricing call as a stub, and a one-ply
+  // profile has no material event to show — so the gate said nothing, and "nothing" read as "clean".
+  const FEN = '2k1rb2/2pq2p1/p5r1/1p1b1p2/3N1P2/3P3P/PPP2QB1/3R1RK1 w - - 2 31';
+  const full = materialProfile(FEN, ['d4c6', 'd7c6', 'd1d2', 'd5c5'], 'w')!;
+  assert.equal(full.root, 100, 'White is a pawn up at the root');
+  assert.equal(full.endPly, 3, 'Nc6 Qxc6 Rd2 is read');
+  assert.equal(full.deficit, 300, 'and the knight is gone');
+  assert.equal(full.band, 4, 'first below the root at ply 2');
+  assert.equal(full.short, false);
+  assert.equal(materialError(full, { floor: 5, gate: bands }, 38)?.band, 4, 'so the ply-4 band owns it, as the report said');
+
+  const stub = materialProfile(FEN, ['d4c6'], 'w')!;
+  assert.equal(stub.endPly, 1);
+  assert.equal(stub.deficit, 0, 'one ply cannot show a material event: the mover only moved');
+  assert.equal(stub.band, null);
+  assert.equal(stub.short, true, 'so the line is unread — and now says so');
+  assert.equal(materialError(stub, { floor: 5, gate: bands }, 38), null, 'an unread line is no verdict at all');
+  assert.match(materialLabel(stub), /1 ply — too short to read/, 'and the tooltip explains the missing bands');
+
+  // The consequence, measured: with the floor's leak at 90 % a stub line is played ~9 times in 10 while the
+  // real line is never played — which is exactly why the pipeline re-prices a stub (`AnalyzeSettings.minPv`).
+  const stubCfg = { leak: 0.9, blunderLevel: 0, missMode: 'max' as const, floor: 30, material: { floor: 5, gate: bands } };
+  const stubPool = [cand('g1f3', -126, 1), cand('d4c6', -1081, 2)];
+  const keptRate = (profiles: (MaterialProfile | null)[]) => {
+    const rng = mulberry32(11);
+    let kept = 0;
+    for (let trial = 0; trial < 2000; trial++) {
+      if (applyGate(stubPool, stubCfg, {}, {}, rng, profiles).kept.includes(1)) kept += 1;
+    }
+    return kept / 2000;
+  };
+  assert.equal(keptRate([null, full]), 0, 'the real line is banded every time');
+  assert.ok(keptRate([null, stub]) > 0.85, 'the stub rides the 90 % floor leak');
+}
+{
   // ---- a win is the mirror of a loss: a gain held to the end, and the ply it first shows -----------------
   assert.equal(WIN_THRESHOLD, 100, 'a pawn is what counts as winning material');
   const win = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a8'], 'w')!;
@@ -359,7 +397,7 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   const bands = { 4: 1, 8: 0.8, 12: 0.6 } as const;
   const strict = { leak: 0, blunderLevel: 0, missMode: 'max' as const, floor: 20 };
   const bothCfg = { ...strict, mate: { gate: bands }, material: { floor: 5, gate: bands } };
-  const ply4Material: MaterialProfile = { root: 0, at: [], endPly: 12, end: -400, debt: 0, base: 0, deficit: 400, winLoss: 30, gain: 0, gainPly: null, band: 4 };
+  const ply4Material: MaterialProfile = { root: 0, at: [], endPly: 12, end: -400, debt: 0, base: 0, deficit: 400, winLoss: 30, gain: 0, gainPly: null, band: 4, short: false };
   const ply12Material: MaterialProfile = { ...ply4Material, band: 12, deficit: 100, end: -100 };
   const mateInFive = cand('b1b2', -400, 2, 0, 0, { mate: -5 });   // ply-12 block (60 %) over a ply-4 material error (100 %)
   const mateInOne = cand('b1b2', -400, 2, 0, 0, { mate: -1 });    // ply-4 block (100 %) over a ply-12 material error (60 %)
@@ -482,9 +520,9 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   // The band *is* the leak: 100 % blocked is never played, 60 % blocked shows up ~40 % of the time.
   const pair = [cand('a1a2', 100, 1), cand('b1b2', -300, 2)];
   const profileAt = (band: 4 | 8 | 12): MaterialProfile => ({
-    root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, gain: 0, gainPly: null, band,
+    root: 0, at: [], endPly: 12, end: -100, debt: 0, base: 0, deficit: 100, winLoss: 9.5, gain: 0, gainPly: null, band, short: false,
   });
-  const level: MaterialProfile = { root: 0, at: [], endPly: 12, end: 0, debt: 0, base: 0, deficit: 0, winLoss: 0, gain: 0, gainPly: null, band: null };
+  const level: MaterialProfile = { root: 0, at: [], endPly: 12, end: 0, debt: 0, base: 0, deficit: 0, winLoss: 0, gain: 0, gainPly: null, band: null, short: false };
   const cfgFor = (blocked: Record<4 | 8 | 12, number>, floor = 5, leak = 0) =>
     ({ ...gateCfg, leak, material: { floor, gate: blocked } });
   const leakRate = (band: 4 | 8 | 12, blocked: number) => {
@@ -1094,6 +1132,35 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   const materialLeaky = libWith({ materialFloorPercent: 5, materialGate4: 0 });
   assert.ok(materialLeaky.candidates[1].playWeight > 0.02, 'band 4 at 0 % lets the same move through');
   assert.ok(materialLeaky.candidates[0].playWeight < materialOn.candidates[0].playWeight, 'and it takes weight from the good move');
+  // An unread line is reported as unread. A one-ply PV cannot hold a material event, so the tier passes no
+  // judgement — and the row must say that instead of looking clean (the `31.Nc6` report: gated here, played
+  // in the game, because the game's pricing call answered with a stub).
+  const stubCands: V2Cand[] = [
+    cand('a1a2', 0, 1, 0, 0, { pv: ['a1a2', 'a8a7', 'a2a3', 'a7a8'], san: 'Ra2' }),
+    cand('a1a7', -300, 2, 0, 0, { pv: ['a1a7'], san: 'Ra7' }),
+  ];
+  const stubReport = inspectCandidates({
+    fen: libFen, color: 'w', model: inspected!, cands: stubCands, randomness: 55, materialFloorPercent: 5, materialGate4: 100,
+  });
+  assert.equal(stubReport.candidates[0].material?.short, false, 'a four-ply line is read');
+  assert.equal(stubReport.candidates[1].material?.short, true, 'a one-ply line is unread');
+  assert.equal(stubReport.candidates[1].material?.deficit, 0);
+  assert.equal(stubReport.candidates[1].material?.error, false);
+  assert.equal(stubReport.candidates[1].materialShort, true, 'and the row carries the reason');
+  assert.equal(stubReport.summary.materialUnread, 1);
+  assert.equal(stubReport.summary.materialErrors, 0, 'an unread line is not a verdict either way');
+  assert.match(stubReport.candidates[1].explain, /unread, not clean/);
+  assert.match(stubReport.candidates[1].material!.label, /too short to read/);
+  assert.ok(stubReport.notes.some((note) => /too short or unreadable for the material walk/.test(note)));
+  // A candidate with no readable line at all is flagged the same way (`materialUnread`), never left blank.
+  const blankReport = inspectCandidates({
+    fen: libFen, color: 'w', model: inspected!, randomness: 55, materialFloorPercent: 5,
+    cands: [cand('a1a2', 0, 1, 0, 0, { pv: ['a1a2', 'a8a7', 'a2a3', 'a7a8'] }), cand('a1a7', -300, 2, 0, 0, { pv: [] })],
+  });
+  assert.equal(blankReport.candidates[1].material, undefined, 'nothing was measured');
+  assert.equal(blankReport.candidates[1].materialUnread, true);
+  assert.equal(blankReport.summary.materialUnread, 1);
+  assert.match(blankReport.candidates[1].explain, /no readable line/);
   assert.equal(libWith({ materialFloorPercent: 40 }).summary.materialErrors, 0, 'a floor above the move\'s win% error is not an error');
   // The floor is compared with the move's own win% loss: the same rook-losing line is untouched at a 12 % floor
   // and blocked at 5 % (the reported Rxb4 shape: -6 % win, -2 material).
@@ -1256,6 +1323,40 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(discoveredPool.cands.length, 5, 'the pool is the MultiPV list plus the discovered extras');
   assert.equal(discoveredPool.cands.filter((cand) => cand.rank === 0 && cand.discovered).length, 2);
   assert.equal(discoveredPool.cands.find((cand) => cand.uci === 'h2h4')?.discovered, true);
+
+  // A stub line — what a warm worker can return from the ~200 ms pricing floor — is re-priced in that same
+  // batch, and only its *PV* is taken: the ranked pass owns the score every floor is measured against.
+  {
+    const calls: { searchmoves?: string[] }[] = [];
+    const stubAnalyser = {
+      analyse: async (_fen: string, options: { depth: number; multipv: number; searchmoves?: string[] }) => {
+        calls.push({ ...(options.searchmoves ? { searchmoves: options.searchmoves } : {}) });
+        if (options.searchmoves?.length) {
+          return [
+            { uci: 'a1b1', cp: -420, depth: options.depth, pv: ['a1b1', 'h7h6', 'b1a1', 'h6h5'] },
+            { uci: 'c3b5', cp: -90, depth: options.depth, pv: ['c3b5', 'h7h6', 'b5c7', 'h6h5'] },
+          ];
+        }
+        return [
+          { uci: 'a1b1', cp: -400, depth: options.depth, pv: ['a1b1'] },                                  // the stub
+          { uci: 'c3b5', cp: -80, depth: options.depth, pv: ['c3b5', 'h7h6', 'b5c7', 'h6h5'] },          // readable
+        ];
+      },
+    };
+    const repriced = await analyseCandidates(MID_FEN, 'w', stubAnalyser, { depth: 10, multipv: 2, needB: false, minPv: 4 });
+    assert.equal(calls.length, 2, 'one extra call, and only for the stub');
+    assert.deepEqual(calls[1].searchmoves, ['a1b1'], 'the stub rides the pricing batch');
+    assert.equal(repriced.cands.length, 2, 'a re-priced line is extended, never duplicated');
+    assert.equal(repriced.cands[0].pv.length, 4, 'the stub now has a line the material walk can read');
+    assert.equal(repriced.cands[0].cp, -400, 'the ranked score is not rewritten by a top-up');
+    assert.equal(repriced.cands[0].rank, 1, 'and neither is the rank');
+    assert.equal(repriced.cands[1].pv.length, 4, 'a readable line is left exactly as it was');
+    assert.equal(calls[1].searchmoves?.length, 1, 'and is not asked for twice');
+
+    // With no `minPv` nothing is re-priced: training paths and callers that never read material pay nothing.
+    const untouched = await analyseCandidates(MID_FEN, 'w', stubAnalyser, { depth: 10, multipv: 2, needB: false });
+    assert.equal(untouched.cands[0].pv.length, 1, 'no minPv, no re-price');
+  }
 
   // The play adapter must forward that batch, or the extras are dropped and the bot sees only the MultiPV list.
   const recorded: { searchmoves?: string[]; ms: number }[] = [];

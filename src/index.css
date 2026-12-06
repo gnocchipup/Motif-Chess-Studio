@@ -983,6 +983,8 @@ a { color: inherit; text-decoration: none; }
 .inspect-loss { color: #c1a17c; font-size: 9.5px; font-variant-numeric: tabular-nums; }
 .inspect-material { color: #8ea08e; font-size: 9px; letter-spacing: .03em; font-variant-numeric: tabular-nums; }
 .inspect-material.error { color: #d9c08a; font-weight: 700; }
+/* Unread is not clean: a line the material walk could not read is muted and italic, never left blank. */
+.inspect-material.unknown { color: #7f8b78; font-style: italic; }
 .inspect-row.gated .inspect-loss { color: #eca48f; font-weight: 700; }
 .inspect-weights { margin-left: auto; color: #9fb09e; font-size: 10px; font-variant-numeric: tabular-nums; }
 .inspect-weights b { color: var(--gold-light); }

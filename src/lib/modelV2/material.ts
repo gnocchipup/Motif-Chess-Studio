@@ -95,6 +95,18 @@ export type MaterialProfile = {
    * there. This is the depth at which a win *shows*, which is what the win-conversion bands read.
    */
   gainPly: number | null;
+  /**
+   * True when the variation is too short to read: it stopped before the opponent replied and **no material event
+   * happened at all** — no deficit against the base, no gain. That is *unknown*, not a clean bill of health, and
+   * the difference matters, because the gate's silence on an unreadable line is indistinguishable from a verdict
+   * (reported 2026-12-06: `31.Nc6` hung a knight, read `MATERIAL GATED` in the inspector, and was played in the
+   * game — a stub PV from the ~200 ms pricing call read as `deficit 0`). The v2 pipeline re-prices such a line
+   * before the gate runs (`AnalyzeSettings.minPv`); the inspector names it when it still happens.
+   *
+   * One ply that *does* show an event is readable: under a capture debt, a move that fails to restore parity is a
+   * genuine ply-1 deficit, and a capture on ply 1 is a genuine gain.
+   */
+  short: boolean;
 };
 
 
@@ -147,6 +159,11 @@ function measure(root: number, at: MaterialBandPoint[], base: number, debt: numb
     gain,
     // A gain that is given back is not a win, so the ply only stands when the line still ends up on it.
     gainPly: gain >= WIN_THRESHOLD ? firstAbove : null,
+    // Unread is not clean. A line that stopped before the opponent replied *and* saw no material event at all
+    // has told us nothing — that is the stub a warm worker can hand back, not a verdict. A one-ply line that
+    // *does* show an event stays readable: under a capture debt the mover's own move failing to restore parity
+    // is a genuine ply-1 deficit (`…Bxc3`, `bxc3`), and a capture on ply 1 is a genuine gain.
+    short: at.length < 2 && deficit === 0 && gain === 0,
   };
 }
 
@@ -207,8 +224,9 @@ export function applyMaterialDebt(
  * The gate's view of one profile: is this a material error, and what chance does its band give it of being
  * blocked? `loss` is the move's own win% error against the best line — the floor is compared with *that*, not
  * with the material deficit's notional worth, so a 12 % floor cannot gate a move that only gives up 6 % win in
- * a lost position. `null` when the material gate is off, the line is not down material, or the move gives up no
- * more than the floor (the same inclusive boundary the blunder floor uses: the floor is the most it may give up).
+ * a lost position. `null` when the material gate is off, the line is not down material, the line is too short to
+ * read (`MaterialProfile.short`), or the move gives up no more than the floor (the same inclusive boundary the
+ * blunder floor uses: the floor is the most it may give up).
  */
 export function materialError(
   profile: MaterialProfile | null | undefined,
@@ -216,6 +234,8 @@ export function materialError(
   loss: number,
 ): { band: MaterialBand; deficit: number; winLoss: number; gate: number; leak: number } | null {
   if (!profile || !cfg || cfg.floor <= 0) return null;
+  // An unread line (`short`) is never a verdict either way: the pipeline re-prices those, and the report says so.
+  if (profile.short) return null;
   if (profile.band === null || profile.deficit <= 0) return null;
   if (loss <= cfg.floor) return null;
   const gate = Math.min(1, Math.max(0, cfg.gate[profile.band] ?? 0));
@@ -236,9 +256,14 @@ export function materialLabel(profile: MaterialProfile): string {
     `root ${pawnsLabel(profile.root)}`,
     // Named only when it moved the reference: the opponent's last capture, won back by the best line.
     ...(profile.debt > 0 ? [`debt ${pawnsLabel(profile.debt)} → base ${pawnsLabel(profile.base)}`] : []),
-    `p4 ${pawnsLabel(parityAt(4))}`,
-    `p8 ${pawnsLabel(parityAt(8))}`,
-    `p12 ${pawnsLabel(parityAt(12))}`,
+    // An unread line has no p4/p8/p12 to report, and printing the root three times would look like a reading.
+    ...(profile.short
+      ? [`${profile.endPly} ply — too short to read`]
+      : [
+        `p4 ${pawnsLabel(parityAt(4))}`,
+        `p8 ${pawnsLabel(parityAt(8))}`,
+        `p12 ${pawnsLabel(parityAt(12))}`,
+      ]),
     `ends ${pawnsLabel(profile.end)}${profile.deficit > 0 ? ` (−${(profile.deficit / 100).toFixed(2)})` : ''}`,
   ].join(' · ');
 }

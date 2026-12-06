@@ -188,6 +188,16 @@ memory-bank/              # this documentation
   game history's last move (`captureValue(previous.captured)`); the inspector takes it as an input because a FEN cannot
   record the last move, and the builder shows it as an **icon row under the board** (the mover's own pieces as buttons,
   staging only — a click never starts an engine pass, and the caption says when the report predates the pick).
+  **An unread line is not a clean line.** The walk reads the PV and nothing else, so a stub answer — one move, or a
+  `bestmove`-only reply from the 200 ms pricing floor — has no material event to show, and used to read as *clean* instead of
+  *unknown*: measured on `31.Nc6` (2026-12-06), `endPly 1 / deficit 0` was kept in 89.3 % of seeded gate draws while the real
+  line `Nc6 Qxc6 …` was a ply-4 error kept in 0 %. `MaterialProfile.short` (`at.length < 2 && deficit === 0 && gain === 0`)
+  names it; `AnalyzeSettings.minPv` makes `analyseCandidates` re-price such a line **inside the existing `searchmoves`
+  batch**, merging only the PV (the ranked pass owns `cp`/`rank`, because every floor is measured against it); and the
+  inspector reports `mat ? · line too short to read` plus a `Lines too short to read` cell. A one-ply line that *does* show an
+  event stays readable — that is exactly what the capture debt needs (`…Bxc3`, `bxc3` → band 4).
+
+
 
 - **Gate tuning is measured, not dialled.** `tuneGateOnHoldout` sweeps `floor × leak` (no blindness) over the held-out
   positions with 5 seeds, picks the minimum histogram distance to the player's severity table, then fits the miss rates

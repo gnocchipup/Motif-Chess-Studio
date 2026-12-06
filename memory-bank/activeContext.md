@@ -1,6 +1,58 @@
 # Active Context
 
-## Current focus (2026-12-06, latest — win conversion: a seen win is played outright)
+## Current focus (2026-12-06 — an unread line is not a clean line: `31.Nc6`)
+
+**The report.** `mbot_gnocchipup` played **31.Nc6** on `2k1rb2/2pq2p1/p5r1/1p1b1p2/3N1P2/3P3P/PPP2QB1/3R1RK1 w - - 2 31`
+(note: `model v2 · 3% · SF #7 · 14 cand · d12 · gate 30 · material −12 · −36% win`), and the builder's inspector gated the
+same move outright: `DISCOVERED · −38.2% win · mat −8.00 p4 · 100.0% blocked`, 2.4% → 0.0%. The user's read is right and was
+confirmed explicitly: **the inspector's behaviour is the expected one** — a ply-4 material error at the shipped 100 % band is
+never played. So the bug is the game, not the report.
+
+**Measured, on this machine (`test-artifacts/mat31-probe.ts`, `nc6-decide.ts`, bundled Lite, depth 12).**
+- The position is already lost and materially deceptive: root parity **+1.00** (White a pawn up) but the best line is
+  **Nf3 −126**. Black's `…Rxg2+ / …Bxg2` wins a pile in every other line: **28 of White's 29 legal moves end down material**
+  (4–26.7 pawns), and the pool (MultiPV 10 + 4 discovered) is **13 material errors, all band p4, all blocked** → `kept 1/14`,
+  note `model v2 · 30% · SF #1 · 14 cand · d12 · gate 30 · material −13`. "All moves except the top are material blocked" is
+  therefore **chess-true here**, not a mis-measurement.
+- `Nc6` is **rank 18/29 cold** (cp −1081, deficit 7.00, band p4). Its real line `Nc6 Qxc6 Rd2 …` is a **p4 material error,
+  kept in 0 of 2000 seeded gate draws**. A banded move has exactly one route back into play and `bandKeep` is 0 at 100 %, so
+  a move the gate bands **can never be played**. Therefore the game's profile for `Nc6` was *not* banded at all.
+- The only way that happens: a line the walk cannot read. `materialProfile` on the same move with a **one-ply stub PV**
+  returns `endPly 1, end +1.00, deficit 0, band null` → not a material error → **kept in 89.3 % of 2000 draws** (the 90 %
+  floor leak). Stub lines are exactly what the off-list pricing floor produces (`PRICING_FLOOR_MS = 200`, `go depth 12
+  movetime 200`), and `Nc6` reached both pools **as a discovered extra** — the inspector labels it `DISCOVERED`, and a cold
+  pass cannot even list it at rank 7. `gameAnalysis.onMultiLine` keeps whatever the deepest finished info line was, so a warm
+  worker that is stopped mid-iteration can hand back a one-move PV. **The gate's silence on an unreadable line was
+  indistinguishable from "clean", and the silence leaked.**
+
+**What shipped (correctness only — the bands stay 100 / 80 / 60, by the user's decision).**
+- `material.ts`: `MaterialProfile.short` from `measure()`, defined as **`at.length < 2 && deficit === 0 && gain === 0`** —
+  "stopped before the opponent replied *and* saw no material event", not simply "fewer than two plies". That distinction is
+  load-bearing: under a capture debt a one-ply line **is** a reading (`…Bxc3`, `bxc3` → band 4, which is the whole point of
+  `applyMaterialDebt`), and a capture on ply 1 is a genuine gain. `materialError` returns null for a short line explicitly,
+  and `materialLabel` prints `1 ply — too short to read` instead of three fake p4/p8/p12 numbers.
+- `pipeline.ts`: `AnalyzeSettings.minPv`, and any candidate whose own PV is shorter **rides in the existing batched
+  `searchmoves` call** (deduped against the discovered extras, so call counts are unchanged when `minPv` is absent). The
+  merge takes **only the PV** from the re-price — `cp`, `mate`, `depth`, `rank` and `discovered` stay as the ranked pass
+  reported them, because every floor and every loss is measured against that ranking and a 200 ms top-up must not rewrite it.
+- `play.ts` / `inspect.ts`: both pass `minPv: MATERIAL_BANDS[0]` (4 plies — below the shallowest band a deficit cannot be
+  placed at all) whenever `gateConfigFor(...).needMaterial`; `decideV2Move` now destructures `needMaterial`.
+- `inspect.ts` / `BuilderV2`: `V2CandidateMaterial.short`, row flags `materialShort` / `materialUnread`,
+  `summary.materialUnread`, the chip **`mat ? · line too short to read`** (or `mat ? · no line to read`), a
+  `Lines too short to read` stat cell, one note sentence, and `.inspect-material.unknown` (muted italic, never gold). The
+  stale claim "the engine's first choice is always exempt" (deleted in `8796833`) is gone.
+
+**Evidence.** `tests/modelv2.ts` pins the whole story: the reported FEN's real line is band p4 and kept **0 %**, the stub is
+`short: true` and kept **> 85 %** (the hole, stated as a number), the re-price costs one extra call, extends the PV without
+duplicating the candidate, leaves `cp`/`rank` untouched and does nothing without `minPv`, and the inspector rows for a short
+line and for a candidate with **no** line (`materialUnread`) plus the note. `tsc` clean, `vite build` 3 843.87 kB,
+`smoke` / `quality` / `features2` / `material` / `modelv2` / `tactics` pass. README documents the chip and the re-price.
+
+**What to remember.** Strictness was never the bug: in a resignable position the material tier *should* leave one move. The
+bug was that "we could not read this line" was reported — and priced — as "this line is clean", which is how a gated move
+reaches the board. Whenever a tier reads the engine's PV, ask what it does when the PV is a stub.
+
+## Earlier focus (2026-12-06 — win conversion: a seen win is played outright)
 
 **The ask.** The converse of the loss tiers: "if I see a move which wins material at 8 ply, I'm playing it". Not a clamp
 (that word restricts) but a **forced pick**: when the player *sees* a concrete win, that move is played at **100 %**; when

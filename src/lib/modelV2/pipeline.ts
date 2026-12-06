@@ -32,6 +32,17 @@ export type AnalyzeSettings = {
    * them are priced in a single batched `searchmoves` call. 0/undefined = off.
    */
   discover?: number;
+  /**
+   * Shortest PV (in plies) a candidate may keep before it is re-priced in that same batched call.
+   *
+   * The material walk reads the PV and nothing else, so a stub line — one move, or a `bestmove`-only answer
+   * from the ~200 ms pricing floor — has no material story to tell and reads as *clean* rather than *unread*.
+   * That is how a move the inspector gates at ply 4 (`31.Nc6`, 2026-12-06) was played in a game: the pricing
+   * call answered with a one-move line, `materialProfile` saw no deficit, and the move leaked through the floor.
+   * Set this whenever the gate or the win conversion needs a profile; the v2 policy and the inspector pass the
+   * shallowest material band, because below four plies the deficit cannot be placed in any band.
+   */
+  minPv?: number;
 };
 
 const DISCOVER_VAL: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -120,16 +131,30 @@ export async function analyseCandidates(
   const discoveredSet = new Set(discovered);
 
   // Every off-list move (the discovered ones plus the player's own move) is priced in ONE batched call, so
-  // they are all measured at the same depth as the MultiPV lines.
+  // they are all measured at the same depth as the MultiPV lines. Any line too short for the material walk
+  // rides along in that same call: re-pricing it is the only way a stub PV becomes a readable line, and the
+  // gate must never mistake "we could not read this" for "this is clean".
   const extraList = [...discovered];
   if (extraMove && !inMultiPv.has(extraMove) && !discoveredSet.has(extraMove)) extraList.push(extraMove);
+  const minPv = settings.minPv ?? 0;
+  const shortList = minPv > 0
+    ? cands.filter((cand) => (cand.pv?.length ?? 0) < minPv && !extraList.includes(cand.uci)).map((cand) => cand.uci)
+    : [];
+  const batch = [...extraList, ...shortList];
 
-  if (extraList.length) {
+  if (batch.length) {
     const extraLines = await engine.analyse(fen, {
-      depth: settings.depth, multipv: extraList.length, searchmoves: extraList, wantPv: true,
+      depth: settings.depth, multipv: batch.length, searchmoves: batch, wantPv: true,
     });
     for (const line of extraLines) {
-      if (!extraList.includes(line.uci)) continue;
+      if (!batch.includes(line.uci)) continue;
+      const existing = cands.find((cand) => cand.uci === line.uci);
+      if (existing) {
+        // Only the *line* is taken from the re-price: the ranked pass owns the score, because every floor and
+        // every loss in the gate is measured against that ranking, and a 200 ms top-up must not rewrite it.
+        if ((line.pv?.length ?? 0) > (existing.pv?.length ?? 0)) existing.pv = line.pv;
+        continue;
+      }
       cands.push({ ...line, rank: 0, discovered: discoveredSet.has(line.uci) });
     }
   }
