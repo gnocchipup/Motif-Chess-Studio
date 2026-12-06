@@ -14,6 +14,7 @@ import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
 import { applyGate, type GateConfig } from './gate';
+import { lossOf } from './calibration';
 import { applyMaterialDebt, bandFor, materialProfile, MATERIAL_BANDS, MIN_READ_PLIES, type MaterialBand, type MaterialProfile } from './material';
 import { normalizeSubset, sampleIndex, temperatureOf } from './sampling';
 import type { V2Model } from './persisted';
@@ -325,16 +326,28 @@ export function winLabel(win: Pick<V2WinTarget, 'gain' | 'mateIn'>): string {
  * inspector gates 100 %): a win needs a line that **answered back** (`MIN_READ_PLIES`) — a one-move stub that grabs a
  * pawn proves nothing about the reply — and a line the material walk could not read at all (`short`) is never a win.
  *
+ * `maxLoss` adds the third: the target must sit **inside the win floor**. A move the engine itself rates as a blunder
+ * cannot be "a win this player saw" — reported 2026-12-06 (`5.Be2`, `converted +1.00 @p5`, −39 % win in a position the
+ * inspector blocks almost entirely): the walk had read a pawn held to the end of a line whose refutation fell outside
+ * it. With the bound in place that move falls back to the ordinary gate and weights, where the floor can remove it.
+ *
  * Only candidates the gate kept are eligible: a seen win may never force a move the gate removed.
  */
 export function winTargetOf(
-  cands: V2Cand[], profiles: (MaterialProfile | null)[], kept: number[],
+  cands: V2Cand[], profiles: (MaterialProfile | null)[], kept: number[], maxLoss = Infinity,
 ): V2WinTarget | null {
   let best: V2WinTarget | null = null;
   let bestCp = -Infinity;
+  const bestCpOfPool = cands[0]?.cp ?? 0;
   for (const index of kept) {
     const cand = cands[index];
     if (!cand) continue;
+    // A win the engine itself calls a blunder is a *misread line*, not a win this player saw. Reported 2026-12-06
+    // (`rnbqk2r/pppp1ppp/5n2/4p3/4P3/3PbN2/PPP2PPP/RN1QKB1R w KQkq - 0 5`): `5.Be2`, −39 % win, was forced by
+    // `converted +1.00 @p5` because the walk read a pawn "held" at the end of a line whose refutation fell outside it,
+    // while the inspector — blocking everything except the recapture — had it as a loss. `maxLoss` is the gate's win
+    // floor: past that, a move is bad by the engine's own measure and no material reading may promote it.
+    if (lossOf(bestCpOfPool, cand.cp) > maxLoss) continue;
     const profile = profiles[index] ?? null;
     const matePly = typeof cand.mate === 'number' && cand.mate > 0 ? 2 * cand.mate - 1 : 0;
     // `measure` already nulls `gainPly` on a stub; the endPly test is the same rule applied to a hand-built profile,
@@ -439,9 +452,10 @@ export function planV2Candidates(input: V2PlanInput): V2Plan {
   const gate = applyGate(input.cands, config, missSourceFor(model, weighted, needBlindness), { clock: clockSeconds }, rng, material);
 
   // Win conversion, drawn *after* the gate so `decideV2Move` and the inspector consume the stream in one order: a
-  // seen win takes the whole play weight (100 % — no temperature, no weights), a missed one changes nothing.
+  // seen win takes the whole play weight (100 % — no temperature, no weights), a missed one changes nothing. The
+  // target must also sit inside the win floor: a "win" the engine rates as a blunder is a misread line, not a win.
   const winTarget = conversionOn(convert) && material
-    ? winTargetOf(input.cands, material, gate.kept)
+    ? winTargetOf(input.cands, material, gate.kept, config.floor)
     : null;
   const conversion = winTarget ? drawConversion(winTarget, convert.seen, rng) : undefined;
 

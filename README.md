@@ -120,7 +120,11 @@ played).
 (held to the end, not a gain given back) or that **mates** is a *win*, and the ply at which it first shows is how hard it
 is to spot. A win also has to be **answered**: the line must run at least three plies (our move, the reply, and the
 material still ours), because a one-move line that grabs a pawn proves nothing about the piece that falls next — measured
-on `33...Rxb2` (2026-12-06), which a game *forced* off exactly such a stub while its inspector gated it. Three **Win
+on `33...Rxb2` (2026-12-06), which a game *forced* off exactly such a stub while its inspector gated it. And it has to be
+a **good** move: if the engine rates the line past the win floor, that "win" is a misread line, not a win, and nothing is
+forced (measured 2026-12-06: `5.Be2` was forced by `converted +1.00 @p5` at **−39 % win**, in a position where the
+inspector plays only the recapture — the walk had read a pawn held at the end of a line whose refutation fell outside
+it). Three **Win
 bands (attacking)** sliders say how often this player *sees* such a win — a new bot starts at
 **100 / 95 / 90 %** at ply 4 / 8 / 12 (attack is easier than defence, so these sit above the error bands), while any
 profile saved before the control existed plays **0 %**, i.e. off. When the win is seen the winning move is **played

@@ -354,6 +354,18 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   );
   assert.equal(asTarget(grab, ['b3b2']), null, 'a one-ply grab is never a win target');
   assert.equal(asTarget(answered, ['b3b2', 'e7d8', 'b2c2']), null, 'and the answered line is a loss, not a win');
+
+  // A win the engine itself calls a blunder is a misread line, not a win this player saw. Reported 2026-12-06:
+  // `5.Be2` was forced by `converted +1.00 @p5` while giving up −39 % win, in a position the inspector blocks almost
+  // entirely. Past the win floor no material reading may promote a move.
+  const fen5 = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
+  const bluffPool = [
+    cand('a1b1', 10, 1, 0, 0, { pv: ['a1b1', 'h8h7', 'b1a1', 'h7h6'] }),
+    cand('b2c3', -600, 2, 0, 0, { pv: ['b2c3', 'h8h7', 'c3c4', 'h7h6'] }),
+  ];
+  const bluffProfiles = bluffPool.map((entry) => materialProfile(fen5, entry.pv, 'w'));
+  assert.equal(winTargetOf(bluffPool, bluffProfiles, [0, 1])?.index, 1, 'unbounded, the winning line is the target');
+  assert.equal(winTargetOf(bluffPool, bluffProfiles, [0, 1], 15), null, 'but a −40 % line is no win, so nothing is forced');
 }
 
 {

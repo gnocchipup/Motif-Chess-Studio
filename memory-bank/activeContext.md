@@ -92,6 +92,20 @@ and the legacy motif paths keep their warm table. After it, the game's pass repr
 `0 of 14 candidates read differently`, `material −8 · mate −5`, kept 1, and the bot drew **`Ke8`**. Pinned in
 `tests/modelv2.ts` (the table is cleared *before* the ranked pass; an engine without the hook still decides).
 
+**Fourth report: 5.Be2 forced at −39 % win (play.ts, 2026-12-07).** `rnbqk2r/pppp1ppp/5n2/4p3/4P3/3PbN2/PPP2PPP/RN1QKB1R w KQkq - 0 5`,
+note `model v2 · 1% · SF #4 · 14 cand · d12 · gate 15 · material −1 · converted +1.00 @p5 · −39% win`; the inspector
+keeps only the recapture (`fxe3`) and blocks the other thirteen. Measured (`be2-5-probe.ts`; the *walk* and the conversion
+rule are model-independent, and this FEN was run with the oh-no-my-queen model because batman's was not attached): `Be2`
+reads `root −3.00 · end −2.00` — **+1.00 held**, because the line ends before the refutation — so the win-sight tier
+called it a win, made it the target (ply 5 → band 8 → 95 % seen) and played it outright at 1 % weight, past a gate that
+had it 38.5 % worse. **Fix:** `winTargetOf(…, maxLoss)` — a conversion target must sit **inside the win floor**
+(`planV2Candidates` passes `config.floor`); a "win" the engine rates as a blunder is a misread line, not a win. The same
+probe after the fix draws **`fxe3`** (the inspector's only-kept move) with no `converted`, while the material walks agree
+candidate-for-candidate. Pinned in `tests/modelv2.ts`: unbounded the winner is the target, bounded by the floor it is
+`null`. **Remaining, by design:** below-floor moves are still *kept* by the leak (90 %) and the calibrated blindness, so a
+1 %-weight move can appear; the inspector's modal chip says blocked while its arrow says ~3 % — that is the player's own
+distribution, not a bug (set Leak 0 for "blocked means never").
+
 **Sharing one bot (`src/lib/modelV2/share.ts`, 2026-12-07).** "Share bot (.json)" writes `{ ...V2Model, bot: { format:
 'motif-chess-studio/v2-bot', version: 1, name, description, tuning } }` — the model's own fields stay at the top level, so
 a probe or an older build still reads a valid `V2Model`, and the `bot` block carries the policy (`policy`, `randomness`,
