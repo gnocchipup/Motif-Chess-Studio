@@ -198,21 +198,46 @@ export function samplePlayerPositions(games: ParsedGame[], target: SampleSelecto
   return { samples: positions.slice(0, Math.max(1, Math.min(count, positions.length))), matchingGames, available: positions.length };
 }
 
-export async function fetchLichessGames(username: string, rated: 'all' | 'rated' | 'casual', speeds: string[], limit: number): Promise<string> {
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function fetchLichessGames(
+  username: string, rated: 'all' | 'rated' | 'casual', speeds: string[], limit: number,
+  options?: { retries?: number; onWait?: (attempt: number, waitMs: number) => void },
+): Promise<string> {
   if (!/^[a-zA-Z0-9_-]{2,30}$/.test(username.trim())) throw new Error('Enter a valid Lichess username.');
   if (!speeds.length) throw new Error('Pick at least one speed.');
   const params = new URLSearchParams({
-    max: String(Math.max(1, Math.min(300, limit))),
+    max: String(Math.max(1, Math.min(5000, limit))),
     moves: 'true', clocks: 'false', evals: 'false', opening: 'false', finished: 'true',
   });
   if (rated !== 'all') params.set('rated', rated === 'rated' ? 'true' : 'false');
   if (speeds.length < 4) params.set('perfType', speeds.join(','));
-  let response: Response;
-  try { response = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(username.trim())}?${params}`, {
-    headers: { Accept: 'application/x-chess-pgn' },
-  }); } catch { throw new Error('Could not reach Lichess. Check your connection, or upload a PGN file instead.'); }
+  const url = `https://lichess.org/api/games/user/${encodeURIComponent(username.trim())}?${params}`;
+  const maxAttempts = Math.max(1, options?.retries ?? 6);
+  let response: Response | undefined;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await fetch(url, { headers: { Accept: 'application/x-chess-pgn' } });
+    } catch {
+      throw new Error('Could not reach Lichess. Check your connection, or upload a PGN file instead.');
+    }
+    // Pause and retry on a rate limit (429) or a transient server error (503), so a big download — or a
+    // mass run's many fetches — can finish instead of failing. Honour Retry-After when Lichess sends one.
+    const transient = response.status === 429 || response.status === 503;
+    if (transient && attempt < maxAttempts) {
+      const retryAfter = Number(response.headers.get('Retry-After'));
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(60_000, retryAfter * 1000)
+        : Math.min(30_000, 2000 * 2 ** (attempt - 1));
+      options?.onWait?.(attempt, waitMs);
+      await sleep(waitMs);
+      continue;
+    }
+    break;
+  }
+  if (!response) throw new Error('Could not reach Lichess. Check your connection, or upload a PGN file instead.');
   if (!response.ok) {
-    if (response.status === 429) throw new Error('Lichess rate limit reached. Wait a minute and try again.');
+    if (response.status === 429) throw new Error('Lichess rate limit reached even after pausing and retrying. Wait a minute, lower the game count, or upload a PGN export from lichess.org.');
     if (response.status === 404) throw new Error('Lichess returned 404 for its game-export endpoint. This is currently a known Lichess-side outage (lichess-org/api#667), not your username. Download games from lichess.org/@/<user>/download and upload the PGN instead.');
     throw new Error(`Lichess could not return games (${response.status}). Check the username and filters.`);
   }

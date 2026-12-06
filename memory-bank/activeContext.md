@@ -12,7 +12,12 @@ follows the defaults). **Start** walks the rows with a username **one at a time*
 → `fitV2Model` → a target-only book (`createBook(..., bookMinCount)`) → `normalizeBot` + `saveBot`, with a per-row
 status cell and a Stop button; a failed row shows its error and the batch continues. Reached only by **Ctrl+Alt+M** or
 `#mass` (App adds `'mass'` to `View`, a hidden `useEffect` keydown/hash hook, and a render block) — deliberately absent
-from the sidebar. `tsc` clean, `vite build` 3,872.40 kB. Not yet exercised against a live Lichess + engine run.
+from the sidebar. GAMES TO FETCH in the mass builder is capped at 1000 (its own field); the main Bot builder v2 field
+goes to 5000, and the shared `fetchLichessGames` clamp is now 5000. `fetchLichessGames` also **pauses and retries with
+backoff** (honours `Retry-After`, ≤6 attempts, 2s→30s) on a 429/503, and both the mass builder row and the v2 download
+button show "Lichess rate limit — waiting Ns…", so a big pull or a mass run rides through rate limits instead of
+aborting. A blank bot name is a lookalike scramble of the handle (vowel→vowel, consonant→consonant, digit→digit, case
+kept), not the raw username. `tsc` clean, `vite build` 3,873.43 kB. Not yet exercised against a live Lichess + engine run.
 
 ## Added (2026-12-07 — a Delete bot action in Bot builder v2)
 

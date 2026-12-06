@@ -85,6 +85,32 @@ const toggleSpeed = (text: string, speed: string, on: boolean): string => {
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const newRow = (): Row => ({ id: crypto.randomUUID(), name: '', username: '', o: {} });
 
+const NAME_VOWELS = 'aeiou';
+const NAME_CONSONANTS = 'bcdfghjklmnpqrstvwxyz';
+const NAME_DIGITS = '0123456789';
+const pickChar = (pool: string) => pool[Math.floor(Math.random() * pool.length)];
+
+/** Scramble a handle into a lookalike bot name: vowel→vowel, consonant→consonant, digit→digit, case kept. */
+function scrambleName(name: string): string {
+  let out = '';
+  for (const ch of name) {
+    const lower = ch.toLowerCase();
+    const upper = ch !== lower;
+    if (NAME_VOWELS.includes(lower)) {
+      const r = pickChar(NAME_VOWELS);
+      out += upper ? r.toUpperCase() : r;
+    } else if (NAME_CONSONANTS.includes(lower)) {
+      const r = pickChar(NAME_CONSONANTS);
+      out += upper ? r.toUpperCase() : r;
+    } else if (NAME_DIGITS.includes(ch)) {
+      out += pickChar(NAME_DIGITS);
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function blankBot(name: string): BotProfile {
   const now = new Date().toISOString();
   return {
@@ -170,10 +196,12 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
         if (!runRef.current) break;
         const cfg = resolveConfig(defaults, row.o);
         const handle = row.username.trim();
-        const name = row.name.trim() || handle;
+        const name = row.name.trim() || scrambleName(handle);
         try {
           setStatus(row.id, 'running', 'Fetching…');
-          const text = await fetchLichessGames(handle, cfg.rated, parseSpeeds(cfg.speeds), gamesLimit);
+          const text = await fetchLichessGames(handle, cfg.rated, parseSpeeds(cfg.speeds), gamesLimit, {
+            onWait: (attempt, waitMs) => setStatus(row.id, 'running', `Lichess rate limit — waiting ${Math.round(waitMs / 1000)}s (retry ${attempt})…`),
+          });
           if (!runRef.current) throw new Error('Stopped.');
           const { games } = await parsePgnCollection(text);
           const selector: SampleSelector = cfg.sampleTarget ? { mode: 'player', name: handle } : { mode: 'all' };
@@ -235,7 +263,7 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', margin: '10px 0 14px' }}>
         <label className="mini-field">POSITIONS/BOT <input type="number" min={10} max={400} value={positions} onChange={(event) => setPositions(Math.max(10, Math.min(400, Number(event.target.value) || 50)))} /></label>
         <label className="mini-field">SKIP MOVES <input type="number" min={0} max={30} value={skipMoves} onChange={(event) => setSkipMoves(Math.max(0, Math.min(30, Number(event.target.value) || 0)))} /></label>
-        <label className="mini-field">GAMES TO FETCH <input type="number" min={1} max={300} value={gamesLimit} onChange={(event) => setGamesLimit(Math.max(1, Math.min(300, Number(event.target.value) || 120)))} /></label>
+        <label className="mini-field">GAMES TO FETCH <input type="number" min={1} max={1000} value={gamesLimit} onChange={(event) => setGamesLimit(Math.max(1, Math.min(1000, Number(event.target.value) || 120)))} /></label>
         {running
           ? <button type="button" className="secondary-button" onClick={stop}><StopIcon size={16} /> Stop</button>
           : <button type="button" className="primary-button" onClick={() => void start()} disabled={!engineReady}><Play size={16} /> Start</button>}

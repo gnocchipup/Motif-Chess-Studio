@@ -465,7 +465,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     markBusy('Downloading games');
     try {
       const text = gamesSource === 'lichess'
-        ? await fetchLichessGames(handle.trim(), rated, speeds, limit)
+        ? await fetchLichessGames(handle.trim(), rated, speeds, limit, {
+            onWait: (_attempt, waitMs) => markBusy(`Lichess rate limit — waiting ${Math.round(waitMs / 1000)}s…`),
+          })
         : await fetchChessComGames(handle.trim(), year, month, rated, speeds);
       setRawPgn(text);
       setParsedGames(null);
@@ -844,7 +846,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                   <label className="form-field"><span>YEAR</span><input type="number" min="2000" max="2100" value={year} onChange={(event) => setYear(Number(event.target.value))} /></label>
                 </>
               ) : (
-                <label className="form-field"><span>GAMES</span><input type="number" min="1" max="300" value={limit} onChange={(event) => setLimit(Number(event.target.value))} /></label>
+                <label className="form-field"><span>GAMES</span><input type="number" min="1" max="5000" value={limit} onChange={(event) => setLimit(Number(event.target.value))} /></label>
               )}
               <label className="form-field"><span>TYPE</span><select value={rated} onChange={(event) => setRated(event.target.value as 'all' | 'rated' | 'casual')}><option value="all">All</option><option value="rated">Rated</option><option value="casual">Casual</option></select></label>
               <div className="form-field speed-field"><span>SPEEDS</span><div className="speed-check-row">
