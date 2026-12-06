@@ -24,6 +24,7 @@ import { V2_CFG_ALL, type V2FeatureConfig } from '../lib/modelV2/layout';
 import { analysePosition, trajectoryDepthsFor, type Analyser } from '../lib/modelV2/pipeline';
 import { toModelLine } from '../lib/modelV2/play';
 import type { V2Model } from '../lib/modelV2/persisted';
+import { readSharedBotFile, sharedBotFile } from '../lib/modelV2/share';
 import type { V2Analyzed } from '../lib/modelV2/types';
 import { downloadFile, fetchChessComGames, fetchLichessGames, parsePgnCollection, sampleSelectorLabel, type SampleMode, type SampleSelector } from '../lib/pgn';
 import { bookOptions, createBook, inspectBook } from '../lib/polyglot';
@@ -762,10 +763,42 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   const pointAt = (mass: number) => ladder.find((point) => Math.abs(point.mass - mass) < 1e-9);
   const cover75 = pointAt(0.75);
 
-  function downloadModel() {
+  /**
+   * Export the *bot*, not just its weights: the model's own fields stay at the top level (so a probe or an older build
+   * still reads a valid `V2Model`) and one `bot` block carries the identity and the gate — the win floor, leak,
+   * blindness, the material floor and its three bands, the win-sight bands and the move randomness. A model file alone
+   * played with *someone else's* defaults, which is what made a shared bot behave differently from the builder.
+   */
+  function exportBot() {
     if (!draft.modelV2) return;
     const slug = (draft.name || 'model').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-    downloadFile(JSON.stringify(draft.modelV2, null, 2), `${slug}-model-v2.json`, 'application/json');
+    const file = sharedBotFile(draft.modelV2, { name: draft.name, description: draft.description, tuning: draft.tuning });
+    downloadFile(JSON.stringify(file, null, 2), `${slug}-bot-v2.json`, 'application/json');
+    notify('Exported the bot: model plus the play style sliders that decide its moves.');
+  }
+
+  /**
+   * Import a shared bot (or a bare model file). The gate is merged over the current draft and `normalizeBot` clamps it,
+   * so the bot that lands in play is exactly the one in the file; a bare model keeps the sliders on screen and says so.
+   */
+  async function importBotFile(files: FileList | null) {
+    if (!files?.length) return;
+    try {
+      const text = await files[0].text();
+      const parsed = readSharedBotFile(JSON.parse(text));
+      setDraft((current) => normalizeBot({
+        ...current,
+        modelV2: parsed.model,
+        ...(parsed.bot?.name ? { name: parsed.bot.name } : {}),
+        ...(parsed.bot?.description ? { description: parsed.bot.description } : {}),
+        tuning: { ...current.tuning, ...(parsed.bot?.tuning ?? {}), policy: 'v2' },
+      }));
+      notify(parsed.bot
+        ? `Imported ${parsed.bot.name || 'the shared bot'}: model and play style. Save it to add it to your library.`
+        : 'Imported a model-only file: it carries no play style, so the sliders on screen still stand.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not import that file.', true);
+    }
   }
 
   return (
@@ -1270,7 +1303,16 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
           <div style={{ display: 'grid', gap: 8 }}>
             <button type="button" className="secondary-button" onClick={() => void save(false)} disabled={!!busy || !model}><Save size={16} /> Save bot</button>
             <button type="button" className="outline-button" onClick={() => void save(true)} disabled={!!busy || !model}><Save size={16} /> Save as new bot</button>
-            <button type="button" className="outline-button" onClick={downloadModel} disabled={!model}><Download size={16} /> Download model</button>
+            <button type="button" className="outline-button" onClick={exportBot} disabled={!model}><Download size={16} /> Share bot (.json)</button>
+            <label className="outline-button" title="Import a shared bot file: the model plus the play style sliders. A model-only file still loads.">
+              <Upload size={16} /> Import bot
+              <input
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={(event) => { void importBotFile(event.target.files); event.target.value = ''; }}
+              />
+            </label>
           </div>
           <button
             type="button"

@@ -118,7 +118,10 @@ order, not judgement, so the inspector cannot and does not reproduce it (and at 
 played).
 **The converse — converting a win.** A winning move is treated the mirror way: a line that ends **a pawn or more up**
 (held to the end, not a gain given back) or that **mates** is a *win*, and the ply at which it first shows is how hard it
-is to spot. Three **Win bands (attacking)** sliders say how often this player *sees* such a win — a new bot starts at
+is to spot. A win also has to be **answered**: the line must run at least three plies (our move, the reply, and the
+material still ours), because a one-move line that grabs a pawn proves nothing about the piece that falls next — measured
+on `33...Rxb2` (2026-12-06), which a game *forced* off exactly such a stub while its inspector gated it. Three **Win
+bands (attacking)** sliders say how often this player *sees* such a win — a new bot starts at
 **100 / 95 / 90 %** at ply 4 / 8 / 12 (attack is easier than defence, so these sit above the error bands), while any
 profile saved before the control existed plays **0 %**, i.e. off. When the win is seen the winning move is **played
 outright** — 100 %, whatever the weights, the leak or the temperature say (`CONVERTED`, and `converted +1.00 @p8` in the
@@ -280,6 +283,16 @@ The app is a static browser application. It does not need a backend, account, se
 - **Network requests:** PGN fetches occur only when the user explicitly requests games from Lichess or Chess.com. Selecting the Full engine fetches its worker/WASM assets from unpkg. The app does not upload imported PGNs or bot profiles for analysis. If a user opens a generated Lichess analysis link, that selected position's FEN is included in the URL sent to Lichess.
 
 Use **Data & storage > Download backup** to export one JSON file containing the player profile, bot profiles/ratings, and complete base64-encoded `.bin` contents. **Load backup JSON** replaces the current local bot/book library and restores the profile. The latest tournament snapshot (standings and finished games) is stored separately in the same browser's IndexedDB and is not part of this JSON export. The active study session and interface preferences live in localStorage and are not included. Ordinary one-off play games are not kept as a persistent game archive. The engine choice is a browser preference, not part of the backup.
+**Sharing one bot.** *Bot builder v2 → **Share bot (.json)*** writes a single file that holds the fitted model **and** the
+play style which decides its moves — the win floor, the leak, motif blindness, the repetition penalty, the material error
+floor with its three ply bands, the win-sight bands and move randomness — plus the bot's name and description.
+***Import bot*** reads it back into the workshop (then **Save bot** adds it to the library). The model keeps its own fields
+at the top level, so a bare model file from before sharing still loads — it carries no play style, so the sliders already
+on screen stand, and the builder says so. Imported sliders are clamped to their real ranges, an unknown file format or a
+file written by a newer version is refused, and the opening book is **not** included (a Polyglot `.bin` is a separate
+artifact: attach one after importing, or let the model play its own first moves).
+
+
 
 On browsers supporting the File System Access API (typically Chrome/Edge in a secure context), **Save to folder** writes `motif-studio-backup.json` to a chosen directory; **Opening books > Open folder** copies its `.bin` files into IndexedDB. This is a copy, not a watched/live folder connection. Linked autosave writes the same workspace backup format, and the browser may ask for file permission again after a reload. Use a downloaded backup before clearing site data or switching browsers. Other browsers can use ordinary file downloads/uploads.
 

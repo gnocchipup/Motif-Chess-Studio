@@ -1,5 +1,105 @@
 # Active Context
 
+## Reported: 39...Ra8 was played although the inspector says MATERIAL GATED (2026-12-06)
+
+**The report.** `mbot_oh_no_my_queen` (Black, v2) played **39...Ra8** against `mbot_batman_chess` on
+`2r3k1/5pp1/7P/5b1P/p3PP2/3K4/8/5BR1 b - - 2 39` (round robin, 2026-12-06). The builder's inspector pins the move and
+reads `SF #10 · played · −26.3 % win · mat −3.00 p4 · 100.0 % blocked · 1.0 % → 0.0 %`, verdict **MATERIAL GATED**,
+explain *"gives up 26.3 % win, past the 15 % floor → gated → never played · the line ends 3.00 down and first goes below
+the root at ply 4 → the ≤4 band blocks 100.0 %"*. `Ra8` is legal and loses the f5 bishop, which the `e4` pawn already
+attacks at the root (`39...Be6`, the engine's first choice, is the retreat); the root is already −1.00, the line goes
+−4.00 at ply 2, so the deficit is a piece at the **≤4** band.
+
+**Measured (`test-artifacts/ra8-39-probe.ts`, bundled Lite, one process, the game's warm worker shape).** The pool
+reproduces: 14 candidates, `Ra8` at SF #8 (the game's warm pass put it #10 — the usual ordering noise among losing
+moves), cp −401, **loss 25.4 % win, model weight 0.69 %, material −3.00 at ply 2, band 4, `short: false`** (a 16-ply
+PV — this is *not* the `31.Nc6` unread-PV hole). 2 000 seeded gate draws per config, then the temperature draw:
+
+| floor | material floor | Ra8 kept | Ra8 played | why |
+| --- | --- | --- | --- | --- |
+| 15 | 5 (what the report shows) | **0.0 %** | **0.00 %** | `material` 2000/2000 (band ≤4 at 100 %) |
+| 30 | 5 | 0.0 % | 0.00 % | `material` 2000/2000 |
+| 15 | 0 (off) | 100 % | 1.75 % | past the floor, but calibrated blindness keeps it: keep = `min(1, missRate / modelProb)` ≈ 1 at p 0.7 % |
+| 30 | 0 (off) | 100 % | 1.80 % | 25.4 % is *inside* a 30 % floor — nothing to gate |
+| 15 | 30 | 100 % | 1.75 % | `materialError` needs the move's own loss to beat the material floor |
+
+**The answer.** The report is a *reference pass at the sliders on screen*, not a log of the game. With the material tier
+as reported (floor 5, bands 100/80/60) the move is impossible — 0 of 2 000 draws — so **the game's material tier was
+silent**: either `Material error floor` was 0 (the default for every v2 profile saved before that slider existed, and 0
+skips the whole tier), or its floor sat above the move's own 25–30 % loss. With the tier silent nothing else removes it:
+a 30 % win floor is *designed* to keep a 26 % loss, a 15 % floor is past it but the **calibrated** blindness keeps a
+0.7 %-weight move outright (`keepProbability` = `min(1, missRate / modelProb)`, and the fit's ~2 % miss rate over a
+0.7 % probability is 1), and the best tier never fires. What is left is the model's own weight — 0.69 % → **1.8 %** after
+`T = 0.5 + 1.5·55/100 = 1.33` (analytic 1.77 %, 1.80 % over 2 000 draws) — so this is a **tail draw that happens about
+once in 55 decisions**, not a gate failure.
+
+**What to remember.** A gate verdict is only as live as the slider it was resolved with: the inspector is a
+counterfactual, and the *game's* own record is the move-note tooltip (`model v2 · 1% · SF #n · … · gate N` plus
+`material −n` when the tier fired, or `model v2 fell back: …` when the v1 path played at all) — read that before treating
+a report as evidence about a game. And state the trade-off honestly: material floor 5 in this position blocks 11–13 of
+14 candidates, i.e. it makes a lost position engine-like (3 survivors), which is exactly why the feature ships at 0.
+
+**Second report: 33...Rxb2 (same bot, 3 % material floor, new tournament).** `3r2k1/p1R1B1b1/6p1/5p2/2N5/1r3PP1/1P3P2/5K1R b - - 0 33`,
+report `off-list · played · −5.9 % win · mat −2.00 p4 · 100.0 % blocked · 5.0 % → 0.0 % · MATERIAL GATED`. Measured
+(`rxb2-33-probe.ts`, same warm-worker shape, debt 300 from `33.Bxe7` — not recoverable, so debt 0): with material 3 the
+tier gates `Rxb2` **100 % whenever its line is readable** — as a discovered extra at 2500 / 600 / 300 ms (deficit 4.00 →
+band ≤4) and as a pinned extra in three further passes (9–14-ply PVs, p4 100 %). Budgets move the pool rather than the
+verdict: at 1200 ms `Rxb2` is absent, at 300/600/2500 ms it is present and blocked. My harness never produced a stub here
+(0 of 14 `short` at 300–2500 ms) — the game's own pricing call did, which the move note proves below.
+
+**So how did it play it? The move note said so.** `Clock 00:51 / spent 7.2s (2.5s search) / motif on lite · model v2 · 5% ·
+outside the SF list · 14 cand · d12 · gate 15 · material −5 · converted +1.00 @p1` — the tier **did** run (`material −5`
+is this position's real count, and the save was fine), the gate **kept** the move, and then the **win-sight tier forced
+it**: the off-list pricing call had answered with the single move `b3b2`, the material walk read
+`end −3.00 · gain 100 · gainPly 1 · deficit 0 · short false` — "a pawn won at ply 1" — and `winTargetOf` made it the
+conversion target, which is played outright (`conversion.seen`) before any weight, leak or temperature is consulted. A
+stub that *captures* is the one shape `short` cannot catch (the rule deliberately says a ply-1 capture is a genuine
+event), so it walked past both the material tier (no deficit) and the "unread is not clean" guard. Reproduced exactly:
+`rxb2-33-probe.ts` §E, `winSeen 100/95/90 → win target Rxb2 +1.00 @p1 · seen true · chosen Rxb2`.
+
+**The fix (`material.ts`, `play.ts`, `pipeline.ts`).** `MIN_READ_PLIES = 3` — a **gain** only counts when the line
+answered back (our move, their reply, ours; the deficit side keeps its shallower rule because a ply-1 recapture under a
+debt is a real verdict and a deficit can never be *forced*). `winTargetOf` additionally refuses a `short` profile and a
+line shorter than that, so a hand-built stub cannot slip past either. And the pipeline now gives a line the pricing batch
+still could not read **one dedicated re-price** (`reprice`, `REPRICE_FLOOR_MS` 600 ms, stragglers only), so the game's
+own pass gets the −4.00 line the inspector has instead of reading a one-move answer as clean. Pinned in
+`tests/modelv2.ts`: the 3-ply/4-ply win fixtures still convert at ply 1, `['b3b2']` has `gainPly null` and is no target,
+the answered line is a −4.00 material error, and a stubborn pricing batch produces exactly one extra `reprice` call.
+
+Then a v2 bot with material 3 cannot play `Rxb2`: it is gated 100 % when the line is read, and it is never *forced* when
+it is not. The other two routes remain the diagnostic to check first — `material −n` missing ⇒ the tier was off in the
+game, i.e. the **draft was never saved onto the bot record** (the *model* JSON export carries no tuning at all —
+`modelMaterialFloor` lives on `BotProfile.tuning`, so "saving the json" cannot save it); `model v2 fell back: …` ⇒ the v1
+pipeline played the move, which no inspector report can describe.
+
+**Sharing one bot (`src/lib/modelV2/share.ts`, 2026-12-07).** "Share bot (.json)" writes `{ ...V2Model, bot: { format:
+'motif-chess-studio/v2-bot', version: 1, name, description, tuning } }` — the model's own fields stay at the top level, so
+a probe or an older build still reads a valid `V2Model`, and the `bot` block carries the policy (`policy`, `randomness`,
+`modelFloor/Leak/BlunderLevel/RepeatPenalty`, `modelMaterialFloor` + the three bands, `modelWinSeen4/8/12`), resolved by
+`sharedTuningOf` the way `normalizeBot` resolves them (an unset slider takes the model's measured value). "Import bot"
+(`readSharedBotFile`) validates with `normalizeV2Model`, refuses an unknown `format` or a newer `version`, clamps every
+slider, drops non-numbers (so the model's own value stands), merges over the draft and runs `normalizeBot`; a **bare model
+file** still loads and says it carries no play style. The book is deliberately excluded. Pinned in `tests/modelv2.ts`
+(round-trip, bare model, clamping, refusal, junk) and verified on the real bot: `share-roundtrip-check.ts` writes
+`test-artifacts/onmq-bot-v2.json` (13.4 kB) whose gate comes back byte-identical (`floor 15 · leak 90 · blind 100 ·
+material 3 · bands 100/80/60 · winSeen 100/95/90 · randomness 55`).
+
+**Draft vs saved (the fix for "the inspector says X, the game played Y").** Moving a v2 slider edits the *draft*; only
+**Save** writes it to the bot record (`BuilderV2.save` → `tuning: {...draft.tuning, policy:'v2'}` → `normalizeBot`
+(clamps, and keeps an explicit value — `modelMaterialFloor` 0 is only the fallback for an *absent* field) →
+`saveBot`/IndexedDB, same bot id). The game reads `bot.tuning.modelMaterialFloor/Gate4/8/12` and sends them to
+`decideV2Move` → `gateConfigFor`, and a tournament re-reads `botsRef.current` per game, so a saved edit applies from the
+next game. So a 3 % material floor made an old bot play it — no new bot needed, no refit — and that was the Ra8 cause:
+report at the draft (floor 15, material on), saved record at the fitted defaults (floor 30, material **0 = off**).
+
+Even with identical tuning, four things still cannot match, and the report says so: the inspector is a **fixed ~2.5 s cold
+reference pass** (`INSPECT_MS`) while a game's pass is clock-derived, ≥ `V2_MIN_BUDGET_MS` and usually longer on a warm
+worker (different pool, different ranks); the inspector has **no game history** (repetition prior off); the **capture
+debt** is automatic in a game but must be staged in the inspector's *Opponent's last move* box; and the inspector reports
+the **chance over 512 seeded draws** where a game draws once (a 1.8 % move can appear; a 0.00 % one cannot). Measured on
+the Ra8 FEN at a 3 % material floor: **12 of 14 candidates are material errors, 2.2 survive, Ra8 → 0.00 % in 2 000
+draws** — aggressive by design, because every line that ends down material qualifies once the floor is that low.
+
 ## Current focus (2026-12-07 — agreement as a distribution, and six more motifs)
 
 **The ask.** Three questions in one: how are v2 bots tested, is "best match vs actual" the right measure, and could the

@@ -16,7 +16,7 @@ import { TRAJ_DEPTHS, type Color, type V2Analyzed, type V2Cand, type V2EngineLin
 export type Analyser = {
   analyse(
     fen: string,
-    options: { depth: number; multipv: number; searchmoves?: string[]; trajDepths?: number[]; wantPv?: boolean },
+    options: { depth: number; multipv: number; searchmoves?: string[]; trajDepths?: number[]; wantPv?: boolean; reprice?: boolean },
   ): Promise<V2EngineLine[]>;
 };
 
@@ -143,19 +143,44 @@ export async function analyseCandidates(
   const batch = [...extraList, ...shortList];
 
   if (batch.length) {
-    const extraLines = await engine.analyse(fen, {
-      depth: settings.depth, multipv: batch.length, searchmoves: batch, wantPv: true,
-    });
-    for (const line of extraLines) {
-      if (!batch.includes(line.uci)) continue;
-      const existing = cands.find((cand) => cand.uci === line.uci);
-      if (existing) {
-        // Only the *line* is taken from the re-price: the ranked pass owns the score, because every floor and
-        // every loss in the gate is measured against that ranking, and a 200 ms top-up must not rewrite it.
-        if ((line.pv?.length ?? 0) > (existing.pv?.length ?? 0)) existing.pv = line.pv;
-        continue;
+    /**
+     * Adopt a priced line. Only the **PV** is taken from it: the ranked pass owns the score and the rank, because
+     * every floor and every loss in the gate is measured against that ranking, and a cheap top-up must not rewrite it.
+     * A uci that is not in the batch that was asked for is ignored, and an existing candidate is extended rather than
+     * pushed again.
+     */
+    const adopt = (lines: V2EngineLine[], asked: string[]) => {
+      for (const line of lines) {
+        if (!asked.includes(line.uci)) continue;
+        const existing = cands.find((cand) => cand.uci === line.uci);
+        if (existing) {
+          if ((line.pv?.length ?? 0) > (existing.pv?.length ?? 0)) existing.pv = line.pv;
+          continue;
+        }
+        cands.push({ ...line, rank: 0, discovered: discoveredSet.has(line.uci) });
       }
-      cands.push({ ...line, rank: 0, discovered: discoveredSet.has(line.uci) });
+    };
+    adopt(await engine.analyse(fen, {
+      depth: settings.depth, multipv: batch.length, searchmoves: batch, wantPv: true,
+    }), batch);
+    /**
+     * A line the batched call still could not read gets one **dedicated** re-price at a longer floor.
+     *
+     * Both readers of the PV are blind to a one-move stub: the material walk cannot place a deficit in a band, and the
+     * win-sight tier used to read a ply-1 capture as a proven win. That is exactly how `33...Rxb2` was *forced* in a
+     * game whose inspector gates it 100 % (2026-12-06): the off-list pricing batch answered `b3b2` alone, the walk read
+     * "gain 100, gainPly 1", and the conversion tier played it outright. Narrow (stragglers only) and one extra call,
+     * so a healthy pool pays nothing; if it is still short the candidate keeps `short` and the report says unread.
+     */
+    if (minPv > 0) {
+      const stillShort = cands
+        .filter((cand) => batch.includes(cand.uci) && (cand.pv?.length ?? 0) < minPv)
+        .map((cand) => cand.uci);
+      if (stillShort.length) {
+        adopt(await engine.analyse(fen, {
+          depth: settings.depth, multipv: stillShort.length, searchmoves: stillShort, wantPv: true, reprice: true,
+        }), stillShort);
+      }
     }
   }
   const extra = extraMove ? cands.find((cand) => cand.uci === extraMove) : undefined;

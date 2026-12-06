@@ -62,7 +62,16 @@ report cannot contain the move a ~d8 game pass played), and `seed-gnocchipup-bac
 down material — and the stub-PV hole as a number, 0 % kept vs 89.3 % over 2 000 seeded gate draws).
 `ra8-probe.ts` (one UCI process, `ucinewgame` for a cold TT: every legal move's rank in a lost position, the app's own
 `go depth 12 movetime 2500` shape cold and warm, and a full `decideV2Move` — the `29...Ra8` report: 25 moves all 7–12 pawns
-worse than best, Ra8 at #3 / #10 / outside the top 10 depending on the pass).
+worse than best, Ra8 at #3 / #10 / outside the top 10 depending on the pass) and `ra8-39-probe.ts` (the **39...Ra8** game
+report on `2r3k1/5pp1/7P/5b1P/p3PP2/3K4/8/5BR1 b - - 2 39`, same model: the game-shape pool with every candidate's
+material profile, 2 000 seeded gate draws per config, and `inspectV2Position` at floors 15 and 30 — material floor 5 blocks
+it 2 000/2 000, material floor 0 keeps it every draw and plays it ~1.6 % of the time). `rxb2-33-probe.ts` (the **33...Rxb2**
+report on `3r2k1/p1R1B1b1/6p1/5p2/2N5/1r3PP1/1P3P2/5K1R b - - 0 33`: the pool at 2500/1200/600/300 ms, the pricing batch
+for the off-list move, and §E — a one-ply `b3b2` reading `gain 100 · gainPly 1` and being *forced* by the win-sight tier,
+which is what the game's move note shows: `material −5 · converted +1.00 @p1`). `bot-tuning-check.mjs` (prints the gate
+every bot *record* carries from a workspace backup, flags a v2 bot with the material tier off, duplicate names, and says
+so when handed a model JSON, which carries no tuning at all). `material-floor-persist-check.ts` (edit → save → reload keeps
+the sliders).
 
 
 

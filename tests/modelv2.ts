@@ -32,6 +32,7 @@ import { evalLabelOf, REPORT_GATE_DRAWS, inspectCandidates, inspectV2Position } 
 import { createPlayAnalyser, conversionOn, drawConversion, gateConfigFor, toModelLine, V2_MIN_BUDGET_MS, winLabel, winTargetOf } from '../src/lib/modelV2/play';
 import { applyMaterialDebt, bandFor, captureValue, materialError, materialLabel, materialProfile, materialWinLoss, parityOfFen, WIN_THRESHOLD, type MaterialProfile } from '../src/lib/modelV2/material';
 import { analyseCandidates } from '../src/lib/modelV2/pipeline';
+import { SHARED_BOT_FORMAT, SHARED_BOT_VERSION, readSharedBotFile, sharedBotFile } from '../src/lib/modelV2/share';
 import { liveCandidateView, withHeroLine } from '../src/lib/modelV2/normalize';
 import { normalizeSubset, sampleIndex, temperedSubset, temperatureOf } from '../src/lib/modelV2/sampling';
 import { simulateMoves, type SimPosition } from '../src/lib/modelV2/simulate';
@@ -319,16 +320,40 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
 {
   // ---- a win is the mirror of a loss: a gain held to the end, and the ply it first shows -----------------
   assert.equal(WIN_THRESHOLD, 100, 'a pawn is what counts as winning material');
-  const win = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a8'], 'w')!;
+  const win = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a8', 'e8e7', 'a8a7', 'e7e6'], 'w')!;
   assert.equal(win.gain, 500, 'the rook comes off for good: +5.00');
-  assert.equal(win.gainPly, 1, 'and it shows at ply 1');
+  assert.equal(win.gainPly, 1, 'and it shows at ply 1, even though the line runs on');
   assert.equal(win.deficit, 0, 'a winning line carries no deficit');
+  // …but a gain nobody answered is not a win. Reported 2026-12-06: `33...Rxb2` was priced with the single move
+  // `b3b2`, the walk read "gain 100 at ply 1", and the win-sight tier *forced* it while the rook on d8 fell to
+  // `Bxd8` next move — the inspector, whose line is long, gated the same move 100 %.
+  const unanswered = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a8'], 'w')!;
+  assert.equal(unanswered.gain, 500, 'a one-ply line still shows the rook');
+  assert.equal(unanswered.gainPly, null, 'but it has not been answered, so it proves no win');
   const givenBack = materialProfile('r3k3/8/8/8/8/1K6/8/R7 w - - 0 1', ['a1a2', 'a8a2', 'b3a2'], 'w')!;
   assert.equal(givenBack.gain, 0, 'a gain that is given back is not a win');
   assert.equal(givenBack.gainPly, null);
   const quiet = materialProfile('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1', ['e2e4'], 'w')!;
   assert.equal(quiet.gain, 0, 'pushing a pawn wins nothing');
   assert.equal(quiet.gainPly, null);
+
+  // The reported position, both shapes, and the conversion tier's verdict on each. The stub is the trap: no deficit
+  // (nothing to gate), a "gain" at ply 1 (a win, if you believe a one-move line) — and it is the *only* pool member
+  // that looks like a winner, so a bot with the win-sight bands on plays it outright.
+  const grabFen = '3r2k1/p1R1B1b1/6p1/5p2/2N5/1r3PP1/1P3P2/5K1R b - - 0 33';
+  const grab = materialProfile(grabFen, ['b3b2'], 'b')!;
+  assert.equal(grab.gain, 100, 'the stub grabs a pawn');
+  assert.equal(grab.gainPly, null, 'and proves no win');
+  assert.equal(grab.deficit, 0, 'while the walk has seen no deficit — which is exactly the trap');
+  const answered = materialProfile(grabFen, ['b3b2', 'e7d8', 'b2c2'], 'b')!;
+  assert.equal(answered.gain, 0, 'the answer takes the rook, so the “win” is gone');
+  assert.equal(answered.deficit, 400, 'and the line ends four pawns down');
+  assert.equal(answered.band, 4, 'at the shallowest band');
+  const asTarget = (profile: MaterialProfile, pv: string[]) => winTargetOf(
+    [{ uci: 'b3b2', cp: -700, depth: 12, pv, rank: 0 }] as V2Cand[], [profile], [0],
+  );
+  assert.equal(asTarget(grab, ['b3b2']), null, 'a one-ply grab is never a win target');
+  assert.equal(asTarget(answered, ['b3b2', 'e7d8', 'b2c2']), null, 'and the answered line is a loss, not a win');
 }
 
 {
@@ -430,7 +455,10 @@ assert.equal(materialProfile(START_FEN, ['zzzz'], 'w'), null, 'an unplayable UCI
   // ---- win conversion: a *seen* win is played outright (100 %), a missed one changes nothing ---------------
   // The mirror of every tier above: those band what a move *loses*; this one bands what the player *notices*.
   const fen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';   // bxc3 wins a bishop outright
-  const pool = [cand('a1b1', 10, 1, 0, 0, { pv: ['a1b1'] }), cand('b2c3', 0, 2, 0, 0, { pv: ['b2c3'] })];
+  const pool = [
+    cand('a1b1', 10, 1, 0, 0, { pv: ['a1b1', 'h8h7', 'b1a1', 'h7h6'] }),
+    cand('b2c3', 0, 2, 0, 0, { pv: ['b2c3', 'h8h7', 'c3c4', 'h7h6'] }),
+  ];
   const profiles = pool.map((entry) => materialProfile(fen, entry.pv, 'w'));
   const target = winTargetOf(pool, profiles, [0, 1])!;
   assert.equal(target.index, 1, 'bxc3 is the winning line');
@@ -940,12 +968,13 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
 
   // ---- a seen win is played outright, whatever the weights and the temperature say -----------------
   // The mirror of the tiers above: `bxc3` wins a bishop at ply 1, so at 100 % seen the move is *forced* — the
-  // model's own distribution and the randomness slider never get a say.
+  // model's own distribution and the randomness slider never get a say. The line has to answer back (the rook
+  // shuffles), because a one-ply "win" is not evidence of anything.
   const winFen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
   const winBoard = new Chess(winFen);
   const winLines: ScoredLine[] = [
-    { uci: 'b2c3', rank: 0, whiteCp: 0, whiteMate: null, pv: ['b2c3'] },
-    { uci: 'a1b1', rank: 1, whiteCp: -40, whiteMate: null, pv: ['a1b1'] },
+    { uci: 'b2c3', rank: 0, whiteCp: 0, whiteMate: null, pv: ['b2c3', 'h8h7', 'c3c4', 'h7h6'] },
+    { uci: 'a1b1', rank: 1, whiteCp: -40, whiteMate: null, pv: ['a1b1', 'h8h7', 'b1a1', 'h7h6'] },
   ];
   const winEngine = { searchScored: async () => ({ best: 'b2c3', lines: winLines, complete: true }), buildName: 'lite' };
   const seesWins: BotProfile = {
@@ -990,6 +1019,63 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   assert.equal(legacyBands.tuning.modelWinSeen12, 0);
   assert.equal(normalizeBot({ ...bot, tuning: { ...bot.tuning, modelWinSeen4: 250 } }).tuning.modelWinSeen4, 100, 'and the slider clamps');
   assert.equal(normalizeBot(bandsOff).tuning.modelWinSeen4, 0, 'an explicit 0 survives a round-trip');
+
+  // ---- a shared bot file carries the policy, not just the weights ------------------------------------
+  // Reported 2026-12-06: "the export json after I save should reflect all the updated settings" — it did not, because
+  // the file was the *model* and the gate lives on `BotProfile.tuning`. A bot therefore played with whoever loaded it
+  // had as defaults. The file the builder writes now carries both, with the model still at the top level.
+  const tuned: BotProfile = {
+    ...bot,
+    name: 'Shared Bot',
+    description: 'Borrowed style',
+    tuning: {
+      ...bot.tuning,
+      randomness: 70,
+      modelFloor: 15, modelLeak: 90, modelBlunderLevel: 100, modelRepeatPenalty: 30,
+      modelMaterialFloor: 3, modelMaterialGate4: 100, modelMaterialGate8: 80, modelMaterialGate12: 60,
+      modelWinSeen4: 100, modelWinSeen8: 95, modelWinSeen12: 90,
+    },
+  };
+  const sharedFile = sharedBotFile(tuned.modelV2!, {
+    name: tuned.name, description: tuned.description, tuning: tuned.tuning,
+  });
+  assert.equal(sharedFile.w.length, LAYOUT.F, 'the model keeps its own shape at the top level');
+  assert.equal(sharedFile.bot.format, SHARED_BOT_FORMAT);
+  assert.equal(sharedFile.bot.version, SHARED_BOT_VERSION);
+  assert.equal(sharedFile.bot.name, 'Shared Bot');
+  assert.equal(sharedFile.bot.tuning.modelMaterialFloor, 3, 'the material floor travels with the model');
+  assert.equal(sharedFile.bot.tuning.modelFloor, 15);
+  assert.equal(sharedFile.bot.tuning.modelWinSeen4, 100);
+  assert.equal(sharedFile.bot.tuning.randomness, 70);
+
+  // Reading it back, and through `normalizeBot` (what a save runs), reproduces the bot that was shared.
+  const sharedRead = readSharedBotFile(JSON.parse(JSON.stringify(sharedFile)));
+  assert.ok(sharedRead.bot, 'the bot block comes back');
+  const rebuilt = normalizeBot({
+    ...tuned, modelV2: sharedRead.model, tuning: { ...tuned.tuning, ...sharedRead.bot!.tuning },
+  });
+  assert.equal(rebuilt.tuning.policy, 'v2');
+  assert.equal(rebuilt.tuning.modelMaterialFloor, 3);
+  assert.equal(rebuilt.tuning.modelFloor, 15);
+  assert.equal(rebuilt.tuning.modelWinSeen12, 90);
+
+  // A bare model file — what the project used to write — still loads, with no gate to apply.
+  const bareModel = readSharedBotFile(bot.modelV2!);
+  assert.equal(bareModel.bot, undefined, 'a model export has no bot block');
+  assert.equal(bareModel.model.w.length, LAYOUT.F);
+
+  // Hostile or hand-edited input: sliders clamp, non-numbers are dropped (the model's own value then stands), an
+  // unknown format and a newer version are refused instead of half-loaded, and junk is not a model at all.
+  const wildFile = JSON.parse(JSON.stringify(sharedFile));
+  wildFile.bot.tuning = { ...wildFile.bot.tuning, modelMaterialFloor: 250, modelLeak: -40, modelFloor: 'nonsense' };
+  const wild = readSharedBotFile(wildFile);
+  assert.equal(wild.bot!.tuning.modelMaterialFloor, 100, 'an out-of-range slider clamps');
+  assert.equal(wild.bot!.tuning.modelLeak, 0, 'and a negative clamps the other way');
+  assert.equal(wild.bot!.tuning.modelFloor, undefined, 'a non-number is dropped');
+  assert.throws(() => readSharedBotFile({ ...sharedFile, bot: { ...sharedFile.bot, format: 'someone-else/bot' } }), /not a shared v2 bot/);
+  assert.throws(() => readSharedBotFile({ ...sharedFile, bot: { ...sharedFile.bot, version: 99 } }), /newer build/);
+  assert.throws(() => readSharedBotFile({ hello: 'world' }), /not a Motif Chess Studio v2 model/);
+
 
   // ---- a v2 move's budget survives the event cap --------------------------------------------------
   // The reported 2026-12-06 case, in miniature: an event with a "Thorough (1000 ms)" cap. A legacy bot is
@@ -1279,8 +1365,8 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
   // Win conversion, reported: a seen win is 100 % of the play weight, and the bands still move it.
   const winFen = '4k2r/p7/8/8/8/2b5/1P2K3/R7 w - - 0 1';
   const winCands: V2Cand[] = [
-    cand('a1b1', 10, 1, 0, 0, { san: 'Rb1', pv: ['a1b1'] }),
-    cand('b2c3', 0, 2, 0, 0, { san: 'bxc3', pv: ['b2c3'] }),
+    cand('a1b1', 10, 1, 0, 0, { san: 'Rb1', pv: ['a1b1', 'h8h7', 'b1a1', 'h7h6'] }),
+    cand('b2c3', 0, 2, 0, 0, { san: 'bxc3', pv: ['b2c3', 'h8h7', 'c3c4', 'h7h6'] }),
   ];
   const winReport = inspectCandidates({
     fen: winFen, color: 'w', model: inspected!, cands: winCands, randomness: 55,
@@ -1389,6 +1475,33 @@ assert.ok(temperatureOf(55) > 1.3 && temperatureOf(55) < 1.36, 'the default slid
     // With no `minPv` nothing is re-priced: training paths and callers that never read material pay nothing.
     const untouched = await analyseCandidates(MID_FEN, 'w', stubAnalyser, { depth: 10, multipv: 2, needB: false });
     assert.equal(untouched.cands[0].pv.length, 1, 'no minPv, no re-price');
+  }
+  {
+    // A pricing batch that *still* answers with one move gets one dedicated re-price (`reprice`, a longer floor):
+    // an unread line must not survive as "clean" — or, worse, as a ply-1 "win" — because the cheap call was unlucky.
+    const calls: { searchmoves?: string[]; reprice?: boolean }[] = [];
+    const stubborn = {
+      analyse: async (_fen: string, options: { depth: number; multipv: number; searchmoves?: string[]; reprice?: boolean }) => {
+        calls.push({
+          ...(options.searchmoves ? { searchmoves: options.searchmoves } : {}),
+          ...(options.reprice ? { reprice: true } : {}),
+        });
+        if (options.searchmoves?.length) {
+          return options.reprice
+            ? [{ uci: 'a1b1', cp: -420, depth: options.depth, pv: ['a1b1', 'h7h6', 'b1a1', 'h6h5'] }]
+            : [{ uci: 'a1b1', cp: -420, depth: options.depth, pv: ['a1b1'] }];
+        }
+        return [{ uci: 'a1b1', cp: -400, depth: options.depth, pv: ['a1b1'] }];
+      },
+    };
+    const rescued = await analyseCandidates(MID_FEN, 'w', stubborn, { depth: 10, multipv: 1, needB: false, minPv: 4 });
+    assert.equal(calls.length, 3, 'ranked pass, pricing batch, then one re-price');
+    assert.equal(calls[1].reprice, undefined, 'the batch is not a re-price');
+    assert.equal(calls[2].reprice, true, 'the straggler gets the longer floor');
+    assert.deepEqual(calls[2].searchmoves, ['a1b1'], 'and only the straggler is asked for');
+    assert.equal(rescued.cands[0].pv.length, 4, 'the line is finally readable');
+    assert.equal(rescued.cands.length, 1, 'never duplicated');
+    assert.equal(rescued.cands[0].cp, -400, 'and the ranked score is still the pass’s own');
   }
 
   // The play adapter must forward that batch, or the extras are dropped and the bot sees only the MultiPV list.

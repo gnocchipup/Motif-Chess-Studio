@@ -14,7 +14,7 @@ import { layoutOfModel } from './fit';
 import { rankCandidates } from './model';
 import { analyseCandidates, trajectoryDepthsFor } from './pipeline';
 import { applyGate, type GateConfig } from './gate';
-import { applyMaterialDebt, bandFor, materialProfile, MATERIAL_BANDS, type MaterialBand, type MaterialProfile } from './material';
+import { applyMaterialDebt, bandFor, materialProfile, MATERIAL_BANDS, MIN_READ_PLIES, type MaterialBand, type MaterialProfile } from './material';
 import { normalizeSubset, sampleIndex, temperatureOf } from './sampling';
 import type { V2Model } from './persisted';
 import type { V2Cand, V2EngineLine } from './types';
@@ -126,6 +126,12 @@ export const V2_MIN_BUDGET_MS = 2500;
 const SCAN_FLOOR_MS = 120;
 /** Floor for the batched `searchmoves` call that prices the discovered extras. */
 const PRICING_FLOOR_MS = 200;
+/**
+ * Floor for the dedicated re-price of a line the pricing batch still could not read (fewer than `minPv` plies).
+ * Longer on purpose: a one-move answer is what let `33...Rxb2` be read as "a win at ply 1" and forced in a game the
+ * inspector gates, so the second attempt buys enough depth to see the reply. It only runs when a straggler exists.
+ */
+const REPRICE_FLOOR_MS = 600;
 
 /**
  * Wrap the live engine so it speaks the model's units, and keep a running budget.
@@ -133,23 +139,26 @@ const PRICING_FLOOR_MS = 200;
  * The **main ranked pass takes everything that is left** (it is the policy; any share it does not spend is depth
  * the bot never gets), while the discovery scan and the off-list pricing run on small fixed floors. That is a
  * deliberate ~0.3 s overshoot of the budget, and the move note reports the budget it was given so the cost is
- * visible rather than implied.
+ * visible rather than implied. A line the pricing batch still could not read costs one more call, on the longer
+ * `REPRICE_FLOOR_MS` floor — the alternative is an *unread* line being taken for a clean one, or for a win.
  */
 export function createPlayAnalyser(engine: V2Engine, budgetMs: number, onActivity?: () => void, shouldAbort?: () => boolean) {
   let remaining = Math.max(150, budgetMs);
   return {
     async analyse(
       fen: string,
-      options: { depth: number; multipv: number; searchmoves?: string[]; trajDepths?: number[]; wantPv?: boolean },
+      options: { depth: number; multipv: number; searchmoves?: string[]; trajDepths?: number[]; wantPv?: boolean; reprice?: boolean },
     ): Promise<V2EngineLine[]> {
       if (shouldAbort?.()) throw new Error('Search cancelled.');
       onActivity?.();
       const started = performance.now();
       const isMain = !!options.trajDepths?.length;
       const isPricing = !!options.searchmoves?.length;
+      const isReprice = options.reprice === true;
       const slice = isMain
         ? Math.max(120, remaining)
-        : isPricing ? PRICING_FLOOR_MS : SCAN_FLOOR_MS;
+        : isReprice ? Math.max(REPRICE_FLOOR_MS, PRICING_FLOOR_MS)
+          : isPricing ? PRICING_FLOOR_MS : SCAN_FLOOR_MS;
       const result = await engine.searchScored(fen, options.depth, options.multipv, slice, {
         wantPv: options.wantPv ?? true,
         ...(options.trajDepths?.length ? { trajDepths: options.trajDepths } : {}),
@@ -305,6 +314,10 @@ export function winLabel(win: Pick<V2WinTarget, 'gain' | 'mateIn'>): string {
  * to spot. The target is the best-rated winner (by engine score, so normally SF #1), and its own ply picks the band:
  * a win visible by ply 4 is one every player sees, one that only lands by ply 12 is the one people miss.
  *
+ * Two guards keep this from forcing a blunder, both measured on `33...Rxb2` (2026-12-06, played in a game the
+ * inspector gates 100 %): a win needs a line that **answered back** (`MIN_READ_PLIES`) — a one-move stub that grabs a
+ * pawn proves nothing about the reply — and a line the material walk could not read at all (`short`) is never a win.
+ *
  * Only candidates the gate kept are eligible: a seen win may never force a move the gate removed.
  */
 export function winTargetOf(
@@ -317,7 +330,10 @@ export function winTargetOf(
     if (!cand) continue;
     const profile = profiles[index] ?? null;
     const matePly = typeof cand.mate === 'number' && cand.mate > 0 ? 2 * cand.mate - 1 : 0;
-    const gainPly = profile?.gainPly ?? 0;
+    // `measure` already nulls `gainPly` on a stub; the endPly test is the same rule applied to a hand-built profile,
+    // and `short` is "we could not read this line", which is not a win either.
+    const readable = !!profile && !profile.short && profile.endPly >= MIN_READ_PLIES;
+    const gainPly = readable ? profile!.gainPly ?? 0 : 0;
     // The *shallowest* way this line wins: a mate in 2 is easier to spot than the pawn it also wins later.
     const ply = [matePly, gainPly].filter((value) => value > 0).sort((a, b) => a - b)[0] ?? 0;
     if (!ply || cand.cp <= bestCp) continue;

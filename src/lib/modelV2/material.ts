@@ -31,6 +31,21 @@ export const MATERIAL_HORIZON: MaterialBand = 12;
  */
 export const WIN_THRESHOLD = 100;
 
+/**
+ * Shallowest line in which a **gain** is proven: our move, the opponent's reply, and the material still ours.
+ *
+ * A one-ply line that captures something is not evidence of a win, and treating it as one is how a game-losing move
+ * got *forced*. Reported 2026-12-06 (`33...Rxb2`, `mbot_oh_no_my_queen`): the off-list pricing call answered with the
+ * single move `b3b2`, so the walk read `gain 100 · gainPly 1 · deficit 0 · short false` — a pawn "won" at ply 1 — and
+ * the win-sight tier played it outright (`converted +1.00 @p1`) while the rook on d8 fell to `Bxd8` next move. The
+ * inspector, whose pass is long, read the same move as −4.00 at the ≤4 band and gated it 100 %.
+ *
+ * The **deficit** side keeps the older, shallower rule (`short` is `< 2` plies): under a capture debt a recapture at
+ * ply 1 is a genuine verdict (`…Bxc3`, `bxc3`), and a deficit cannot be *forced* onto the board, so the asymmetry is
+ * deliberate — unproven losses are conservatively errors, unproven gains are conservatively not wins.
+ */
+export const MIN_READ_PLIES = 3;
+
 /** Centipawn values per piece — the same scale `features.ts` uses for the move-type features. */
 const PIECE_CP: Record<string, number> = { p: 100, n: 300, b: 300, r: 500, q: 900, k: 0 };
 
@@ -92,7 +107,8 @@ export type MaterialProfile = {
   gain: number;
   /**
    * First ply at which the mover is a pawn (`WIN_THRESHOLD`) or more up on `base`; null when the line never gets
-   * there. This is the depth at which a win *shows*, which is what the win-conversion bands read.
+   * there. This is the depth at which a win *shows*, which is what the win-conversion bands read. Only set when the
+   * line answered back (`MIN_READ_PLIES`): a gain read off a one-move stub is unproven, never a win.
    */
   gainPly: number | null;
   /**
@@ -157,8 +173,9 @@ function measure(root: number, at: MaterialBandPoint[], base: number, debt: numb
     band: deficit > 0 && firstBelow !== null ? bandFor(firstBelow) : null,
     winLoss: materialWinLoss(deficit),
     gain,
-    // A gain that is given back is not a win, so the ply only stands when the line still ends up on it.
-    gainPly: gain >= WIN_THRESHOLD ? firstAbove : null,
+    // A gain that is given back is not a win, so the ply only stands when the line still ends up on it — and the line
+    // must have answered back: a one-move stub that grabs a pawn is not a win (`33...Rxb2`, 2026-12-06).
+    gainPly: gain >= WIN_THRESHOLD && at.length >= MIN_READ_PLIES ? firstAbove : null,
     // Unread is not clean. A line that stopped before the opponent replied *and* saw no material event at all
     // has told us nothing — that is the stub a warm worker can hand back, not a verdict. A one-ply line that
     // *does* show an event stays readable: under a capture debt the mover's own move failing to restore parity
