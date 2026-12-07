@@ -3,7 +3,7 @@
  *
  * A spreadsheet of bots: a DEFAULTS row sets the play-style numbers, filters and book config, and each player row
  * overrides any cell (a blank cell inherits the default). Press Start to fetch, fit and save one bot at a time.
- * Reached only by Ctrl+Alt+M or `#mass` in the URL — deliberately absent from the sidebar.
+ * Opened from the Bot library (the mass-create icon). The companion Mass edit view retunes existing bots.
  */
 import { useRef, useState, type CSSProperties } from 'react';
 import { Info, LoaderCircle, Play, Plus, Square as StopIcon, Trash2 } from 'lucide-react';
@@ -41,6 +41,7 @@ type Props = {
   notify: (message: string, error?: boolean) => void;
   onBusy?: (busy: boolean) => void;
   onWorkspaceChanged: (bot: BotProfile, book?: BookRecord) => void;
+  onClose?: () => void;
 };
 
 const DEFAULTS: Config = {
@@ -153,7 +154,7 @@ const td: CSSProperties = { padding: '3px 5px', verticalAlign: 'middle' };
 const cell: CSSProperties = { width: 46, padding: '2px 4px', background: 'rgba(0,0,0,0.22)', color: 'inherit', border: '1px solid rgba(255,255,255,0.16)', borderRadius: 4 };
 const bandWrap: CSSProperties = { display: 'inline-flex', gap: 2 };
 
-export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceChanged }: Props) {
+export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceChanged, onClose }: Props) {
   const [defaults, setDefaults] = useState<Config>(DEFAULTS);
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: 6 }, () => newRow()));
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -258,7 +259,7 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
         eyebrow="MASS BUILDER · HIDDEN"
         title={<>Build a <em>batch</em> of v2 bots.</>}
         description="Lichess only. One row per bot; leave a cell blank to inherit the DEFAULTS row. Start builds them one at a time."
-        action={<span style={{ fontSize: 12, opacity: 0.6 }}>Ctrl+Alt+M</span>}
+        action={onClose ? <button type="button" className="small-action" onClick={onClose}><span>Library</span></button> : undefined}
       />
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', margin: '10px 0 14px' }}>
         <label className="mini-field">POSITIONS/BOT <input type="number" min={10} max={400} value={positions} onChange={(event) => setPositions(Math.max(10, Math.min(400, Number(event.target.value) || 50)))} /></label>

@@ -10,9 +10,11 @@ cell — a blank cell inherits the default (numeric cells show the default as a 
 follows the defaults). **Start** walks the rows with a username **one at a time**: fetch Lichess → `sampleV2Positions`
 (mode `player`, or `all` when SAMPLE is off) → `analysePosition` per position (Stockfish d12, top 10 + 4 discovered)
 → `fitV2Model` → a target-only book (`createBook(..., bookMinCount)`) → `normalizeBot` + `saveBot`, with a per-row
-status cell and a Stop button; a failed row shows its error and the batch continues. Reached only by **Ctrl+Alt+M** or
-`#mass` (App adds `'mass'` to `View`, a hidden `useEffect` keydown/hash hook, and a render block) — deliberately absent
-from the sidebar. GAMES TO FETCH in the mass builder is capped at 1000 (its own field); the main Bot builder v2 field
+status cell and a Stop button; a failed row shows its error and the batch continues. Reached from the **Bot library** (two
+small icons in the toolbar: mass create → `view 'mass'`, mass edit → `view 'massedit'`); the Ctrl+Alt+M shortcut and the
+`#mass` hook were removed. `MassEdit.tsx` is the companion: one row per existing bot (name + Elo rating, then Temp…win
+bands prefilled from its current tuning), a DEFAULTS row with "Apply defaults to all", and "Save changes" that
+`normalizeBot` + `saveBot`s each dirty row — only tuning is touched (model/book/name/rating kept). GAMES TO FETCH in the mass builder is capped at 1000 (its own field); the main Bot builder v2 field
 goes to 5000, and the shared `fetchLichessGames` clamp is now 5000. `fetchLichessGames` also **pauses and retries with
 backoff** (honours `Retry-After`, ≤6 attempts, 2s→30s) on a 429/503, and both the mass builder row and the v2 download
 button show "Lichess rate limit — waiting Ns…", so a big pull or a mass run rides through rate limits instead of

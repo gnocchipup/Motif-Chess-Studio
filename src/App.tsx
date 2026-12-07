@@ -4,11 +4,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   CircleHelp, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
-  Info, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
+  Info, Layers, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
   FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, X, Zap,
 } from 'lucide-react';
 import BuilderV2 from './components/BuilderV2';
 import MassBuilder from './components/MassBuilder';
+import MassEdit from './components/MassEdit';
 import ChessBoard from './components/ChessBoard';
 import GameCharts from './components/GameCharts';
 import PuzzleCheck from './components/PuzzleCheck';
@@ -1407,15 +1408,7 @@ export default function App() {
   const turn = viewedPosition.turn();
   const isHistorical = viewPly !== null;
   const activeControl = gameState === 'setup' ? timeControl : activeControlRef.current;
-  // Hidden mass builder: reachable by Ctrl+Alt+M or `#mass`, never from the sidebar.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.altKey && (event.key === 'm' || event.key === 'M')) { event.preventDefault(); setView('mass'); }
-    };
-    window.addEventListener('keydown', onKey);
-    if (window.location.hash === '#mass') setView('mass');
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  // The mass builder and mass editor are opened from the Bot library now (no keyboard shortcut).
 
   const bookName = books.find((book) => book.id === draft?.bookId)?.name;
 
@@ -1771,7 +1764,11 @@ export default function App() {
                 <Header eyebrow="04 / BOT LIBRARY" title={<>Your stable of <em>players.</em></>} description="Every personality you have built lives here. Open one to edit it, or start a fresh profile from scratch." action={<button type="button" className="primary-button" onClick={startNewBot}><Plus size={16} /> New bot</button>} />
                 <div className="bot-library-toolbar">
                   <label className="form-field bot-library-search"><span>SEARCH</span><input value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Search by name, handle or style" /></label>
-                  <span className="bot-library-count">{bots.length} {bots.length === 1 ? 'BOT' : 'BOTS'}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span className="bot-library-count">{bots.length} {bots.length === 1 ? 'BOT' : 'BOTS'}</span>
+                    <button type="button" className="board-tool" title="Mass create bots (Lichess)" aria-label="Mass create bots" onClick={() => setView('mass')}><Layers size={16} /></button>
+                    <button type="button" className="board-tool" title="Mass edit bot play style" aria-label="Mass edit bots" onClick={() => setView('massedit')}><SlidersHorizontal size={16} /></button>
+                  </div>
                 </div>
                 <div className="bot-card-grid">
                   {libraryBots.map((bot, index) => (
@@ -1820,9 +1817,25 @@ export default function App() {
                   engineReady={engineStatus === 'ready'}
                   notify={showNotice}
                   onBusy={(busy) => setBuilderBusy(busy ? 'Mass builder' : '')}
+                  onClose={() => setView('library')}
                   onWorkspaceChanged={(bot, book) => {
                     setBots((current) => [...current.filter((item) => item.id !== bot.id), bot]);
                     if (book) setBooks((current) => [...current.filter((item) => item.id !== book.id), book]);
+                    setSelectedBotId(bot.id);
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {view === 'massedit' && (
+              <motion.div key="massedit" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+                <MassEdit
+                  bots={bots}
+                  notify={showNotice}
+                  onBusy={(busy) => setBuilderBusy(busy ? 'Mass edit' : '')}
+                  onClose={() => setView('library')}
+                  onChanged={(bot) => {
+                    setBots((current) => [...current.filter((item) => item.id !== bot.id), bot]);
                     setSelectedBotId(bot.id);
                   }}
                 />
