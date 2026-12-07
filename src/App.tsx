@@ -10,6 +10,7 @@ import {
 import BuilderV2 from './components/BuilderV2';
 import MassBuilder from './components/MassBuilder';
 import MassEdit from './components/MassEdit';
+import RatingHistogram from './components/RatingHistogram';
 import ChessBoard from './components/ChessBoard';
 import GameCharts from './components/GameCharts';
 import PuzzleCheck from './components/PuzzleCheck';
@@ -1770,6 +1771,7 @@ export default function App() {
                     <button type="button" className="board-tool" title="Mass edit bot play style" aria-label="Mass edit bots" onClick={() => setView('massedit')}><SlidersHorizontal size={16} /></button>
                   </div>
                 </div>
+                <RatingHistogram ratings={bots.map((bot) => bot.rating)} />
                 <div className="bot-card-grid">
                   {libraryBots.map((bot, index) => (
                     <button type="button" className="bot-card" key={bot.id} onClick={() => openBotInBuilder(bot)} title={`Edit ${bot.name || 'this bot'} in ${isV2Bot(bot) ? 'Bot builder v2' : 'the bot builder'}`}>
