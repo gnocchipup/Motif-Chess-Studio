@@ -94,6 +94,10 @@ export default function MassEdit({ bots, notify, onBusy, onChanged, onClose }: P
     <input type="number" style={cell} value={value} onChange={(event) => onChange(Number(event.target.value))} />
   );
 
+  const [sortDir, setSortDir] = useState<'none' | 'asc' | 'desc'>('none');
+  const sortedBots = sortDir === 'none' ? bots : [...bots].sort((a, b) => (sortDir === 'asc' ? a.rating - b.rating : b.rating - a.rating));
+  const toggleSort = () => setSortDir((dir) => (dir === 'none' ? 'desc' : dir === 'desc' ? 'asc' : 'none'));
+
   return (
     <div className="view-content" style={{ padding: 20, maxWidth: 1500, margin: '0 auto' }}>
       <Header
@@ -112,7 +116,15 @@ export default function MassEdit({ bots, notify, onBusy, onChanged, onClose }: P
         <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 940 }}>
           <thead>
             <tr style={{ background: 'rgba(255,255,255,0.04)' }}>
-              {['BOT NAME', 'RATING', ...SIMPLE.map((entry) => entry.label), 'ERR 4/8/12', 'WIN 4/8/12'].map((head, index) => <th key={head + index} style={th}>{head}</th>)}
+              <th style={th}>BOT NAME</th>
+              <th style={th}>
+                <button type="button" onClick={toggleSort} title="Sort by rating" style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', font: 'inherit', padding: 0 }}>
+                  RATING {sortDir === 'desc' ? '▼' : sortDir === 'asc' ? '▲' : '↕'}
+                </button>
+              </th>
+              {SIMPLE.map((entry) => <th key={entry.key} style={th}>{entry.label}</th>)}
+              <th style={th}>ERR 4/8/12</th>
+              <th style={th}>WIN 4/8/12</th>
             </tr>
           </thead>
           <tbody>
@@ -123,7 +135,7 @@ export default function MassEdit({ bots, notify, onBusy, onChanged, onClose }: P
               <td style={td}><span style={bandWrap}>{ERR.map((key) => <span key={key}>{cellInput(defaults[key], (value) => setDefaults((cur) => ({ ...cur, [key]: value })))}</span>)}</span></td>
               <td style={td}><span style={bandWrap}>{WIN.map((key) => <span key={key}>{cellInput(defaults[key], (value) => setDefaults((cur) => ({ ...cur, [key]: value })))}</span>)}</span></td>
             </tr>
-            {bots.map((bot) => {
+            {sortedBots.map((bot) => {
               const row = edits[bot.id] ?? valuesOf(bot);
               return (
                 <tr key={bot.id}>
