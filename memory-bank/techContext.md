@@ -21,6 +21,10 @@ node node_modules/typescript/bin/tsc --noEmit          # typecheck (src + vite.c
 node node_modules/vite/bin/vite.js build               # production single-file build
 node node_modules/vite/bin/vite.js preview --port 4319 # serve dist/ for browser tests
 node node_modules/tsx/dist/cli.mjs tests/smoke.ts      # unit suites (one per file)
+node node_modules/tsx/dist/cli.mjs tests/defaults.ts   # the shipped first-run library (public/defaults/workspace.json)
+node node_modules/tsx/dist/cli.mjs tests/fixtures/make-classic-backup.ts  # regenerate tests/fixtures/classic-backup.json
+node test-artifacts/run-browser-check.mjs tests/defaults.mjs tests/drag.mjs # browser suites, batched in one detached process
+node test-artifacts/run-tsx-suites.mjs tests/smoke.ts tests/modelv2.ts     # unit suites, batched in one detached process
 node node_modules/tsx/dist/cli.mjs tests/quality.ts    # band model + sampler
 node node_modules/tsx/dist/cli.mjs tests/material.ts   # option B: material gate + port fidelity
 node tests/layout.mjs                                  # Playwright suite (needs a server; TEST_URL env)
@@ -85,6 +89,15 @@ push unless asked explicitly.
 Playwright output goes to `test-artifacts/` (gitignored).
 
 ## Test matrix
+
+- `tests/defaults.ts` — the shipped first-run library: `public/defaults/workspace.json` through
+  `defaultWorkspaceFromJson` (16 bots, 17 books, unique ids, every `bookId` resolving, every v2 model surviving
+  `normalizeBot`), the default `player` profile stored in the file, all 16 books answering 1.e4 via `bookOptions`,
+  an export→import round trip that keeps every rating / game count / book link / model, and a dangling book link
+  being rejected.
+- `tests/defaults.mjs` — Playwright, fresh origin against the built bundle: the seeded counts and `player 1500 · 0`
+  profile in Data & storage, the opponent list / ladder / library / book list matching the seed, a real reply from a
+  seeded bot (`Clock … / book`), the export keeping all 16 Elo, and a reload that does not seed twice.
 
 - `tests/smoke.ts` — chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game runner.
 - `tests/quality.ts` — Lichess band thresholds vs `classifyWinDrop`, mover-POV win%, Dirichlet

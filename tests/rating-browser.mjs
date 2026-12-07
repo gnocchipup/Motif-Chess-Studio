@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { seedClassic } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch();
@@ -12,10 +13,12 @@ const ratingOf = async (text) => Number((await page.locator('.profile-rating str
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await seedClassic(page);
 
   // Bot usernames always carry the mbot_ prefix.
+  await page.locator('#opponent-select option').first().waitFor({ state: 'attached' });
   const options = await page.locator('#opponent-select option').allTextContents();
+  assert.ok(options.length > 0, 'the opponent list is populated');
   assert.ok(options.every((text) => text.startsWith('mbot_')), options.join(', '));
   console.log('Bot handles:', options.join(' | '));
 
@@ -79,7 +82,9 @@ try {
   assert.ok(ladder.some((row) => / 4$/.test(row)), 'the hero has four rated gauntlet games');
 
   // Puzzle suite runs the bot's pipeline across the bundled puzzles and records the result.
-  await nav('Bot builder');
+  // The v1 builder left the sidebar; a v1 bot's library card opens it (the quick-switch row then re-selects).
+  await nav('Bot library');
+  await page.locator('.bot-card', { hasText: /positionalist/i }).click();
   await page.locator('.saved-bot', { hasText: /positionalist/i }).click();
   await page.getByRole('button', { name: 'Run suite', exact: true }).click();
   await page.getByText(/Last run/).waitFor({ timeout: 240000 });

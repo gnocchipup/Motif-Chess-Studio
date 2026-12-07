@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { boot } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -9,7 +10,7 @@ try {
   for (const [w, h] of [[1440, 900], [1366, 768], [1280, 800], [1920, 1080]]) {
     const page = await browser.newPage({ viewport: { width: w, height: h } });
     await page.goto(url, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+    await boot(page);
     await page.waitForTimeout(450);
     const playScroll = await page.evaluate(() => ({
       scrollH: document.documentElement.scrollHeight,
@@ -39,7 +40,7 @@ try {
   // Also capture active play + study + tournament + books + builder at 1440x900
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await boot(page);
   await page.getByRole('button', { name: 'Start game' }).click();
   await page.getByRole('gridcell', { name: /^e2, white pawn/ }).click();
   await page.getByRole('gridcell', { name: 'e4' }).click();

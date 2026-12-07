@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
+import { seedClassic } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch();
@@ -13,7 +14,7 @@ const readDownload = async (action) => { const p = page.waitForEvent('download')
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await seedClassic(page);
 
   // ---- Study: invalid input, then PGN line
   await nav('PGN / FEN study');

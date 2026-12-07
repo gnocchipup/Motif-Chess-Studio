@@ -1,5 +1,36 @@
 # Active Context
 
+## Added (2026-12-07 — the first-run library is data, not code)
+
+A brand-new browser used to start with three hard-coded personalities (`starterBots`: rating 1500, 0 games, no book
+of their own) and a book generated in-browser from `STARTER_PGN`. It now starts with the studio's own fitted set:
+**16 BinProp v2 personalities, each with its own Polyglot book, at the Elo they settled at in the arena**
+(Spear6000 1641 … fanta 1354, 13–20 games each) and a fresh `player` profile at 1500 / 0.
+
+- **The seed is a backup file.** `public/defaults/workspace.json` (854 KB — 16 bots + 17 books, ~297 KB of `.bin`
+  as base64) is an ordinary `motif-chess-studio` v2 export; it is copied next to `index.html` by the build.
+  `defaultWorkspaceFromJson(raw)` (`src/lib/storage.ts`) runs it through the **same** `importWorkspace` path a user
+  backup takes (`normalizeBot` migrations, `normalizeV2Model` validation, `inspectBook`) and additionally refuses a
+  seed whose bot points at a book it does not ship. The file's own `user` is ignored: `loadOrSeed` writes
+  `DEFAULT_USER`, so the exporter's rating can never become a new player's rating.
+- **First run only.** `loadOrSeed()` (`src/App.tsx`) fetches
+  `${import.meta.env.BASE_URL}defaults/workspace.json` with `cache: 'force-cache'`, then
+  `replaceWorkspace(bots, books)` (bots + books + `initialized` in one transaction) and `saveUser(DEFAULT_USER)`.
+  `initialized` remains the only gate — a library someone already has is never replaced by a later release. If the
+  fetch fails (offline, `file://`, bad seed) the old generated classic trio is used, so a first run is never empty;
+  `starterBots()` / `STARTER_PGN` now exist only for that fallback and as the browser-suite fixture source.
+- **Boot signal.** `document.documentElement.dataset.ready = 'true'` once the library has loaded. 26 browser suites
+  used `getByRole('option', { name: /positionalist/i })` as their "app is up" wait, which is meaningless now; they
+  wait for `html[data-ready="true"]` instead (`tests/boot.mjs`).
+- **The suites' library stays separate from the shipped one.** `tests/boot.mjs` also exports
+  `seedClassic(page)`, which loads `tests/fixtures/classic-backup.json` (the 3 classic v1 bots + their book,
+  produced by `tests/fixtures/make-classic-backup.ts`) through **Data & storage → Load backup JSON**, so the
+  suites that assert v1 behaviour (motif notes, the v1 builder, a three-bot ladder, the `improviser` chip) keep
+  working. `tests/defaults.mjs` exercises the shipped seed itself on a fresh origin.
+- **Kept on request:** bot Elo and `games_played` (the arena run is not wasted), the anonymised display names and
+  their `source` strings (`Lichess / Lance5500 · model v2`, `Tiw the Titled`'s Titled-Tuesday PGN filename), and the
+  orphan `firouzja2003 repertoire` book. `The Classic Collection` (the old auto-seeded book) is not in the seed.
+
 ## Added (2026-12-07 — a hidden mass bot builder, Lichess only)
 
 `src/components/MassBuilder.tsx` is a spreadsheet that builds many v2 bots in one run. A **DEFAULTS** row holds the

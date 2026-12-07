@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { boot } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -26,7 +27,7 @@ async function playOneMove() {
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await boot(page);
 
   await page.getByRole('button', { name: 'PGN / FEN study', exact: true }).click();
   await page.getByRole('button', { name: /Use an example/ }).click();

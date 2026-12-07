@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { seedClassic } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch({ headless: true });
@@ -31,8 +32,10 @@ await page.route('https://api.chess.com/**', async (route) => {
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
-  await page.getByRole('button', { name: 'Bot builder', exact: true }).click();
+  await seedClassic(page);
+  // The v1 builder left the sidebar; a v1 bot's library card opens it (with the chess.com source tabs).
+  await page.getByRole('button', { name: 'Bot library', exact: true }).click();
+  await page.locator('.bot-card', { hasText: /positionalist/i }).click();
   await page.getByRole('tab', { name: 'Chess.com', exact: true }).click();
   await page.getByPlaceholder('chess.com username').fill('tester');
   await page.getByLabel('MONTH', { exact: true }).fill('3');

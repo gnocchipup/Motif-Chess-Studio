@@ -51,6 +51,24 @@ memory-bank/              # this documentation
 
 ## Key flows
 
+**First run / seeding** (`loadOrSeed`, `src/App.tsx`; `defaultWorkspaceFromJson`, `src/lib/storage.ts`)
+1. `loadWorkspace()` reads IndexedDB. If `meta.initialized` exists, the saved library is returned and **nothing is
+   seeded** — an existing library is never replaced by a later release.
+2. Otherwise the shipped seed is fetched once: `${import.meta.env.BASE_URL}defaults/workspace.json`
+   (`cache: 'force-cache'`) → `defaultWorkspaceFromJson` → `importWorkspace`, i.e. the same validation a user
+   backup takes (`normalizeBot` tuning migration, `normalizeV2Model`, `inspectBook`), plus a guard that refuses a
+   seed whose bot points at a book the file does not ship. The file's `user` is ignored.
+3. `replaceWorkspace(bots, books)` writes both stores **and** `initialized` in one transaction, then
+   `saveUser(DEFAULT_USER)`. The boot effect applies that user and sets `html[data-ready="true"]` — the only boot
+   signal the browser suites use.
+4. Any fetch/parse failure falls back to `STARTER_PGN` → `createBook` → `starterBots` (the classic trio), so a
+   first run is never empty; that path and `tests/fixtures/classic-backup.json` are the only remaining users of
+   `starterBots()`.
+
+**Browser suites** (`tests/boot.mjs`). `boot(page)` waits for `html[data-ready="true"]`; `seedClassic(page)` loads
+`tests/fixtures/classic-backup.json` through **Data & storage → Load backup JSON** for the suites that assert v1
+behaviour. `tests/defaults.mjs` is the one suite that runs against the shipped seed on a fresh origin.
+
 **Bot move** (`decideBotMove`, `src/lib/bot.ts`)
 1. Polyglot book lookup → instant book move, no search.
 2. **Policy dispatch.** If `tuning.policy === 'v2'` and a validated `modelV2` is on the profile, the whole decision

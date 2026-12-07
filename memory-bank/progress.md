@@ -98,7 +98,8 @@
   pause/stop; standings with Sonneborn-Berger; Elo updates persisted immediately.
 - **Builder extras:** calibration report, Stockfish-fit grid search, 32-puzzle suite, linked JSON
   autosave (Chromium).
-- **Storage:** IndexedDB workspace + localStorage prefs, JSON backup export/import (v1 and v2).
+- **Storage:** IndexedDB workspace + localStorage prefs, JSON backup export/import (v1 and v2), and a first-run
+  seed loaded from `public/defaults/workspace.json` (16 fitted bots + 17 books, player reset to `player 1500 / 0`).
 
 ## Verification status (last run)
 
@@ -138,6 +139,18 @@
 | Playwright `tests/browser.mjs` | pass — live play (book move + motif move with its note), PGN `[%clk]`/`[%emt]`, calibration report, builder profile, book attach, backup, IndexedDB reload, Black-side book opening, clock forfeit; no page errors. Two stale assertions fixed first: `.calib-report .calib-stats` matches three blocks since the band comparison landed (needs `.first()`), and two `page.goto` calls hard-coded `:5173` instead of `TEST_URL` |
 | `test-artifacts/long-budget.ts` + `depth-curve.ts` (scratch) | measured — long clock plans 11 plies at breadth 50/65 and 10 at 100; completes 8–9 / 7–9 / 6–7 and now uses the whole budget (1.2 M nodes where the old formula stopped at 1.01 M); the 2.6 s regression is identical (6/10, 7/10, 7/10 — 100: 6/8, 6/8, 7/8); Qxh5 still chosen, Rf4 still refuted by Qd5; telemetry `qShare` 75–93 %, `realisedWidth` 8.5/10.3/13.6 vs configured 8/10/14 |
 
+| `tests/defaults.ts` | pass — the shipped `public/defaults/workspace.json`: 16 bots (16 fitted v2 models), 17 books / 297 KB, unique ids, every `bookId` resolves, all 16 books answer 1.e4 (`bookOptions`), the file stores `player 1500 / 0`, export→import keeps every rating / game count / book link / model, a dangling book link is rejected |
+| Playwright `tests/defaults.mjs` | pass — fresh origin on the built bundle (`vite preview` → `dist/`): Data & storage reads **16 personalities / 17 opening books / 123 rated games**, player `1500 · 0`; opponent list `mbot_spear6000 (1641)` …; ladder head `1641 / 1566 / 1536`; export keeps all 16 Elo and the default profile; the seeded bot answers `Clock 10:05 / spent 0.2s / book`; reload keeps exactly one copy |
+| Playwright `tests/drag.mjs`, `tests/premove.mjs`, `tests/study-session.mjs` (shipped library, `boot()`) | pass — drag move on a v2 bot; premove queued during its think and played automatically; two practice sessions vs `mbot_kuang` → `mbot_spear6000` with 2 games in one download |
+| Playwright `tests/rating-browser.mjs` (classic fixture, `seedClassic()`) | pass — `mbot_the_positionalist / attacker / improviser` handles, rated game 1500 → 1480, 4-game gauntlet, puzzle suite 18/32; the v1 builder is opened from the library card (its sidebar entry is hidden), which also fixes that suite's pre-existing nav failure |
+| Playwright `tests/arena.mjs` (classic fixture) | pass — study PGN with `[%clk]`/`[%emt]`, a 1-game tournament from two selected bots, standings + ladder, "Saving a bot keeps its Elo", backup fields `1500/1 1500/1 1500/0`, no page errors |
+| Playwright `tests/tournament-human.mjs` (classic fixture) | pass — human round robin `RUNNING 2 of 3 games`, Bot Arena 2 games / 3 entrants, recalibrated ratings |
+| Playwright `tests/browser.mjs` (classic fixture) | pass — live play (book move + motif note), PGN annotations, calibration, the v1 builder via the library's **New bot**, book attach, 4 bots / 2 books backup, IndexedDB reload, Black-side book opening, clock forfeit |
+| Playwright `tests/tactics-browser.mjs` (classic fixture) | pass — v1 builder from the library card, tactical depth `End` equals the slider's own max (12 for option B; the old hard-coded 11 was stale), mate-in-two puzzle `12 of 12 plies reached`, save + reload |
+| Playwright `tests/chesscom-browser.mjs` (classic fixture) | pass — chess.com month fetch against a routed API, bullet excluded; the v1 builder is reached from a library card |
+| Playwright `tests/shots.mjs` | pass — study screenshot taken on the shipped library |
+| Playwright `tests/layout.mjs` | still fails on the pre-existing Storage-overflow assertion (`1013 > 900` at 1440×900; Play measures 900/900) — unchanged by the seed work |
+| `vite build` | pass — `dist/index.html` 3,882.86 kB **plus** `dist/defaults/workspace.json` (854,644 B); the seed is not inlined into the bundle |
 The Storage-overflow assertion inside `tests/layout.mjs` fails on this machine (987 px > 900 px) and is
 unrelated to the quality/blunder work; the builder assertions added to that file were verified with the
 scratch check above.

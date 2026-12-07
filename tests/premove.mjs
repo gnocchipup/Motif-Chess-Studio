@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { boot } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch({ headless: true });
@@ -10,7 +11,7 @@ page.on('dialog', (dialog) => dialog.accept());
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await boot(page);
   await page.getByRole('button', { name: 'Start game', exact: true }).click();
 
   // 1. e4 e5 (book), then 2. b3 leaves the book so the bot calculates a little longer.

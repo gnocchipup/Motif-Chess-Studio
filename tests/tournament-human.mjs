@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { seedClassic } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -27,7 +28,7 @@ async function playOneMove() {
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await seedClassic(page);
 
   // Human joins a single round robin; bot games use their own simulated clock.
   await page.getByRole('button', { name: 'Tournament', exact: true }).click();

@@ -264,6 +264,26 @@ export function importWorkspace(raw: string): { bots: BotProfile[]; books: BookR
   return { bots, books, user: backup.user ? normalizeUser(backup.user) : null };
 }
 
+/**
+ * The library a browser starts with (`public/defaults/workspace.json`).
+ *
+ * The shipped seed is an ordinary version-2 backup, so it can be produced with **Data & storage → Download
+ * backup** and is validated by the very same `importWorkspace` path (every tuning field migrated, every v2 model
+ * re-validated, every Polyglot book inspected). The player profile stored in the file is deliberately *not*
+ * returned: a fresh install always starts on `DEFAULT_USER`, never on the rating of whoever exported the file.
+ *
+ * A missing book link would ship a personality that silently plays without its repertoire, so it throws instead
+ * and the caller falls back to the classic starter set.
+ */
+export function defaultWorkspaceFromJson(raw: string): { bots: BotProfile[]; books: BookRecord[] } {
+  const { bots, books } = importWorkspace(raw);
+  if (!bots.length) throw new Error('The default library has no bots.');
+  const bookIds = new Set(books.map((book) => book.id));
+  const dangling = bots.filter((bot) => bot.bookId && !bookIds.has(bot.bookId));
+  if (dangling.length) throw new Error(`The default library has no book for ${dangling[0].name}.`);
+  return { bots, books };
+}
+
 export function starterBots(bookId: string): BotProfile[] {
   const now = new Date().toISOString();
   const weights = () => Object.fromEntries(MOTIFS.map((motif) => [motif.id, 0]));

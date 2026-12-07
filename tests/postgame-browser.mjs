@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
+import { seedClassic } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -16,7 +17,7 @@ page.on('dialog', (d) => d.accept());
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await seedClassic(page);
   await page.getByRole('button', { name: 'Random Match', exact: true }).waitFor();
   await page.screenshot({ path: 'test-artifacts/play-setup-random.png' });
 

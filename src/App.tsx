@@ -29,7 +29,7 @@ import { pickRandomMatch, pushRecentOpponent } from './lib/matchmaking';
 import { getPositionFeatures, MOTIFS, profilePositions } from './lib/motifs';
 import { bookMove, createBook, inspectBook } from './lib/polyglot';
 import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
-import { type BackupHandle, clearBackupHandle, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, markInitialized, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, saveUser, starterBots } from './lib/storage';
+import { type BackupHandle, clearBackupHandle, defaultWorkspaceFromJson, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, markInitialized, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, saveUser, starterBots } from './lib/storage';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
 import { findPremoveMove, type Premove } from './lib/premove';
@@ -97,18 +97,33 @@ function isSamePreset(a: TimeControl, b: TimeControl): boolean {
   return a.primary.moves === 'G' || (a.secondary.minutes === b.secondary.minutes && a.secondary.increment === b.secondary.increment);
 }
 
-let startup: Promise<{ bots: BotProfile[]; books: BookRecord[] }> | null = null;
+/** The shipped library: 16 fitted v2 personalities and their Polyglot books (`public/defaults/workspace.json`). */
+const DEFAULT_WORKSPACE_URL = `${import.meta.env.BASE_URL}defaults/workspace.json`;
+
+let startup: Promise<{ bots: BotProfile[]; books: BookRecord[]; user: UserProfile | null }> | null = null;
 function loadOrSeed() {
   if (!startup) startup = (async () => {
     const saved = await loadWorkspace();
-    if (saved.initialized) return { bots: saved.bots, books: saved.books };
-    const { games } = await parsePgnCollection(STARTER_PGN);
-    const book = createBook(games, 'The Classic Collection', 18);
-    const bots = starterBots(book.id);
-    await saveBook(book);
-    for (const bot of bots) await saveBot(bot);
-    await markInitialized();
-    return { bots, books: [book] };
+    // `initialized` is the only gate: an existing library is never replaced by a later release.
+    if (saved.initialized) return { bots: saved.bots, books: saved.books, user: null };
+    try {
+      const response = await fetch(DEFAULT_WORKSPACE_URL, { cache: 'force-cache' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const { bots, books } = defaultWorkspaceFromJson(await response.text());
+      // One transaction writes both stores *and* `initialized`, so a half-seeded library cannot survive a reload.
+      await replaceWorkspace(bots, books);
+      await saveUser(DEFAULT_USER);
+      return { bots, books, user: DEFAULT_USER };
+    } catch {
+      // Offline, opened from file://, or a bad seed: the classic starter set keeps a first run usable.
+      const { games } = await parsePgnCollection(STARTER_PGN);
+      const book = createBook(games, 'The Classic Collection', 18);
+      const bots = starterBots(book.id);
+      await saveBook(book);
+      for (const bot of bots) await saveBot(bot);
+      await markInitialized();
+      return { bots, books: [book], user: null };
+    }
   })().catch((error) => { startup = null; throw error; });
   return startup;
 }
@@ -456,12 +471,18 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    // `html[data-ready]` is the boot signal the browser suites wait on. It is deliberately name-agnostic: the
+    // first-run library is data (`public/defaults/workspace.json`), not a fixed set of starter personalities.
+    const ready = () => { document.documentElement.dataset.ready = 'true'; };
     loadOrSeed().then((workspace) => {
       if (!active) return;
       setBots(workspace.bots); setBooks(workspace.books);
+      // A seeded install resets the player profile, so apply it here instead of trusting the separate loadUser pass.
+      if (workspace.user) { userRef.current = workspace.user; setUser(workspace.user); setUsernameDraft(workspace.user.username); }
       setSelectedBotId(workspace.bots[0]?.id || '');
       setDraft(workspace.bots[0] ? structuredClone(workspace.bots[0]) : blankBot());
       setLoading(false);
+      ready();
     }).catch(async () => {
       if (!active) return;
       const { games } = await parsePgnCollection(STARTER_PGN);
@@ -469,6 +490,7 @@ export default function App() {
       const defaults = starterBots(book.id);
       setBooks([book]); setBots(defaults); setSelectedBotId(defaults[0].id); setDraft(structuredClone(defaults[0]));
       setLoading(false);
+      ready();
       showNotice('Browser storage is unavailable. This session will work, but profiles will not persist.', true);
     });
     return () => { active = false; };

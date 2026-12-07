@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { seedClassic } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const browser = await chromium.launch({ headless: true });
@@ -11,7 +12,7 @@ page.on('pageerror', (error) => errors.push(error.message));
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await seedClassic(page);
   await page.screenshot({ path: 'test-artifacts/play-desktop.png', fullPage: true });
   await page.screenshot({ path: 'test-artifacts/play-viewport.png' });
   console.log('Initial bots:', await page.locator('#opponent-select option').allTextContents());
@@ -37,10 +38,11 @@ try {
 
   await page.getByRole('button', { name: 'Resign' }).click();
   await page.getByText('You resigned.').first().waitFor();
-  await page.getByRole('button', { name: 'Bot builder', exact: true }).click();
+  // The v1 builder left the sidebar; the library's "New bot" opens it in create mode.
+  await page.getByRole('button', { name: 'Bot library', exact: true }).click();
+  await page.getByRole('button', { name: 'New bot', exact: true }).click();
   await page.waitForTimeout(550);
   await page.screenshot({ path: 'test-artifacts/builder-desktop.png', fullPage: true });
-  await page.getByRole('button', { name: 'New personality' }).click();
   await page.getByPlaceholder('e.g. The Sunday Gambiteer').fill('The Archive');
   await page.locator('.source-box input[type=file]').first().setInputFiles('tests/fixtures/sample.pgn');
   await page.getByPlaceholder('Exact White / Black header name').fill('Archive');
@@ -81,7 +83,7 @@ try {
   const blackPage = await browser.newPage({ viewport: { width: 1000, height: 850 } });
   blackPage.on('pageerror', (error) => errors.push(error.message));
   await blackPage.goto(url, { waitUntil: 'domcontentloaded' });
-  await blackPage.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await seedClassic(blackPage);
   await blackPage.getByRole('button', { name: 'Black', exact: true }).click();
   await blackPage.getByRole('button', { name: 'Start game' }).click();
   await blackPage.waitForFunction(() => document.querySelectorAll('.move-cell').length >= 1, null, { timeout: 10000 });
@@ -92,7 +94,7 @@ try {
   const flagPage = await browser.newPage({ viewport: { width: 1000, height: 850 }, acceptDownloads: true });
   flagPage.on('pageerror', (error) => errors.push(error.message));
   await flagPage.goto(url, { waitUntil: 'domcontentloaded' });
-  await flagPage.getByRole('option', { name: /positionalist/i }).waitFor({ state: 'attached' });
+  await seedClassic(flagPage);
   await flagPage.getByRole('button', { name: 'Game (G)' }).click();
   if (await flagPage.locator('.stage-editor').count() !== 1) throw new Error('Stage 2 was not disabled for G.');
   await flagPage.locator('.stage-editor input').first().fill('0.1');
