@@ -125,7 +125,14 @@ export function computeStandings(entrants: { id: string; name: string }[], games
 
 export const scoreOf = (result: PlayedGame['result']) => result === '1-0' ? 1 : result === '0-1' ? 0 : 0.5;
 
-export type RunControl = { stop: boolean; paused: boolean };
+/**
+ * How a run is asked to finish.
+ *
+ * `paused` freezes everything. `stop` is the hard one: the current games are abandoned and nothing is recorded.
+ * `drain` is the graceful one — no new game is started, but the games already in play run to their own end and
+ * are counted, so the standings never lose a half-played game.
+ */
+export type RunControl = { stop: boolean; paused: boolean; drain?: boolean };
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 export async function waitIfPaused(control: RunControl) {
   while (control.paused && !control.stop) await sleep(150);
@@ -139,7 +146,8 @@ export async function runJobs<T>(
   const lane = async () => {
     for (;;) {
       await waitIfPaused(control);
-      if (control.stop) return;
+      // `stop` abandons the lane; `drain` only refuses the *next* job, so the one in hand finishes first.
+      if (control.stop || control.drain) return;
       const index = next++;
       if (index >= jobs.length) return;
       const engine = await pool.acquire();

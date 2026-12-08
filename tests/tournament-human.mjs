@@ -49,7 +49,7 @@ try {
   assert.match(statusText, /[12] of 3 games/, `human game recorded immediately: ${statusText}`);
   // The next round's human game is offered only after the first one finished.
   await page.getByRole('button', { name: /Play your game vs/ }).waitFor({ timeout: 60000 });
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('button', { name: 'End tournament' }).click();
   await page.getByText('STOPPED', { exact: true }).waitFor();
   console.log('Human round robin passed:', statusText.replace(/\s+/g, ' '));
 
@@ -72,6 +72,12 @@ try {
   assert.equal((pgn.match(/\[Event /g) || []).length, 2);
   assert.ok(pgn.includes('Bot Arena'));
   console.log('Bot Arena passed: 2 games, 3 entrants, recalibrated ratings.');
+
+  // Ending a *running* arena mid-flight is proved at the unit level instead of here: `tests/smoke.ts` drives
+  // `runJobs` with `drain` (the job in hand finishes, nothing new starts) and with `stop` (the next job never
+  // runs). A browser click cannot be used for it: a bot-vs-bot game keeps the renderer busy in its main-thread
+  // search, so Playwright has no reliable slot to press End while games are in play (and a real user sees the same
+  // lag). The human round robin above already ends a live event with **End tournament**.
   assert.deepEqual(errors, [], errors.join('\n'));
 } finally {
   await browser.close();

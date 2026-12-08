@@ -57,6 +57,8 @@ export function useTournamentRunner(deps: Deps) {
   const [activePly, setActivePly] = useState(0);
   const [withdrawnHuman, setWithdrawnHuman] = useState(false);
   const humanWithdrawn = useRef(false);
+  /** True between "End" and the last game in play finishing: no new pairings, the running ones complete. */
+  const [draining, setDraining] = useState(false);
 
   const commit = useCallback((update: (previous: TournamentState) => TournamentState) => {
     if (!tRef.current) return;
@@ -121,8 +123,9 @@ export function useTournamentRunner(deps: Deps) {
     setWithdrawnHuman(false);
     setActiveGames(0);
     setActivePly(0);
+    setDraining(false);
     saveTournament(initial).catch(() => {});
-    const control: RunControl = { stop: false, paused: false };
+    const control: RunControl = { stop: false, paused: false, drain: false };
     ctl.current = control;
     const concurrency = Math.max(1, Math.min(config.concurrency, Math.max(1, pairings.length || config.concurrency)));
     const pool = new EnginePool(concurrency);
@@ -248,7 +251,8 @@ export function useTournamentRunner(deps: Deps) {
         const lane = async () => {
           for (;;) {
             await waitIfPaused(control);
-            if (control.stop) return;
+            // Ending the arena stops the *next* pairing, not the game in hand: that one is played out and counted.
+            if (control.stop || control.drain) return;
             if (target > 0 && reserved >= target) return;
             reserved += 1;
             const currentBots = depsRef.current.botsRef.current.filter((bot) => config.botIds.includes(bot.id));
@@ -271,7 +275,7 @@ export function useTournamentRunner(deps: Deps) {
         const rounds = [...new Set(pairings.map((p) => p.round))].sort((a, b) => a - b);
         const botRuns: Promise<void>[] = [];
         for (const round of rounds) {
-          if (control.stop) break;
+          if (control.stop || control.drain) break;
           const roundBots = botPairings.filter((p) => p.round === round);
           if (roundBots.length) botRuns.push(runJobs(roundBots, concurrency, pool, control, runBotPairing));
           const hp = humanPairings.find((p) => p.round === round);
@@ -300,7 +304,9 @@ export function useTournamentRunner(deps: Deps) {
       }
     } finally {
       pool.dispose();
-      commit((previous) => ({ ...previous, status: control.stop ? 'stopped' : 'done' }));
+      // An ended run is `stopped` even though its last games were finished — the schedule did not complete.
+      commit((previous) => ({ ...previous, status: control.stop || control.drain ? 'stopped' : 'done' }));
+      setDraining(false);
       if (failures) notify(`${failures} game${failures === 1 ? '' : 's'} could not be completed.`, true);
     }
   }, [commit]);
@@ -317,6 +323,17 @@ export function useTournamentRunner(deps: Deps) {
     ctl.current.stop = true; ctl.current.paused = false;
     if (waiterRef.current) { const waiter = waiterRef.current; waiterRef.current = null; setPendingHuman(null); waiter.resolve(null); }
   }, []);
+  /**
+   * End the event gracefully: no new pairing is started, every game already in play is played to its end and
+   * counted, and the tournament then closes as `stopped`. A pending human game cannot be "finished", so it is
+   * closed the same way `stop` closes it.
+   */
+  const end = useCallback(() => {
+    if (!tRef.current) return;
+    ctl.current.drain = true; ctl.current.paused = false;
+    setDraining(true);
+    if (waiterRef.current) { const waiter = waiterRef.current; waiterRef.current = null; setPendingHuman(null); waiter.resolve(null); }
+  }, []);
   const withdrawHuman = useCallback(() => {
     humanWithdrawn.current = true;
     setWithdrawnHuman(true);
@@ -330,7 +347,7 @@ export function useTournamentRunner(deps: Deps) {
     clearTournament().catch(() => {});
   }, []);
 
-  return { tournament, pendingHuman, warming, activeGames, activePly, withdrawnHuman, completeHumanGame, start, pause, resume, stop, withdrawHuman, clear };
+  return { tournament, pendingHuman, warming, activeGames, activePly, withdrawnHuman, draining, completeHumanGame, start, pause, resume, stop, end, withdrawHuman, clear };
 }
 
 /* ------------------------------------------------------------ Study games */

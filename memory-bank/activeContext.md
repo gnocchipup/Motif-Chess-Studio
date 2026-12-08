@@ -1,5 +1,37 @@
 # Active Context
 
+## Added (2026-12-09 — ending a tournament finishes the games in play)
+
+`Stop` was the only way out of a run, and it *abandoned* the games in flight: `playGame` returns `null` at the next
+move boundary when `isStopped` is true, and `runBotPairing` answers `if (!game) { if (control.stop) return; … }` —
+so an arena ended mid-game dropped those games entirely and the standings could never reconcile.
+
+- **`RunControl` gained `drain`** (`src/lib/arena.ts`). `stop` still abandons; `drain` refuses the *next* game and
+  lets the ones in hand finish. `runJobs` and the arena lane only added `|| control.drain` where they decide
+  whether to *start* something, so what happens to the game already running is unchanged; `playGame`'s
+  `isStopped` still reads `stop` alone, which is exactly why a draining game is played to its own end and recorded
+  like any other. The round-robin loop with a human breaks out of the round list on either flag and still awaits
+  the bot games it already launched.
+- **`useTournamentRunner` exposes `end()`** (graceful) beside `stop()` (hard) and a transient `draining` flag
+  (never persisted; a reload still restores a running event as `stopped`). `end()` clears `paused` — a paused run
+  would never drain — and closes a pending human game, which cannot be "finished". Both endings commit
+  `status: 'stopped'`, because the schedule did not complete.
+- **UI** (`TournamentView`): **End arena / End tournament** replaces Stop (confirmed, with the contract in the
+  `title`); while draining the status row reads *Ending — N games still in play, no new pairings*, **Pause** is
+  hidden (it would only stall the drain) and **Stop now** is the escape hatch that abandons the rest and records
+  nothing.
+- **Tests.** `tests/smoke.ts` pins `runJobs` three ways: every job runs once, `drain` lets the job in hand finish
+  and starts nothing else, `stop` never reaches the second job. `tests/tournament-human.mjs`'s human round robin now
+  ends a *live* event with **End tournament** (a pending human game is closed by it) and waits for `STOPPED`.
+  The arena *mid-flight* drain is **not** covered in the browser on purpose: a bot-vs-bot game keeps the renderer
+  busy in its main-thread tactical search, so Playwright cannot get a reliable slot to press End while games are in
+  play (every probe showed `page.evaluate` starved for 10 s+ at a stretch, with 1 or 2 lanes, 200 ms caps and 4×
+  simulation speed alike) — the same lag a real user feels. That gap is worth a separate look: the arena's
+  per-move work is main-thread, and `yieldToUi()` would be the right yield there too.
+- Known limit: a draining game is bounded by its own `maxMoves` and clock, and the stall watchdog still
+  adjudicates a genuinely silent game — except while the tab is hidden, where the watchdog deliberately does not
+  count silence, so a truly hung game keeps the drain open until **Stop now**.
+
 ## Added (2026-12-09 — a background mass build keeps moving, and progress is a bar)
 
 - **The yield between long-loop items is no longer a timer.** `MassBuilder.tick` (once per analysed position),

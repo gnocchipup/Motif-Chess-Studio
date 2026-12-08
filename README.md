@@ -266,6 +266,8 @@ Sample games use **simulated clocks**: each move's think time comes from the hum
 
 **Bot Arena:** A non-scheduled recalibration mode. Bots are paired repeatedly by closest rating (least-played bots first, colours random, no immediate repeat pairings) for a chosen number of games (or until stopped). Every result updates both ratings, so new bots find their level and stale ratings converge — use the Elo leaderboard to watch the pool settle.
 
+**Ending an event finishes the games in play.** **End arena** / **End tournament** starts no new pairing, lets every game currently in play reach its own end (a normal result, adjudication or time forfeit — never an abandoned game), counts it, and then closes the event as `STOPPED`. The panel shows *Ending — N games still in play, no new pairings* while that happens, and a **Stop now** button remains for the case where a game must be abandoned outright (those games are not counted). Pause is hidden while an event is ending, because it would only stall the drain. A human game that has not been played yet is closed with the event — there is nothing to finish.
+
 
 Choose bots and a Single (1x) or Double (2x, colours reversed) round robin. Colours are assigned so no bot is more than one game off balance. Standings update after every game: points, W/D/L, and **Sonneborn-Berger** (points of opponents you beat plus half the points of opponents you drew), then wins. Review any finished game, export the tournament as one `.pgn`, pause or stop at any time. In the game review, ←/→ step a move, Home/End jump to either end, **`f` flips the board**, **Copy FEN** puts the position on the board on your clipboard (paste it straight into the v2 inspector or an engine), and **PGN** downloads that one game.
 

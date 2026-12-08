@@ -469,6 +469,13 @@ resort: paused time and background-tab time are not counted, so a long option-B 
 sharing the main thread, or a paused event cannot manufacture a technical draw. There is no whole-game
 wall-clock cap, because on the clock at 1× a 3+2 game legitimately runs for minutes.
 
+**Ending a run is two verbs** (`RunControl`): `stop` abandons — the games in play return `null` and are dropped —
+while `drain` only refuses the *next* job, so the ones in hand finish and are recorded. Only the "may I start
+another?" checks read `drain` (`runJobs`'s lane head, the arena lane), never `playGame`'s `isStopped`, which is
+what keeps a draining game ordinary. The runner exposes `end()` for the graceful path (it also clears `paused`
+and closes a pending human game) and `stop()` for **Stop now**; both close the event as `stopped`, because the
+schedule did not complete.
+
 ## Recurring patterns
 
 - **A degraded path must say so.** When a policy cannot run (v2 without a decidable pass, an engine that cannot be

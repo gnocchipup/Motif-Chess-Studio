@@ -204,6 +204,34 @@ async function main() {
   assert.equal(held, 0, 'all engines are released');
   assert.ok(peak <= 2, 'never holds more engines than the pool allows');
 
+  // Ending an event drains it: no new job starts, the one in hand runs to its own end. A hard stop abandons it.
+  const drained: string[] = [];
+  const drainControl = { stop: false, paused: false, drain: false };
+  let releaseFirst: (() => void) | null = null;
+  const draining = runJobs(['a', 'b', 'c'], 1, fakePool, drainControl, async (job) => {
+    drained.push(job);
+    if (job === 'a') await new Promise<void>((resolve) => { releaseFirst = resolve; });
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(drained, ['a'], 'the first job is in hand');
+  drainControl.drain = true;
+  releaseFirst!();
+  await draining;
+  assert.deepEqual(drained, ['a'], 'draining starts nothing new and lets the running job finish');
+
+  const stopRan: string[] = [];
+  const stopControl = { stop: false, paused: false, drain: false };
+  let releaseStopped: (() => void) | null = null;
+  const hardStop = runJobs(['a', 'b'], 1, fakePool, stopControl, async (job) => {
+    stopRan.push(job);
+    if (job === 'a') await new Promise<void>((resolve) => { releaseStopped = resolve; });
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  stopControl.stop = true;
+  releaseStopped!();
+  await hardStop;
+  assert.deepEqual(stopRan, ['a'], 'a hard stop never reaches the second job');
+
   // ---- headless game runner with a stand-in engine (first legal moves in order)
   // `searchScored` returns equal scores, so grading stays off and the rank order is the only signal —
   // the same behaviour these checks had before the scored pass existed.

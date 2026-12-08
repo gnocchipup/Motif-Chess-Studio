@@ -108,7 +108,9 @@
 - **Study Lab:** PGN/FEN sessions, practice vs a random bot, Stockfish 19 vs bots sample games with
   simulated clocks, session export.
 - **Tournaments:** round robin, double, gauntlet, arena; human entry with a separate live clock;
-  pause/stop; standings with Sonneborn-Berger; Elo updates persisted immediately.
+  pause; **End** (graceful: no new pairing, the games in play are finished and counted) with a
+  **Stop now** escape that abandons them; standings with Sonneborn-Berger; Elo updates persisted
+  immediately.
 - **Builder extras:** calibration report, Stockfish-fit grid search, 32-puzzle suite, linked JSON
   autosave (Chromium).
 - **Storage:** IndexedDB workspace + localStorage prefs, JSON backup export/import (v1 and v2), and a first-run
