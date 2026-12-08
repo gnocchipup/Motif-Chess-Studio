@@ -1,0 +1,19 @@
+import { useEffect, useState } from 'react';
+
+/**
+ * Live `window.matchMedia` state.
+ *
+ * The mobile game screen is not a restyled desktop screen — it *removes* panels — so the breakpoint has to
+ * be readable from React, not only from CSS. Kept in sync on resize and on rotation.
+ */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => (typeof window === 'undefined' ? false : window.matchMedia(query).matches));
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener('change', update);
+    return () => list.removeEventListener('change', update);
+  }, [query]);
+  return matches;
+}

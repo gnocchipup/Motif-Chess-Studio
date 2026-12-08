@@ -466,6 +466,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     try {
       const text = gamesSource === 'lichess'
         ? await fetchLichessGames(handle.trim(), rated, speeds, limit, {
+            onProgress: (games) => markBusy(`Downloading from Lichess — ${games} games`),
             onWait: (_attempt, waitMs) => markBusy(`Lichess rate limit — waiting ${Math.round(waitMs / 1000)}s…`),
           })
         : await fetchChessComGames(handle.trim(), year, month, rated, speeds);

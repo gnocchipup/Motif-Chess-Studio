@@ -153,14 +153,24 @@ Playwright output goes to `test-artifacts/` (gitignored).
   endgame-conversion regressions: the reported `mbot_hikaru_v2` threefold draw now mates with zero
   repeated positions, K+R vs K ranks by the static plan, the `Rh2…Rh1` shuttle is penalised, and
   `repetitionPenalty` is unit-tested.
-- `tests/features2.ts` — premove resolution, **search-ply breadth curve**, **long-clock search budget**
-  (11 s buys a bigger `maxNodes` and a deeper plan; a 200 ms cap is unchanged), arena pairing,
+- `tests/features2.ts` — premove resolution, **the lenient premove destination generator**
+  (`premoveDests`: recapture onto an own piece, pawn recapture, pinned knight, a blocked push still
+  refused, the king on its strict list, castling, promotions, unique destinations, the opponent's
+  pieces offering nothing, and queued→fired `Qxd4+`), **search-ply breadth curve**, **long-clock search
+  budget** (11 s buys a bigger `maxNodes` and a deeper plan; a 200 ms cap is unchanged), arena pairing,
   Lichess/Chess.com API filters, 3-ply rollouts, legacy bot migration.
+- `tests/pgn-fetch.ts` — the Lichess download contract with a stubbed `fetch`: a chunked PGN body is
+  reassembled in order and `onProgress` reports `[1, 2]` as it lands; aborting rejects with
+  `Fetch stopped.`; `createLichessQueue` never runs two tasks at once and spaces them by the gap;
+  `penalise()` delays the next task; a 429 with no retries left reports the rate-limit copy; and
+  (last, because it cools the shared queue for a minute) a `Retry-After: 1` retry returns the games.
 - `tests/rating-fit.ts`, `tests/matchmaking-analysis.ts` — Elo, SF-fit recovery, puzzle data,
   autosave writes, matchmaking spread, post-game accuracy math.
 - Browser suites (`browser`, `arena`, `layout`, `rating-browser`, `tactics-browser`,
-  `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `premove`, `drag`)
-  need `vite` dev/preview on `127.0.0.1:5173` (override with `TEST_URL`).
+  `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `mobile-play`, `premove`, `drag`)
+  need `vite` dev/preview on `127.0.0.1:5173` (override with `TEST_URL`). `mobile-play` needs a touch context
+  (`newContext({ hasTouch: true, isMobile: true })`) and dispatches `Input.dispatchTouchEvent` over CDP: the mouse
+  paths in Playwright never exercise the finger drag.
 
 ## Environment constraints
 

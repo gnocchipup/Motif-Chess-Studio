@@ -6,7 +6,7 @@
 src/
   App.tsx                 # single-page shell: view switching + Play/Library/Builder/Books/Storage screens
   components/             # ChessBoard, GameCharts, ReviewPanel, StudyLab, TournamentView, PuzzleCheck, ui atoms
-  hooks/                  # usePersistentState, useRunners (tournament + study runners)
+  hooks/                  # usePersistentState, useMediaQuery (the phone breakpoint), useRunners (tournament + study runners)
   lib/                    # all decision logic — no React imports, unit-testable
     bot.ts                # bot decision pipeline (book -> SF ranks -> tactical layer -> band sampling)
     tactical.ts           # dispatcher: option A (selective search) or B (material gate) by tuning
@@ -37,6 +37,7 @@ src/
     tacticalGeometry.ts   # packed-board attack potential + static eval (GigaChess)
     motifs.ts             # 36 BinProp predicates, position features, 3-ply profiling
     timing.ts             # think-time model + clock bookkeeping
+    sound.ts              # the one move sound: a synthesised knock (Web Audio, no asset, no dependency)
     storage.ts            # IndexedDB schema/CRUD, bot normalization/migration, backup import/export
     polyglot.ts           # real Polyglot hashing/book read/write
     engine.ts             # BrowserEngine: Stockfish 19 Lite/Full worker wrapper (rank order only)
@@ -68,6 +69,37 @@ memory-bank/              # this documentation
 **Browser suites** (`tests/boot.mjs`). `boot(page)` waits for `html[data-ready="true"]`; `seedClassic(page)` loads
 `tests/fixtures/classic-backup.json` through **Data & storage → Load backup JSON** for the suites that assert v1
 behaviour. `tests/defaults.mjs` is the one suite that runs against the shipped seed on a fresh origin.
+`tests/mobile-play.mjs` drives a phone context (`hasTouch`, 360×800) and dispatches real touch input through CDP
+(`Input.dispatchTouchEvent`), because a Playwright mouse drag would take the native HTML5 path and prove nothing
+about a finger.
+
+**The Play screen's two shapes** (`src/App.tsx`). One breakpoint, two layouts, and the switch is in JS because the
+phone shape *removes* panels rather than restyling them: `compactPlay = useMediaQuery('(max-width: 870px)')`
+mirrors the CSS single-column stack, and `mobileFocus = view === 'play' && compactPlay && playing|paused` renders
+the header-less, panel-less game screen (two `PlayerLine`s with name/rating/clock, the board, the board footer,
+`.mobile-move-strip`, and the shared `gameActions`). Every panel returns on `finished`, so analysis and the next
+opponent are never hidden. `ChessBoard` splits its input the same way: a mouse keeps `draggable`/`drop`, a finger
+goes through pointer events (`FingerDrag` in a ref, pointer capture, `elementFromPoint` for the target square,
+`anchor = finger?.from ?? selected`, `movesFor()` for legality, and a swallowed click after a drop).
+
+**Premoves** (`premoveDests`, `src/lib/premove.ts`; `queuePremove` + the fire effect in `src/App.tsx`).
+1. **Queue** — while `turn !== humanColor`, `ChessBoard` builds a frozen board (`premovePosition`: the FEN's turn
+   set to the human, en passant cleared) and offers `premoveDests(frozen, from, color)`: the legal list, the same
+   piece with our king removed (pins), and each own-piece square swapped for an enemy pawn (recaptures). Only the
+   king keeps the strict list, because castling needs a king on the board.
+2. **Replace / withdraw** — `queuePremove` overwrites, so a second premove supersedes the first; a failed attempt
+   (a click or drop on a square the selected piece cannot reach, or off the board) calls `onCancelPremove`, which
+   App wires to `clearPremove`.
+3. **Fire** — when the turn flips back, the effect looks the premove up in the *real* legal list
+   (`findPremoveMove`) and commits it 30 ms later; anything else is dropped silently, like Lichess. A real move,
+   Pause or a new game also clears it.
+
+**Lichess downloads** (`fetchLichessGames`, `src/lib/pgn.ts`). One streamed request per player (`max` 1–5000); the
+endpoint has no paging, and Lichess throttles the stream to ~25 games/s, so the politeness lives between calls:
+`lichessQueue.run()` serialises every Lichess request and spaces them `LICHESS_GAP_MS` (1200 ms) apart, with
+`penalise()` holding later callers for a minute after a 429. `readPgnStream` counts `[Event "` incrementally while
+the body arrives (`onProgress`) and honours `signal`, which is what the mass builder's Stop aborts. Retries (6) stay
+inside the queued task so a retry never overlaps another caller's request.
 
 **Bot move** (`decideBotMove`, `src/lib/bot.ts`)
 1. Polyglot book lookup → instant book move, no search.

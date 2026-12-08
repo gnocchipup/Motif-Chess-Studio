@@ -131,6 +131,11 @@ a { color: inherit; text-decoration: none; }
 .square-file { bottom: 4px; right: 5px; }
 .legal-dot { position: absolute; z-index: 2; width: 23%; aspect-ratio: 1; border-radius: 50%; background: rgba(39,67,43,.27); pointer-events: none; }
 .legal-capture { position: absolute; inset: 4%; z-index: 2; border: 5px solid rgba(38,69,42,.43); border-radius: 50%; pointer-events: none; }
+/* A board that accepts moves owns the finger: without this the page scrolls under a drag instead of moving a piece. */
+.chess-board.interactive .board-square { touch-action: none; }
+.board-square.finger-over::before { box-shadow: inset 0 0 0 999px rgba(255,255,255,.16); }
+/* The held piece, absolutely placed inside the board and parked under the finger while a drag runs. */
+.finger-piece { position: absolute; left: 0; top: 0; z-index: 9; pointer-events: none; user-select: none; filter: drop-shadow(1px 5px 4px rgba(20,30,21,.34)); }
 .promotion-overlay { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 15px; background: rgba(12,20,13,.76); backdrop-filter: blur(4px); }
 .promotion-dialog { width: min(330px, 100%); padding: 25px; border: 1px solid #596750; background: #1c2a20; text-align: center; box-shadow: 0 24px 50px #07100b80; }
 .promotion-dialog p { margin: 6px 0 18px; font-family: 'Instrument Serif', Georgia, serif; font-size: 29px; }
@@ -233,6 +238,28 @@ a { color: inherit; text-decoration: none; }
 .game-actions button { display: flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: none; color: #b8c8b4; font-size: 10px; font-weight: 600; }
 .game-actions button:hover { color: var(--gold); }
 .stage-summary { overflow: hidden; color: #7e907f; font-size: 8px; text-overflow: ellipsis; }
+
+/* ---------- Phone game screen: two player lines, the board, a sliding scoresheet ---------- */
+.mobile-play-bar { margin-top: 6px; }
+.mobile-move-strip { display: flex; align-items: center; gap: 3px; overflow-x: auto; overflow-y: hidden; padding: 4px 5px; border: 1px solid #354438; background: #1b281f; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.mobile-move-strip::-webkit-scrollbar { display: none; }
+.strip-move { display: inline-flex; align-items: baseline; flex: none; gap: 4px; padding: 3px 7px; border: 0; background: transparent; color: #dce4d6; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.strip-move.selected { background: #3a4f3c; color: #fff6e8; }
+.strip-move strong { font-weight: 700; }
+.strip-number { color: #8ca08d; font-size: 10px; font-weight: 700; }
+.mobile-move-empty { padding: 3px 4px; color: #849789; font-size: 10.5px; }
+@media (max-width: 870px) {
+  /* Once a game is running the header and the match panel are gone, so the board can take the room back. */
+  .main-shell.view-play.focus-play-shell .content { padding-top: 10px; padding-bottom: 14px; }
+  /* The shell is exactly as tall as the board it holds: nothing to scroll, so the nav stays where the thumb left it. */
+  .main-shell.focus-play-shell { min-height: auto; }
+  /* The footer sits under a scroll that no longer has anything to scroll to; the board wants those pixels. */
+  .main-shell.focus-play-shell .site-footer { display: none; }
+  .focus-play .player-line { min-height: 37px; margin-bottom: 5px; }
+  .focus-play .board-motion + .player-line { margin-top: 5px; }
+  .focus-play .board-footer { margin-top: 3px; }
+  .focus-play .mobile-play-bar .game-actions { margin-top: 4px; }
+}
 
 .builder-grid { display: grid; grid-template-columns: minmax(0, 790px) minmax(250px, 290px); gap: clamp(30px, 5vw, 72px); align-items: start; max-width: 1170px; }
 .builder-main { min-width: 0; }

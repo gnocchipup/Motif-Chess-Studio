@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import { arenaPairing } from '../src/lib/arena';
 import { fetchChessComGames, fetchLichessGames } from '../src/lib/pgn';
-import { findPremoveMove } from '../src/lib/premove';
+import { findPremoveMove, premoveDests } from '../src/lib/premove';
 import { rolloutToThreePly } from '../src/lib/motifs';
 import { normalizeBot, starterBots } from '../src/lib/storage';
 import {
@@ -17,6 +17,42 @@ async function main() {
   const legal = afterE5.moves({ verbose: true });
   assert.equal(findPremoveMove(legal, { from: 'e4', to: 'e5' })?.san, 'e5');
   assert.equal(findPremoveMove(legal, { from: 'e4', to: 'e6' }), null, 'illegal premove is discarded');
+
+  // A premove is queued leniently and fired strictly. The offered destinations answer "could this be legal
+  // once the opponent has moved?"; `findPremoveMove` above still decides what is actually played.
+  const frozenBoard = (fen: string, human: 'w' | 'b') => {
+    const parts = fen.split(' ');
+    parts[1] = human;
+    parts[3] = '-';
+    return new Chess(parts.join(' '));
+  };
+  const dests = (fen: string, human: 'w' | 'b', from: Square) => premoveDests(frozenBoard(fen, human), from, human).map((move) => `${move.to}${move.promotion ?? ''}`);
+
+  // The recapture: the destination still holds our own knight, so no legal-move list can reach it.
+  const recaptureFen = '3q3k/8/8/8/3N4/8/8/3Q3K w - - 0 1';
+  assert.ok(dests(recaptureFen, 'w', 'd1').includes('d4'), 'a recapture onto our own piece is offered');
+  assert.ok(
+    !new Chess(recaptureFen).moves({ square: 'd1', verbose: true }).some((move) => move.to === 'd4'),
+    'the legal list still refuses that square, which is why the premove needs its own generator',
+  );
+  // A pawn recaptures diagonally, so the square has to look capturable, not merely empty.
+  assert.ok(dests('7k/8/8/4B3/3P4/8/8/7K w - - 0 1', 'w', 'd4').includes('e5'), 'a pawn recapture is offered');
+  // A pin is a fact about this position, not about the one the premove lands in.
+  assert.ok(dests('4r2k/8/8/8/8/8/4N3/4K3 w - - 0 1', 'w', 'e2').includes('c3'), 'a pinned piece can be premoved');
+  // …but a pawn push into an occupied square is not a move even after the reply.
+  assert.deepEqual(dests('7k/8/8/3p4/3P4/8/8/7K w - - 0 1', 'w', 'd4'), [], 'a blocked pawn push is not offered');
+  // The king keeps the strict list, castling keeps working, and its own square is never "capturable".
+  assert.deepEqual(dests('4r2k/8/8/8/8/8/8/4K3 w - - 0 1', 'w', 'e1').sort(), ['d1', 'd2', 'f1', 'f2'], 'a king in check is offered its legal squares only');
+  assert.ok(dests('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1', 'w', 'e1').includes('g1'), 'castling is still offered');
+  const promotionDests = dests('r6k/1P6/8/8/8/8/8/7K w - - 0 1', 'w', 'b7');
+  assert.ok(promotionDests.includes('a8q') && promotionDests.includes('b8q'), 'a promotion premove carries its piece');
+  const recaptureOffers = dests(recaptureFen, 'w', 'd1');
+  assert.equal(new Set(recaptureOffers).size, recaptureOffers.length, 'premove destinations are unique');
+  assert.deepEqual(premoveDests(frozenBoard(recaptureFen, 'w'), 'd8', 'w'), [], 'the opponent’s pieces offer nothing');
+  // Queued, then fired: the queen takes back on d4 once black has taken there.
+  const recaptureLive = new Chess('3q3k/8/8/8/3N4/8/8/3Q3K b - - 0 1');
+  recaptureLive.move({ from: 'd8', to: 'd4' });
+  assert.equal(findPremoveMove(recaptureLive.moves({ verbose: true }), { from: 'd1', to: 'd4' })?.san, 'Qxd4+');
 
   // Breadth controls describe the search tree, not the game phase: anchors at plies 1 / 4 / 8 / 11.
   const curve = { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 90, breadthMidEarly: 80, breadthMidLate: 40, breadthLate: 20 };
@@ -193,7 +229,7 @@ async function main() {
   assert.equal(fetchedRated, 'blitz-rated\n\nbullet-rated');
   globalThis.fetch = originalFetch;
 
-  console.log('Feature tests passed: premove resolution, search-ply breadth curve, long-clock search budget, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
+  console.log('Feature tests passed: premove destinations (lenient queue, strict fire), search-ply breadth curve, long-clock search budget, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

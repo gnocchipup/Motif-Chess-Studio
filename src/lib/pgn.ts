@@ -200,9 +200,115 @@ export function samplePlayerPositions(games: ParsedGame[], target: SampleSelecto
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Lichess asks for one request at a time; this is the gap we leave between two of them. */
+export const LICHESS_GAP_MS = 1200;
+
+export type LichessQueue = {
+  /** Runs the task with no other Lichess request in flight, once the polite gap has elapsed. */
+  run<T>(task: () => Promise<T>): Promise<T>;
+  /** Push the next request back — a 429 means "wait a minute", and that applies to every caller. */
+  penalise(ms: number): void;
+};
+
+/**
+ * One Lichess request at a time, spaced out.
+ *
+ * The API documentation is explicit: "Only make one request at a time", and a 429 means waiting a minute.
+ * Every Lichess call in the app goes through this queue, so a mass run that fetches twenty players waits
+ * between them instead of hammering the endpoint — and a rate limit hit in one row slows the next one down
+ * too. The first call never waits.
+ */
+export function createLichessQueue(gapMs = LICHESS_GAP_MS): LichessQueue {
+  let lock: Promise<void> = Promise.resolve();
+  let cooldownUntil = 0;
+  return {
+    async run<T>(task: () => Promise<T>): Promise<T> {
+      const previous = lock;
+      let release!: () => void;
+      lock = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
+      try {
+        const wait = cooldownUntil - Date.now();
+        if (wait > 0) await sleep(wait);
+        return await task();
+      } finally {
+        // A penalty set while this request was in flight must survive the gap being re-armed here.
+        cooldownUntil = Math.max(cooldownUntil, Date.now() + gapMs);
+        release();
+      }
+    },
+    penalise(ms: number) {
+      cooldownUntil = Math.max(cooldownUntil, Date.now() + ms);
+    },
+  };
+}
+
+const lichessQueue = createLichessQueue();
+
+/** Lichess starts every game in a PGN export with an `[Event "…"]` tag, so those tags count games. */
+const EVENT_TAG = '[Event "';
+
+/**
+ * Reads a PGN body while it is still arriving.
+ *
+ * Lichess throttles the game stream to roughly 25 games a second (anonymous), so a big pull is a long, silent
+ * download. Counting games as they land turns that into progress without asking for anything extra — still the
+ * one request the API asks for, and the whole body is returned as before.
+ *
+ * The count is incremental (each chunk is scanned once, with the tag's tail carried over so a tag split across
+ * two chunks is still counted once): rescanning a 5 000-game body on every chunk would be quadratic, and the
+ * whole point here is a big download.
+ */
+async function readPgnStream(response: Response, onProgress?: (games: number) => void, signal?: AbortSignal): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    onProgress?.(text.split(EVENT_TAG).length - 1);
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let games = 0;
+  let carry = '';
+  let reported = 0;
+  let reportedAt = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value, { stream: true });
+      text += chunk;
+      const window = carry + chunk;
+      for (let at = window.indexOf(EVENT_TAG); at !== -1; at = window.indexOf(EVENT_TAG, at + EVENT_TAG.length)) games += 1;
+      carry = window.slice(-(EVENT_TAG.length - 1));
+      // Report at most every 2 KB: the UI does not need a counter tick per game.
+      if (onProgress && games !== reported && text.length - reportedAt >= 2048) {
+        reportedAt = text.length;
+        reported = games;
+        onProgress(games);
+      }
+    }
+    text += decoder.decode();
+  } catch (error) {
+    if (signal?.aborted) throw new Error('Fetch stopped.');
+    throw error;
+  } finally {
+    try { reader.releaseLock(); } catch { /* an aborted stream has already released it */ }
+  }
+  if (onProgress && games !== reported) onProgress(games);
+  return text;
+}
+
 export async function fetchLichessGames(
   username: string, rated: 'all' | 'rated' | 'casual', speeds: string[], limit: number,
-  options?: { retries?: number; onWait?: (attempt: number, waitMs: number) => void },
+  options?: {
+    retries?: number;
+    onWait?: (attempt: number, waitMs: number) => void;
+    /** Games received so far, while the stream is still arriving. */
+    onProgress?: (games: number) => void;
+    /** Stops the download (and its retries) — the mass builder's Stop button. */
+    signal?: AbortSignal;
+  },
 ): Promise<string> {
   if (!/^[a-zA-Z0-9_-]{2,30}$/.test(username.trim())) throw new Error('Enter a valid Lichess username.');
   if (!speeds.length) throw new Error('Pick at least one speed.');
@@ -213,37 +319,43 @@ export async function fetchLichessGames(
   if (rated !== 'all') params.set('rated', rated === 'rated' ? 'true' : 'false');
   if (speeds.length < 4) params.set('perfType', speeds.join(','));
   const url = `https://lichess.org/api/games/user/${encodeURIComponent(username.trim())}?${params}`;
-  const maxAttempts = Math.max(1, options?.retries ?? 6);
-  let response: Response | undefined;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      response = await fetch(url, { headers: { Accept: 'application/x-chess-pgn' } });
-    } catch {
-      throw new Error('Could not reach Lichess. Check your connection, or upload a PGN file instead.');
+  return lichessQueue.run(async () => {
+    const maxAttempts = Math.max(1, options?.retries ?? 6);
+    let response: Response | undefined;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (options?.signal?.aborted) throw new Error('Fetch stopped.');
+      try {
+        response = await fetch(url, { headers: { Accept: 'application/x-chess-pgn' }, signal: options?.signal });
+      } catch {
+        if (options?.signal?.aborted) throw new Error('Fetch stopped.');
+        throw new Error('Could not reach Lichess. Check your connection, or upload a PGN file instead.');
+      }
+      // Pause and retry on a rate limit (429) or a transient server error (503), so a big download — or a
+      // mass run's many fetches — can finish instead of failing. Honour Retry-After when Lichess sends one.
+      const transient = response.status === 429 || response.status === 503;
+      if (transient && attempt < maxAttempts) {
+        const retryAfter = Number(response.headers.get('Retry-After'));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(60_000, retryAfter * 1000)
+          : Math.min(30_000, 2000 * 2 ** (attempt - 1));
+        // A rate limit is about the whole app, not this one download: hold every later request too.
+        if (response.status === 429) lichessQueue.penalise(Math.max(waitMs, 60_000));
+        options?.onWait?.(attempt, waitMs);
+        await sleep(waitMs);
+        continue;
+      }
+      break;
     }
-    // Pause and retry on a rate limit (429) or a transient server error (503), so a big download — or a
-    // mass run's many fetches — can finish instead of failing. Honour Retry-After when Lichess sends one.
-    const transient = response.status === 429 || response.status === 503;
-    if (transient && attempt < maxAttempts) {
-      const retryAfter = Number(response.headers.get('Retry-After'));
-      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-        ? Math.min(60_000, retryAfter * 1000)
-        : Math.min(30_000, 2000 * 2 ** (attempt - 1));
-      options?.onWait?.(attempt, waitMs);
-      await sleep(waitMs);
-      continue;
+    if (!response) throw new Error('Could not reach Lichess. Check your connection, or upload a PGN file instead.');
+    if (!response.ok) {
+      if (response.status === 429) throw new Error('Lichess rate limit reached even after pausing and retrying. Wait a minute, lower the game count, or upload a PGN export from lichess.org.');
+      if (response.status === 404) throw new Error('Lichess returned 404 for its game-export endpoint. This is currently a known Lichess-side outage (lichess-org/api#667), not your username. Download games from lichess.org/@/<user>/download and upload the PGN instead.');
+      throw new Error(`Lichess could not return games (${response.status}). Check the username and filters.`);
     }
-    break;
-  }
-  if (!response) throw new Error('Could not reach Lichess. Check your connection, or upload a PGN file instead.');
-  if (!response.ok) {
-    if (response.status === 429) throw new Error('Lichess rate limit reached even after pausing and retrying. Wait a minute, lower the game count, or upload a PGN export from lichess.org.');
-    if (response.status === 404) throw new Error('Lichess returned 404 for its game-export endpoint. This is currently a known Lichess-side outage (lichess-org/api#667), not your username. Download games from lichess.org/@/<user>/download and upload the PGN instead.');
-    throw new Error(`Lichess could not return games (${response.status}). Check the username and filters.`);
-  }
-  const text = await response.text();
-  if (!text.trim()) throw new Error('No games matched those Lichess filters.');
-  return text;
+    const text = await readPgnStream(response, options?.onProgress, options?.signal);
+    if (!text.trim()) throw new Error('No games matched those Lichess filters.');
+    return text;
+  });
 }
 
 export async function fetchChessComGames(

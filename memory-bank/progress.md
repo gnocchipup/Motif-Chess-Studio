@@ -2,8 +2,18 @@
 
 ## Working (verified)
 
-- **Play:** setup/pause/resign, legal moves, drag + click, promotions, premoves, board flip,
-  collapsible setup, live move-time and advantage charts, PGN copy/download with `[%clk]`/`[%emt]`.
+- **Play:** setup/pause/resign, legal moves, drag + click (mouse **and finger**, premove included),
+  promotions, board flip, collapsible setup, live move-time and advantage charts, PGN
+  copy/download with `[%clk]`/`[%emt]`. **Premoves** queue leniently and fire strictly
+  (`premoveDests`: recaptures onto your own piece, pawn recaptures, pinned pieces; a blocked
+  push is still refused), a second premove replaces the first, and an impossible
+  click/drop withdraws it. Below 870 px a running game becomes the **phone game screen**:
+  no header, no match panel, two player lines with clocks, a horizontally-scrolling scoresheet pinned
+  to the newest move, Pause/Resign — everything returns when the game ends. Every move knocks
+  (synthesised, mutable from the board footer).
+- **Downloading games:** one streamed Lichess request per player with live progress
+  (`Fetching 250 games…`, Stop aborts), spaced ≥1.2 s apart across the whole app, `Retry-After`
+  honoured, and a 429 holding every later request for a minute.
 - **Bots:** PGN profiling (upload or Lichess/Chess.com fetch with rated/speed filters; sample one
   player, every player, the winners or the losers), 36 BinProp motif weights, 3-ply motif scoring,
   tuning sliders, crafted-puzzle check, save/duplicate/delete.

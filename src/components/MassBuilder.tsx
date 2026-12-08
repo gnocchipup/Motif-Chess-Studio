@@ -164,6 +164,8 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
   const [gamesLimit, setGamesLimit] = useState(120);
   const [saved, setSaved] = useState(0);
   const runRef = useRef(false);
+  /** The download in flight, so Stop aborts the stream instead of waiting for the last game. */
+  const abortRef = useRef<AbortController | null>(null);
 
   const setStatus = (id: string, kind: Status['kind'], text: string) => setStatuses((cur) => ({ ...cur, [id]: { kind, text } }));
   const patchDefault = (patch: Partial<Config>) => setDefaults((cur) => ({ ...cur, ...patch }));
@@ -200,9 +202,15 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
         const name = row.name.trim() || scrambleName(handle);
         try {
           setStatus(row.id, 'running', 'Fetching…');
+          // Lichess streams about 25 games a second, so a big pull reports its progress instead of freezing.
+          const abort = new AbortController();
+          abortRef.current = abort;
           const text = await fetchLichessGames(handle, cfg.rated, parseSpeeds(cfg.speeds), gamesLimit, {
+            signal: abort.signal,
+            onProgress: (games) => setStatus(row.id, 'running', `Fetching ${games} games…`),
             onWait: (attempt, waitMs) => setStatus(row.id, 'running', `Lichess rate limit — waiting ${Math.round(waitMs / 1000)}s (retry ${attempt})…`),
           });
+          abortRef.current = null;
           if (!runRef.current) throw new Error('Stopped.');
           const { games } = await parsePgnCollection(text);
           const selector: SampleSelector = cfg.sampleTarget ? { mode: 'player', name: handle } : { mode: 'all' };
@@ -248,10 +256,10 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
         }
       }
     } finally {
-      analyzer.dispose(); runRef.current = false; setRunning(false); onBusy?.(false);
+      analyzer.dispose(); runRef.current = false; abortRef.current = null; setRunning(false); onBusy?.(false);
     }
   }
-  function stop() { runRef.current = false; }
+  function stop() { runRef.current = false; abortRef.current?.abort(); }
 
   return (
     <div className="view-content" style={{ padding: 20, maxWidth: 1820, margin: '0 auto' }}>

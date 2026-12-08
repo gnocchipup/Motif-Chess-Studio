@@ -1,5 +1,104 @@
 # Active Context
 
+## Added (2026-12-09 — premoves queue leniently and fetch politely)
+
+Two changes the user asked for after a "sometimes it fires, sometimes it doesn't" report.
+
+- **Premoves are queued optimistically and fired strictly.** The old board built its premove destinations with
+  `premovePosition.moves({ square })` — the *legal* moves of the frozen position — so the one case that matters
+  most could never be queued: a recapture onto a square still holding your own piece (`…Qxd4`, `Qxd4`). The click
+  fell through to `clickSquare`'s owner branch and simply selected the piece instead. New pure
+  `premoveDests(frozen, from, color)` (`src/lib/premove.ts`) unions three sources, deduped by destination +
+  promotion: (1) the legal list — the only source for the **king**, and the only one that can produce castling
+  (the king has to be on the board); (2) the same piece on a board with **our king removed**, which drops the
+  "that would expose the king" refusals so a **pinned** piece can be premoved; (3) for every square holding our
+  own piece, a clone with an **enemy pawn put there** — an enemy piece, not an empty square, because a pawn
+  recaptures diagonally (`dxe5`) and an emptied square would never generate it. A pawn push into an occupied
+  square is still refused (it is not a move even after the reply). Firing is untouched: `findPremoveMove` on the
+  real board is the only authority, so leniency can cost a queued premove but never play an illegal move.
+  A first cut also offered the square our own **king** stood on (removing the king makes it empty) — filtered by
+  `ours` before collecting from the kingless board.
+- **A premove can be withdrawn.** `ChessBoard` gained `onCancelPremove`; App passes `clearPremove`. Two rules,
+  both Lichess-shaped: a **second** premove already replaced the first (`queuePremove` overwrites — now pinned by
+  a browser test), and an **impossible attempt** withdraws it — pick any piece and click a square it cannot reach
+  (a pick of another own piece is *not* an attempt, so a stray click never cancels), or release a drag off the
+  board. The mouse path needs `droppedRef` because `dragend` fires after a successful `drop` too; `attempt()`
+  now returns whether it did anything so the drag/finger/drop paths can tell "failed" from "played".
+  The drop message the user rejected was not added: an illegal premove is still dropped silently.
+- **Downloading from Lichess is one request, spaced.** `fetchLichessGames` was always a single streamed
+  `GET /api/games/user/{name}?max=N` (the Lichess spec has **no** page/cursor parameter, and it throttles the
+  stream to ~25 games/s anonymous), so batching into 25-game requests would have multiplied round trips for no
+  gain. What was missing was politeness *between* calls: `MassBuilder` fetched players back to back. New
+  `createLichessQueue({ gapMs })` + the module-level `lichessQueue` in `pgn.ts` serialise every Lichess call
+  (one in flight, ≥1.2 s apart, first call free) and `penalise()` holds later callers after a 429
+  (`max(waitMs, 60 s)`), per the API's "only make one request at a time" / "wait one minute".
+  `fetchLichessGames` also takes `onProgress(games)` and `signal`: `readPgnStream` reads `response.body` with a
+  `TextDecoder` and counts `[Event "` **incrementally** (each chunk scanned once with a 7-char carry, so a tag
+  split across chunks counts once) — rescanning a 5 000-game body on every chunk would be quadratic. Progress is
+  reported at most every 2 KB and once at the end; `!response.body` falls back to `.text()`. Abort rejects with
+  `Fetch stopped.` and never retries. The mass builder's **Stop** now aborts the stream (`abortRef`), and both
+  builders show `Downloading from Lichess — N games` (the v1 Fetch spinner compares `startsWith('Downloading')`
+  because the label now changes).
+- **Copy.** The v1 Lichess row gained "Lichess streams about 25 games a second, so 300 games takes roughly 12 s".
+
+Verified: `tsc` clean, `vite build` 3,892.85 kB. New `tests/pgn-fetch.ts` (stubbed `fetch`: chunked body
+reassembled with progress `[1, 2]`, abort → `Fetch stopped.`, queue serialisation + 60 ms spacing, `penalise`
+delay, 429 → rate-limit copy, and last — because it cools the shared queue — a `Retry-After: 1` retry that
+returns the games). `tests/features2.ts` gained eight `premoveDests` assertions (recapture, pawn recapture,
+pinned knight, blocked push refused, king strict, castling, promotions, uniqueness, opponent pieces, and
+queued→fired `Qxd4+`). `tests/premove.mjs` now proves all three flows (fires, supersede, withdraw) and — after
+`mobile-play.mjs` proved flaky — `mobile-play` waits for `YOUR MOVE` in `.live-state` before clicking, because
+with a lenient generator its "play any legal move" helper was racing the bot and queueing premoves. Full browser
+regression (drag, browser, defaults, postgame, tournament-human, study-session, chesscom) re-run green.
+
+## Added (2026-12-09 — the phone game screen, finger drag, and a move sound)
+
+Three Play-screen changes, two of them mobile-only.
+
+- **A phone game screen.** Below 870 px (`COMPACT_PLAY_QUERY` + `useMediaQuery`, the same breakpoint as the CSS
+  single-column stack) a running game now hides the page header and **the entire match panel** — setup, charts,
+  move list, history controls, PGN actions, analysis — and keeps exactly what answers "what is happening now":
+  the opponent's name/rating/clock (`PlayerLine` top), the board, the player's name/rating/clock, the board footer
+  (live state, mute, flip), a **horizontal scoresheet** and Pause / Resign. `mobileFocus` is
+  `view === 'play' && compactPlay && (gameState === 'playing' || gameState === 'paused')`, so a *finished* game
+  returns to the ordinary layout where the analysis and the next opponent live; setup is untouched.
+  `gameActions` was hoisted into one JSX value so the same buttons render in the panel (desktop) or under the strip
+  (phone) without duplicating the resign confirm.
+- **The scoresheet scrolls sideways.** `.mobile-move-strip` is `overflow-x: auto` with `flex: none` chips
+  (`1. e4 c5 …`), so only what fits is visible and the earlier moves leave to the left. The strip is pinned to the
+  newest move (`scrollLeft = scrollWidth`) and follows a reviewed ply with `scrollIntoView({ inline: 'nearest' })`;
+  tapping a chip is the same `setViewPly` the desktop move cell uses (tapping the newest returns to live). The chips
+  use a `.strip-move` class, **not** `.move-cell`, so every existing suite that counts `.move-cell` still measures
+  the desktop list. Two layout details matter: `.main-shell.focus-play-shell { min-height: auto }` (the shell used to
+  force `100vh`, which left the phone page permanently 60 px scrollable — the nav height) and a
+  `.main-shell.view-play.focus-play-shell .content` padding rule that has to beat the later `max-width: 650px`
+  blocks. With both, `scrollHeight === innerHeight` at 390×844, 360×800 and 870×900.
+- **Finger drag** (`ChessBoard.tsx`). The mouse keeps the native HTML5 drag; touch and pen go through pointer events,
+  because a browser never starts a native drag from a finger. `pointerdown` on a square records the drag in a ref
+  (never state — a `pointermove` must not re-render 64 squares) and captures the pointer, so the moves and the
+  release keep arriving after the finger leaves the board; a 5 px threshold separates a drag from a tap, and a tap is
+  deliberately **left to the synthesised click**, so tap-to-select/deselect is unchanged. The held piece is an
+  absolutely-positioned `.finger-piece` placed imperatively under the finger (`elementFromPoint` + `closest('[data-square]')`
+  picks the hovered square), the drag origin shows its legal destinations through `anchor = finger?.from ?? selected`,
+  and `attempt` now reads its moves from a new `movesFor(square)` (with `premovePosition` memoised once) so a
+  **premove can be dragged** exactly like it can be clicked. A completed drag swallows the click the browser then
+  fires on the origin square. `.chess-board.interactive .board-square { touch-action: none }` — only a board that
+  accepts moves takes the finger; a reviewed or idle position must still scroll the page.
+- **A move sound** (`src/lib/sound.ts`, new). Synthesised, not shipped: a band-passed noise burst (the wooden tock)
+  over a fast-decaying low sine (the board taking the weight), 55 ms for a move, darker/heavier for a capture
+  (also used for a promotion), two light knocks for castling. Fired from `commitMove`, which is the single funnel for
+  human, book, premove and bot moves, so every move is heard. `usePersistentState('play.moveSound', true)` +
+  a `moveSoundRef` (commitMove runs from stale closures) and a speaker toggle in the board footer.
+  `unlockMoveSound()` is called from `startGame` because iOS will not start an `AudioContext` outside a gesture —
+  without it a bot that moves first (the player has black) is silent until the first tap.
+
+Verified: `tsc` clean, `vite build` 3,890.17 kB, the new `tests/mobile-play.mjs` (16 bots seeded, 360×800, CDP
+`Input.dispatchTouchEvent` drag e2→e4, header/panel/charts absent, both lines/ratings/clocks present, strip pinned
+right and overflowed at 8 plies, no page errors), plus `tests/drag.mjs`, `tests/premove.mjs`, `tests/browser.mjs`
+all green against `vite preview`. `tests/layout.mjs` still stops on the **pre-existing** Storage-overflow assertion
+(1013 > 900 on this machine) — the scratch `test-artifacts/focus-layout.mjs` covers what it would then check:
+desktop in play keeps the panel and has no strip/overflow, and 390/360/870 px focus mode has no horizontal overflow.
+
 ## Added (2026-12-07 — the first-run library is data, not code)
 
 A brand-new browser used to start with three hard-coded personalities (`starterBots`: rating 1500, 0 games, no book

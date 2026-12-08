@@ -5,7 +5,7 @@ import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   CircleHelp, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
   Info, Layers, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
-  FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, X, Zap,
+  FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import BuilderV2 from './components/BuilderV2';
 import MassBuilder from './components/MassBuilder';
@@ -18,6 +18,7 @@ import { Header, SectionHeading, StageEditor } from './components/ui';
 import StudyLab, { type PracticeOptions } from './components/StudyLab';
 import TournamentView from './components/TournamentView';
 import { usePersistentState } from './hooks/usePersistentState';
+import { useMediaQuery } from './hooks/useMediaQuery';
 import { useStudyRunner, useTournamentRunner } from './hooks/useRunners';
 import { DEFAULT_RATING, eloUpdate } from './lib/arena';
 import { BrowserEngine, setEngineBuildPreference, type EngineBuild } from './lib/engine';
@@ -33,6 +34,7 @@ import { type BackupHandle, clearBackupHandle, defaultWorkspaceFromJson, exportW
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
 import { findPremoveMove, type Premove } from './lib/premove';
+import { playMoveSound, unlockMoveSound } from './lib/sound';
 import type { PendingHumanGame } from './hooks/useRunners';
 import { botUsername, rateFullGame, validUsername } from './lib/identity';
 import { buildSfFitSamples, fitSfSliders } from './lib/sfFit';
@@ -69,6 +71,12 @@ const SAMPLE_MODE_SUBJECT: Record<SampleMode, string> = {
 
 type Notice = { message: string; error?: boolean };
 type PickerWindow = Window & { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> };
+
+/**
+ * Where the play screen stops being a two-column desk and becomes a phone. It matches the `max-width: 870px`
+ * single-column breakpoint in `index.css`, so the JS layout switch and the CSS stack switch at the same width.
+ */
+const COMPACT_PLAY_QUERY = '(max-width: 870px)';
 
 const NAV: { id: View; label: string; icon: typeof Swords; /** In the list but not shown in the sidebar (still routable, e.g. a v1 bot opened from the library). */ hidden?: boolean }[] = [
   { id: 'play', label: 'Play a game', icon: Swords },
@@ -220,6 +228,8 @@ function PlayerLine({ name, subtitle, clock, active, human, low, rating }: { nam
 
 export default function App() {
   const [view, setView] = useState<View>('play');
+  /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
+  const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
   const [bots, setBots] = useState<BotProfile[]>([]);
   const [books, setBooks] = useState<BookRecord[]>([]);
   const [selectedBotId, setSelectedBotId] = useState('');
@@ -306,6 +316,7 @@ export default function App() {
   const botsRef = useRef<BotProfile[]>([]);
   const lineRef = useRef<{ moves: PgnMove[] } | null>(null);
   const moveListRef = useRef<HTMLDivElement | null>(null);
+  const mobileMoveStripRef = useRef<HTMLDivElement | null>(null);
   const [lineNote, setLineNote] = useState('');
   const [startFen, setStartFen] = useState<string | undefined>(undefined);
   const [user, setUser] = useState<UserProfile>(DEFAULT_USER);
@@ -333,6 +344,15 @@ export default function App() {
   const gameKindRef = useRef<'full' | 'exercise' | 'tournament'>('full');
   const [recentOpponents, setRecentOpponents] = usePersistentState<string[]>('play.recentOpponents', []);
   const recentOpponentsRef = useRef<string[]>([]);
+  /** A piece on the board, on every screen size; the footer's speaker toggle is the only way to silence it. */
+  const [moveSound, setMoveSound] = usePersistentState('play.moveSound', true);
+  const moveSoundRef = useRef(true);
+  /**
+   * The phone game screen. Once a game is running there is nothing to set up and nothing to read afterwards, so
+   * only the two player lines (name, rating, clock), the board and a horizontal scoresheet are kept. Finished
+   * games — where the next opponent, the charts and the SF19 report matter — return to the ordinary layout.
+   */
+  const mobileFocus = view === 'play' && compactPlay && (gameState === 'playing' || gameState === 'paused');
   const [setupCollapsed, setSetupCollapsed] = useState(false);
   const [gameAnalysis, setGameAnalysis] = useState<GameAnalysisReport | null>(null);
   const [pgnCopied, setPgnCopied] = useState(false);
@@ -342,10 +362,14 @@ export default function App() {
   userRef.current = user;
   recentOpponentsRef.current = recentOpponents;
   studyRecentRef.current = studyRecent;
+  moveSoundRef.current = moveSound;
 
   useEffect(() => () => { analyzerRef.current?.dispose(); }, []);
 
   useEffect(() => { window.scrollTo(0, 0); }, [view]);
+
+  // The setup panel was scrolled to when Start was pressed; with it gone the page must not stay half-scrolled.
+  useEffect(() => { if (mobileFocus) window.scrollTo({ top: 0 }); }, [mobileFocus]);
 
   useEffect(() => {
     const list = moveListRef.current;
@@ -356,6 +380,18 @@ export default function App() {
       list.querySelector('.move-cell.selected')?.scrollIntoView({ block: 'nearest' });
     }
   }, [moveRecords.length, viewPly]);
+
+  // The phone strip holds only what fits: the newest move is pinned to the right edge and the earlier
+  // moves scroll out to the left, exactly like a scoresheet sliding under the board.
+  useEffect(() => {
+    const strip = mobileMoveStripRef.current;
+    if (!strip) return;
+    if (viewPly === null) {
+      strip.scrollLeft = strip.scrollWidth;
+    } else {
+      strip.querySelector('.strip-move.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [moveRecords.length, viewPly, compactPlay]);
 
   useEffect(() => {
     if (view !== 'play' || !moveRecords.length) return;
@@ -663,6 +699,10 @@ export default function App() {
     };
     recordsRef.current = [...recordsRef.current, record];
     setMoveRecords(recordsRef.current); setGamePly(recordsRef.current.length);
+    // Every move is heard — human, book and bot alike — because they all land here.
+    if (moveSoundRef.current) {
+      playMoveSound(candidate.captured || candidate.promotion ? 'capture' : candidate.isKingsideCastle() || candidate.isQueensideCastle() ? 'castle' : 'move');
+    }
     lastTickRef.current = Date.now(); turnStartedRef.current = lastTickRef.current;
     if (lineRef.current) {
       const index = recordsRef.current.length - 1;
@@ -910,6 +950,8 @@ export default function App() {
     previousPressureRef.current = { tension: 0, king: 0 };
     lastTickRef.current = Date.now(); turnStartedRef.current = lastTickRef.current;
     setResultText('Game in progress.'); setThinking(''); setState('playing');
+    // A gesture unlocks audio for the whole session: a bot that moves first is heard, not just the player.
+    unlockMoveSound();
     if (options?.randomMatch) {
       showNotice(`Random match: You (${color === 'w' ? 'White' : 'Black'}) vs ${botUsername(bot)} (${Math.round(bot.rating)}) · rated.`);
     } else {
@@ -1116,7 +1158,9 @@ export default function App() {
     if (!lichessSpeeds.length) return showNotice('Pick at least one speed.', true);
     setBuilderBusy('Downloading games from Lichess');
     try {
-      const text = await fetchLichessGames(lichessUsername, lichessRated, lichessSpeeds, lichessLimit);
+      const text = await fetchLichessGames(lichessUsername, lichessRated, lichessSpeeds, lichessLimit, {
+        onProgress: (games) => setBuilderBusy(`Downloading from Lichess — ${games} games`),
+      });
       setRawPgn(text); setParsedGames(null);
       setSourceLabel(`Lichess / ${lichessUsername.trim()}`);
       setTargetPlayer(lichessUsername.trim());
@@ -1431,6 +1475,12 @@ export default function App() {
   const turn = viewedPosition.turn();
   const isHistorical = viewPly !== null;
   const activeControl = gameState === 'setup' ? timeControl : activeControlRef.current;
+  const gameActions = (gameState === 'playing' || gameState === 'paused') ? (
+    <div className="game-actions">
+      <button type="button" onClick={togglePause}>{gameState === 'paused' ? <Play size={14} /> : <Pause size={14} />}{gameState === 'paused' ? 'Resume clocks' : 'Pause clocks'}</button>
+      <button type="button" onClick={() => { if (window.confirm('Resign this game?')) finishGame(humanColor === 'w' ? '0-1' : '1-0', 'You resigned.', 'Resignation'); }}><Flag size={13} /> Resign</button>
+    </div>
+  ) : null;
   // The mass builder and mass editor are opened from the Bot library now (no keyboard shortcut).
 
   const bookName = books.find((book) => book.id === draft?.bookId)?.name;
@@ -1472,12 +1522,12 @@ export default function App() {
         </div>
       </aside>
 
-      <div className={`main-shell view-${view}`}>
+      <div className={`main-shell view-${view} ${mobileFocus ? 'focus-play-shell' : ''}`}>
         <main className="content">
           <AnimatePresence mode="wait">
             {view === 'play' && (
-              <motion.div key="play" className="view-content play-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="01 / THE BOARD" title={<>A game with <em>character.</em></>} description="Play a personality, not just an engine. Every move has a point of view." action={<button className="header-link" type="button" onClick={() => setView('builder')}>Make your own bot <ArrowRight size={16} /></button>} />
+              <motion.div key="play" className={`view-content play-view ${mobileFocus ? 'focus-play' : ''}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+                {!mobileFocus && <Header eyebrow="01 / THE BOARD" title={<>A game with <em>character.</em></>} description="Play a personality, not just an engine. Every move has a point of view." action={<button className="header-link" type="button" onClick={() => setView('builder')}>Make your own bot <ArrowRight size={16} /></button>} />}
                 <div className="play-grid">
                   <section className="board-area" aria-label="Live chess game">
                     <PlayerLine
@@ -1490,7 +1540,7 @@ export default function App() {
                       low={viewedClocks[topColor] < 30000}
                     />
                     <motion.div className="board-motion" initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.48, ease: 'easeOut' }}>
-                      <ChessBoard position={viewedPosition} humanColor={humanColor} orientation={orientation} canMove={gameState === 'playing' && !isHistorical && turn === humanColor} lastMove={lastMove} premove={premove} allowPremove={gameState === 'playing' && !isHistorical && turn !== humanColor} onPremove={queuePremove} onMove={(from, to, promotion) => commitMove(from, to, promotion, 'human')} />
+                      <ChessBoard position={viewedPosition} humanColor={humanColor} orientation={orientation} canMove={gameState === 'playing' && !isHistorical && turn === humanColor} lastMove={lastMove} premove={premove} allowPremove={gameState === 'playing' && !isHistorical && turn !== humanColor} onPremove={queuePremove} onCancelPremove={clearPremove} onMove={(from, to, promotion) => commitMove(from, to, promotion, 'human')} />
                     </motion.div>
                     <PlayerLine
                       name={topIsHuman ? (opponent ? botUsername(opponent) : 'Choose an opponent') : user.username}
@@ -1505,10 +1555,35 @@ export default function App() {
                     <div className="board-footer">
                       <div className="live-state"><span className={`live-dot ${gameState === 'playing' ? 'on' : ''}`} />{isHistorical ? `VIEWING PLY ${currentPly} OF ${playedPly}` : gameState === 'finished' ? resultText : gameState === 'paused' ? 'CLOCKS PAUSED' : gameState === 'setup' ? 'READY TO PLAY' : thinking || (turn === humanColor ? 'YOUR MOVE' : 'OPPONENT TO MOVE')}</div>
                       {isHistorical && <button type="button" className="return-live" onClick={() => setViewPly(null)}>Return to live <ArrowRight size={14} /></button>}
+                      <button type="button" className="board-tool" onClick={() => setMoveSound((current) => !current)} title={moveSound ? 'Move sound on' : 'Move sound muted'} aria-label={moveSound ? 'Mute move sound' : 'Unmute move sound'} aria-pressed={moveSound}>{moveSound ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
                       <button type="button" className="board-tool" onClick={() => setOrientation((current) => current === 'w' ? 'b' : 'w')} title="Flip board"><RotateCcw size={14} /> Flip board</button>
                     </div>
+                    {mobileFocus && (
+                      <div className="mobile-play-bar">
+                        <div className="mobile-move-strip" ref={mobileMoveStripRef} aria-label="Move history">
+                          {!moveRecords.length ? <span className="mobile-move-empty">Your moves appear here.</span> : moveRecords.map((record, index) => {
+                            const ply = index + 1;
+                            return (
+                              <button
+                                key={ply}
+                                type="button"
+                                className={`strip-move ${currentPly === ply ? 'selected' : ''}`}
+                                onClick={() => setViewPly(ply === moveRecords.length ? null : ply)}
+                                title={`Clock ${formatClock(record.clockMs)} / spent ${(record.usedMs / 1000).toFixed(1)}s`}
+                                aria-label={`Move ${Math.floor(index / 2) + 1} ${index % 2 === 0 ? 'white' : 'black'} ${record.san}${currentPly === ply ? ', viewing' : ''}`}
+                              >
+                                {index % 2 === 0 && <span className="strip-number">{index / 2 + 1}.</span>}
+                                <strong>{record.san}</strong>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {gameActions}
+                      </div>
+                    )}
                   </section>
 
+                  {!mobileFocus && (
                   <aside className="match-panel">
                     <div className="match-panel-top">
                       <div className="match-panel-title-wrap">
@@ -1584,12 +1659,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {(gameState === 'playing' || gameState === 'paused') && (
-                      <div className="game-actions">
-                        <button type="button" onClick={togglePause}>{gameState === 'paused' ? <Play size={14} /> : <Pause size={14} />}{gameState === 'paused' ? 'Resume clocks' : 'Pause clocks'}</button>
-                        <button type="button" onClick={() => { if (window.confirm('Resign this game?')) finishGame(humanColor === 'w' ? '0-1' : '1-0', 'You resigned.', 'Resignation'); }}><Flag size={13} /> Resign</button>
-                      </div>
-                    )}
+                    {gameActions}
 
                     {gameState === 'finished' && setupCollapsed && (
                       gameKind === 'tournament' ? (
@@ -1764,6 +1834,7 @@ export default function App() {
                       </div>
                     </div>
                   </aside>
+                  )}
                 </div>
               </motion.div>
             )}
@@ -1885,6 +1956,7 @@ export default function App() {
                         <button type="button" role="tab" aria-selected={gamesSource === 'chesscom'} className={gamesSource === 'chesscom' ? 'active' : ''} onClick={() => setGamesSource('chesscom')}>Chess.com</button>
                       </div>
                       {gamesSource === 'lichess' ? (
+                        <>
                         <div className="lichess-row">
                           <label className="form-field lichess-name"><span>LICHESS USERNAME</span><input value={lichessUsername} onChange={(event) => setLichessUsername(event.target.value)} placeholder="username" /></label>
                           <label className="form-field"><span>GAMES</span><input type="number" min="1" max="300" value={lichessLimit} onChange={(event) => setLichessLimit(Number(event.target.value))} /></label>
@@ -1895,8 +1967,10 @@ export default function App() {
                             {speed.charAt(0).toUpperCase() + speed.slice(1)}
                           </label>
                         ))}</div></div>
-                          <button type="button" className="small-action" onClick={downloadLichess} disabled={!!builderBusy}>{builderBusy === 'Downloading games from Lichess' ? <LoaderCircle className="spin" size={16} /> : <ArrowDownToLine size={17} />}<span>Fetch</span></button>
+                          <button type="button" className="small-action" onClick={downloadLichess} disabled={!!builderBusy}>{builderBusy.startsWith('Downloading') ? <LoaderCircle className="spin" size={16} /> : <ArrowDownToLine size={17} />}<span>Fetch</span></button>
                         </div>
+                        <p className="field-caption">Lichess streams about 25 games a second, so 300 games takes roughly 12 s — the count climbs while you wait.</p>
+                        </>
                       ) : (
                         <div className="lichess-row chesscom-row">
                           <label className="form-field lichess-name"><span>CHESS.COM USERNAME</span><input value={chesscomUsername} onChange={(event) => setChesscomUsername(event.target.value)} placeholder="chess.com username" /></label>
@@ -1909,7 +1983,7 @@ export default function App() {
                             {speed.charAt(0).toUpperCase() + speed.slice(1)}
                           </label>
                         ))}</div></div>
-                          <button type="button" className="small-action" onClick={downloadChessCom} disabled={!!builderBusy}>{builderBusy === 'Downloading games from Chess.com' ? <LoaderCircle className="spin" size={16} /> : <ArrowDownToLine size={17} />}<span>Fetch</span></button>
+                          <button type="button" className="small-action" onClick={downloadChessCom} disabled={!!builderBusy}>{builderBusy.startsWith('Downloading') ? <LoaderCircle className="spin" size={16} /> : <ArrowDownToLine size={17} />}<span>Fetch</span></button>
                         </div>
                       )}
                       <div className="analyze-row sample-row">
