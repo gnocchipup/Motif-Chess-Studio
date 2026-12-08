@@ -1,5 +1,55 @@
 # Active Context
 
+## Added (2026-12-09 — a blunder says *why*: **M** missed a win, **L** gave material away)
+
+A `??` was a bare label. Now every blunder carries the bot builder's own two readings, so the review and the bot
+explain a mistake with the same vocabulary.
+
+- **One rule, one place.** New `src/lib/blunderNote.ts` → `blunderNote({ beforeFen, color, bestPv, bestWhiteMate,
+  playedUci, replyPv, afterWhiteMate, debtCp })` returns `{ tags, missedWin?, materialLoss?, text }` or `null`.
+  **M** is the win-conversion tier (`winTargetOf`): the best line's `gain >= WIN_THRESHOLD` with `gainPly !== null`
+  (a whole pawn still there at the end of a line that answered back) measured against `base = root + debt`, **or** a
+  mate in `n ≤ 6` (`2n − 1 ≤ 12`). **L** is the material gate (`materialError` minus its win% floor — the move is
+  already a blunder): the played line's `deficit > 0` banded by the ply where it first falls below `base`, **or** a
+  forced mate against the mover. Same 4 / 8 / 12 bands as the sliders, so `L ends 5.00 down by ply 2` reads like the
+  inspector.
+- **No extra engine pass.** `evaluateFen` already parsed a PV and threw it away; it is now kept on
+  `PositionEval.pv` (optional, so hand-built fixtures still typecheck, and only ever assigned from a *non-empty*
+  parsed PV so a deeper score line can never blank it), and the played move's own line is reconstructed as
+  `[playedUci, ...after.pv]` — the exact shape a MultiPV candidate has for the gate. The debt is the opponent's last
+  capture, read from the `chess.js` replay `analyzeGame` already runs (`captures[]` + `captureValue`), because
+  `MoveRecord` does not carry `captured`.
+- **Silence is not a verdict.** A `short`/empty walk, a FEN chess.js cannot parse (`safeProfile`), or a positional
+  blunder with no material or mate inside 12 plies all give `null` — the move keeps its plain `??`. `M` is also
+  suppressed when the played line reaches the same win (same material held, or a mate no slower), so "missed" means
+  it was genuinely left on the table.
+- **Where it shows:** `MoveAnalysis.blunder` → the move list (`g4 ?? L`), the ply inspector (`L` pill +
+  `mated in 1`), `SideSummary.missedWins` / `materialLosses` (`1?? 1L`), the chart dot tooltip, and the PGN comment
+  (`2. g4 {[%eval #-1] [%clk …] [%emt …] L mated in 1}`). CSS: `.ply-insp-tag`, `.ply-insp-note`, `.move-tag`,
+  `.err-counts i.miss/loss`.
+- **A dead branch was removed on purpose.** An `afterMatedSide` reading ("the after position is terminal with the
+  mover to move") can never happen for a blunder — the opponent is always to move after your move — and the live
+  `g4??` reading proved the mate comes from the *score* (`-#1`). It was deleted rather than kept "just in case", and
+  the test that fabricated that impossible `PositionEval` was rewritten to the real Fool's Mate score.
+- **Tests.** `tests/matchmaking-analysis.ts` grew six cases whose PVs are replayed through chess.js first, so no
+  fixture can describe an illegal line: `M` on a won rook (`missed +5.00 by ply 1`), `L` under a `…Nxc3` debt (and
+  the same line reading *level* with `debtCp 0`), `L` by mate on Fool's Mate, `L` from a `#-1` score, both tags at
+  once (`M missed +5.00 by ply 1 · L ends 5.00 down by ply 2`), and two silences (the win the player took; an empty
+  PV). One extra assertion pins that the whole PV survives `parseUciInfoScore`, the only source of `PositionEval.pv`.
+  `test-artifacts/blunder-tags-check.mjs` (gitignored, Playwright) retries the Fool's Mate game until the bot's reply
+  actually makes `2.g4` a `??` (…e5/…e6 mate, …c5 is only a `?` — a game with no blunder proves nothing), then reads
+  the tag out of the move list, the inspector and the clipboard PGN. Verified live: `f3 ? -0.76 | e6 -0.43 |
+  g4 ?? L -#1`, inspector `2. g4?? BLUNDER L -#1 -46.1% mated in 1 Best: e4`, side card `0?! 1? 1?? 1L`, PGN
+  `2. g4 {… L mated in 1}`.
+- `tsc` clean, `vite build` 3 899.30 kB, `matchmaking-analysis` / `modelv2` pass, `postgame-browser.mjs` passes (the
+  zero-scroll fit at 1440×900 and 1366×768 survives the extra pills).
+- **Known gap:** the live browser run only exercised the *mate* branch. The material-walk branch (and therefore the
+  real-engine `PositionEval.pv` feed) is covered by the unit fixtures and the parse assertion, not end-to-end — the
+  bot's replies decide whether a deliberately hung piece is a `??`, so a deterministic browser fixture still needs a
+  position where the refutation is forced. Same shared limit as the gate: material that only comes due after ply 12
+  is invisible, and a position whose d20 output is only `upperbound`/`lowerbound` yields no PV, hence no tag.
+
+
 ## Added (2026-12-09 — ending a tournament finishes the games in play)
 
 `Stop` was the only way out of a run, and it *abandoned* the games in flight: `playGame` returns `null` at the next

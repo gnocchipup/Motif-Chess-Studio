@@ -104,7 +104,10 @@
   and guards repetition three ways, so a won endgame converts instead of shuffling.
 - **Books:** Polyglot `.bin` read/write, per-bot attachment, folder import, downloads.
 - **Analysis:** Stockfish 19 depth-20 post-game report (ACPL, Lichess accuracy, `?!`/`?`/`??`),
-  annotated PGN export, clickable eval/time charts.
+  annotated PGN export, clickable eval/time charts. Every `??` also carries the bot builder's own
+  reading of *why*: **M** missed a material win or mate inside 12 plies, **L** the move's own line ends
+  down material or gets mated (`src/lib/blunderNote.ts`, the win-conversion and material-gate rules
+  reused) — shown in the move list, the ply inspector, the side totals and the PGN comment.
 - **Study Lab:** PGN/FEN sessions, practice vs a random bot, Stockfish 19 vs bots sample games with
   simulated clocks, session export.
 - **Tournaments:** round robin, double, gauntlet, arena; human entry with a separate live clock;

@@ -23,6 +23,7 @@ import { useStudyRunner, useTournamentRunner } from './hooks/useRunners';
 import { DEFAULT_RATING, eloUpdate } from './lib/arena';
 import { BrowserEngine, setEngineBuildPreference, type EngineBuild } from './lib/engine';
 import { ANALYSIS_DEPTH, buildAnnotatedPgn, PostGameAnalyzer, type GameAnalysisReport } from './lib/gameAnalysis';
+import { tagLabel } from './lib/blunderNote';
 import { decideBotMove, isV2Bot } from './lib/bot';
 import { V2_MIN_BUDGET_MS } from './lib/modelV2/play';
 import { runCalibration } from './lib/calibrate';
@@ -1746,6 +1747,8 @@ export default function App() {
                                           <i className="inacc">{stats.inaccuracies}?!</i>
                                           <i className="mist">{stats.mistakes}?</i>
                                           <i className="blund">{stats.blunders}??</i>
+                                          {stats.missedWins > 0 && <i className="miss">{stats.missedWins}M</i>}
+                                          {stats.materialLosses > 0 && <i className="loss">{stats.materialLosses}L</i>}
                                         </span>
                                       </div>
                                     </div>
@@ -1765,12 +1768,21 @@ export default function App() {
                               const mv = currentPly >= 1 ? gameAnalysis.moves[currentPly - 1] : undefined;
                               if (!mv) return null;
                               const moveNum = `${Math.ceil(currentPly / 2)}${currentPly % 2 === 1 ? '.' : '...'}`;
+                              // The M/L reading the blunder note carries: why this `??` was a `??`. The pills are the
+                              // tag, the note after the drop is the measurement behind it.
+                              const note = mv.blunder;
                               return (
                                 <div className={`ply-inspector ${mv.classification}`}>
                                   <span className="ply-insp-move">{moveNum} {mv.playedSan}{mv.glyph}</span>
                                   <span className={`ply-insp-badge ${mv.classification}`}>{mv.classification}</span>
+                                  {note?.tags.map((tag) => (
+                                    <span key={tag} className={`ply-insp-tag ${tag === 'L' ? 'loss' : 'miss'}`} title={note.text}>{tag}</span>
+                                  ))}
                                   <span className="ply-insp-eval">{mv.evalAfterLabel}</span>
                                   {mv.winDrop >= 1 && <span className="ply-insp-drop">-{mv.winDrop.toFixed(1)}%</span>}
+                                  {note && (
+                                    <span className="ply-insp-note">{note.tags.map((tag) => tagLabel(note, tag)).join(' · ')}</span>
+                                  )}
                                   {mv.bestSan && mv.bestSan !== mv.playedSan && mv.classification !== 'best' && (
                                     <span className="ply-insp-best">Best: <strong>{mv.bestSan}</strong></span>
                                   )}
@@ -1814,6 +1826,13 @@ export default function App() {
                                   <span className="move-san-wrap">
                                     <strong>{record.san}</strong>
                                     {mv?.glyph && <em className={`move-glyph ${mv.classification}`}>{mv.glyph}</em>}
+                                    {mv && mv.blunder && mv.blunder.tags.map((tag) => (
+                                      <em
+                                        key={tag}
+                                        className={`move-tag ${tag === 'L' ? 'loss' : 'miss'}`}
+                                        title={mv.blunder!.text}
+                                      >{tag}</em>
+                                    ))}
                                   </span>
                                   <small>{mv ? mv.evalAfterLabel : formatClock(record.clockMs)}</small>
                                 </button>

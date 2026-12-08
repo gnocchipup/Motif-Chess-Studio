@@ -825,6 +825,9 @@ a { color: inherit; text-decoration: none; }
 .err-counts i.inacc { color: #6ec1d6; }
 .err-counts i.mist { color: #e6b455; }
 .err-counts i.blund { color: #e26d5c; }
+/* The blunder's M / L tags: a win left on the board, and material given away. */
+.err-counts i.miss { color: #e8c995; }
+.err-counts i.loss { color: #f0a08f; }
 
 .analysis-stopped-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; color: #95a794; font-size: 9.5px; }
 .ply-inspector { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid #28382c; font-size: 10px; font-variant-numeric: tabular-nums; }
@@ -838,6 +841,10 @@ a { color: inherit; text-decoration: none; }
 .ply-insp-drop { color: #aebcaa; }
 .ply-insp-best { margin-left: auto; color: #9db09c; }
 .ply-insp-best strong { color: #e5ecde; }
+/* M = a win the move missed, L = material the move gave away (see `blunderNote.ts`). */
+.ply-insp-tag { padding: 0 4px; border: 1px solid #6b5a35; color: #e8c995; font-size: 8.5px; font-weight: 800; letter-spacing: .06em; }
+.ply-insp-tag.loss { border-color: #9b483c; color: #f08474; }
+.ply-insp-note { color: #b7c6b4; font-size: 9.5px; }
 
 .game-charts { margin-top: 8px; border: 1px solid #324336; background: #152119; }
 .chart-tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-bottom: 1px solid #29392d; }
@@ -857,6 +864,8 @@ a { color: inherit; text-decoration: none; }
 .move-glyph.inaccuracy { color: #6ec1d6; }
 .move-glyph.mistake { color: #e6b455; }
 .move-glyph.blunder { color: #e26d5c; }
+.move-tag { color: #e8c995; font-size: 8.5px; font-style: normal; font-weight: 800; }
+.move-tag.loss { color: #f0a08f; }
 .pgn-actions { display: inline-flex; align-items: center; gap: 11px; flex: none; }
 
 @media (max-width: 650px) {

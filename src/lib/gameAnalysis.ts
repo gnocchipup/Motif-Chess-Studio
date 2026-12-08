@@ -1,4 +1,6 @@
 import { Chess, type Color } from 'chess.js';
+import { blunderNote, type BlunderNote } from './blunderNote';
+import { captureValue } from './modelV2/material';
 import { emptyDepthHistory, extractShallow, recordDepth, type DepthHistory } from './modelV2/trajectory';
 import { clockTag } from './pgn';
 import type { MoveRecord } from './types';
@@ -24,6 +26,12 @@ export type PositionEval = {
   bestUci: string;
   bestSan: string;
   evalLabel: string;
+  /**
+   * The engine's own line at the reported depth, up to 20 plies. The blunder note's material walk is the only
+   * reader (`blunderNote.ts`), and it costs nothing: the PV arrives on the `info` line that already carries the
+   * score. Absent when the search only produced bound lines or the position is terminal.
+   */
+  pv?: string[];
 };
 
 export type MoveAnalysis = {
@@ -45,6 +53,12 @@ export type MoveAnalysis = {
   accuracy: number;
   classification: MoveClassification;
   glyph: '' | '?!' | '?' | '??';
+  /**
+   * Why a blunder was a blunder, in the bot builder's own terms: **M** it missed a win the engine could see,
+   * **L** it gave material away (`blunderNote.ts`). Absent for every other classification, and absent when
+   * neither reading applies — a purely positional error stays unlabelled rather than guessed at.
+   */
+  blunder?: BlunderNote;
 };
 
 export type SideSummary = {
@@ -53,6 +67,10 @@ export type SideSummary = {
   inaccuracies: number;
   mistakes: number;
   blunders: number;
+  /** Blunders tagged `M`: the move missed a material win or a mate inside the 12-ply horizon. */
+  missedWins: number;
+  /** Blunders tagged `L`: the move's own line ends down material, or gets mated, inside that horizon. */
+  materialLosses: number;
   movesAnalyzed: number;
 };
 
@@ -147,12 +165,17 @@ export function moverScoreOf(
 
 /**
  * Builds a single `MoveAnalysis` comparing `before` (position prior to the move) and `after`.
+ *
+ * `options.materialDebt` is what the opponent's previous move captured (`captureValue`): the root parity already
+ * excludes it, so without it a move that declines to win the piece back would read as level. The same debt is what
+ * `play.ts` passes to the bot's gate, which is why the review and the bot agree on a failed recapture.
  */
 export function evaluatePlayedMove(
   ply: number,
   record: MoveRecord,
   before: PositionEval,
   after: PositionEval,
+  options: { materialDebt?: number } = {},
 ): MoveAnalysis {
   const playedUci = `${record.from}${record.to}${record.promotion || ''}`;
   const isEngineBest = Boolean(before.bestUci) && playedUci === before.bestUci;
@@ -171,6 +194,20 @@ export function evaluatePlayedMove(
 
   const classification = classifyWinDrop(winDrop, isEngineBest);
   const accuracy = moveAccuracyPercent(winDrop);
+  // Only a blunder gets an explanation, and only from lines the engine actually handed us: M/L reuse the bot
+  // builder's own win-conversion and material readings, so the review and the bot cannot drift apart.
+  const blunder = classification === 'blunder'
+    ? blunderNote({
+      beforeFen: before.fen,
+      color: record.color,
+      bestPv: before.pv ?? [],
+      bestWhiteMate: before.whiteMate,
+      playedUci,
+      replyPv: after.pv ?? [],
+      afterWhiteMate: after.whiteMate,
+      ...(options.materialDebt ? { debtCp: options.materialDebt } : {}),
+    }) ?? undefined
+    : undefined;
 
   return {
     ply,
@@ -191,6 +228,7 @@ export function evaluatePlayedMove(
     accuracy,
     classification,
     glyph: classificationGlyph(classification),
+    ...(blunder ? { blunder } : {}),
   };
 }
 
@@ -212,13 +250,16 @@ export function computeSideSummary(
 ): SideSummary {
   const sideMoves = moves.filter((m) => m.color === side);
   if (!sideMoves.length) {
-    return { acpl: 0, accuracy: 0, inaccuracies: 0, mistakes: 0, blunders: 0, movesAnalyzed: 0 };
+    return { acpl: 0, accuracy: 0, inaccuracies: 0, mistakes: 0, blunders: 0, missedWins: 0, materialLosses: 0, movesAnalyzed: 0 };
   }
 
   const acpl = Math.round(sideMoves.reduce((sum, m) => sum + m.cpLoss, 0) / sideMoves.length);
   const inaccuracies = sideMoves.filter((m) => m.classification === 'inaccuracy').length;
   const mistakes = sideMoves.filter((m) => m.classification === 'mistake').length;
   const blunders = sideMoves.filter((m) => m.classification === 'blunder').length;
+  // Of those blunders, the ones that had a real win on the board (M) and the ones that gave material away (L).
+  const missedWins = sideMoves.filter((m) => m.blunder?.tags.includes('M')).length;
+  const materialLosses = sideMoves.filter((m) => m.blunder?.tags.includes('L')).length;
 
   // Harmonic mean of per-move accuracies (guards against 0 with a 1.0 floor like Lichess)
   const harmonicDenom = sideMoves.reduce((sum, m) => sum + 1 / Math.max(1, m.accuracy), 0);
@@ -250,6 +291,8 @@ export function computeSideSummary(
     inaccuracies,
     mistakes,
     blunders,
+    missedWins,
+    materialLosses,
     movesAnalyzed: sideMoves.length,
   };
 }
@@ -299,6 +342,8 @@ export function buildAnnotatedPgn(
     }
     parts.push(`[%clk ${clockTag(record.clockMs)}]`);
     parts.push(`[%emt ${clockTag(record.usedMs)}]`);
+    // The M/L reading rides in the comment text: no PGN tag exists for it, and plain words survive every reader.
+    if (moveEval?.blunder) parts.push(moveEval.blunder.text);
     chess.setComment(parts.join(' '));
   });
 
@@ -312,8 +357,12 @@ type EvalSearchJob = {
   whiteCp: number;
   whiteMate: number | null;
   bestUci: string;
+  /** The line that came with the accepted score — the only thing `PositionEval.pv` is filled from. */
+  pv: string[];
   timeout: number;
-  resolve: (res: { depth: number; whiteCp: number; whiteMate: number | null; bestUci: string }) => void;
+  resolve: (res: {
+    depth: number; whiteCp: number; whiteMate: number | null; bestUci: string; pv: string[];
+  }) => void;
   reject: (err: Error) => void;
 };
 
@@ -423,6 +472,8 @@ export class PostGameAnalyzer {
         job.anyDepth = Math.max(job.anyDepth, parsed.depth);
         job.whiteCp = parsed.whiteCp;
         job.whiteMate = parsed.whiteMate;
+        // A deeper score line without a `pv` must not blank out the last line we could walk.
+        if (parsed.pv.length) job.pv = parsed.pv;
         if (parsed.pvMove) job.bestUci = parsed.pvMove;
       } else if (job.exactDepth === 0 && parsed.depth >= job.anyDepth) {
         job.anyDepth = parsed.depth;
@@ -443,6 +494,7 @@ export class PostGameAnalyzer {
         whiteCp: job.whiteCp,
         whiteMate: job.whiteMate,
         bestUci,
+        pv: job.pv,
       });
     }
   }
@@ -583,7 +635,9 @@ export class PostGameAnalyzer {
     await this.ensureWorker();
     if (!this.worker) throw new Error('Analysis engine unavailable.');
 
-    const raw = await new Promise<{ depth: number; whiteCp: number; whiteMate: number | null; bestUci: string }>(
+    const raw = await new Promise<{
+      depth: number; whiteCp: number; whiteMate: number | null; bestUci: string; pv: string[];
+    }>(
       (resolve, reject) => {
         const timeout = window.setTimeout(() => {
           this.worker?.postMessage('stop');
@@ -601,6 +655,7 @@ export class PostGameAnalyzer {
           whiteCp: 0,
           whiteMate: null,
           bestUci: '',
+          pv: [],
           timeout,
           resolve,
           reject,
@@ -623,6 +678,7 @@ export class PostGameAnalyzer {
       bestUci: raw.bestUci,
       bestSan,
       evalLabel: formatWhiteEval(raw.whiteCp, raw.whiteMate, null),
+      pv: raw.pv,
     };
   }
 
@@ -645,12 +701,18 @@ export class PostGameAnalyzer {
 
     const replay = new Chess(startFen);
     const fens: string[] = [replay.fen()];
+    /**
+     * What each move captured, in ply order. The opponent's last capture is the **debt** the next move's material
+     * walk has to re-pay — the root parity already excludes it — and `MoveRecord` does not carry it.
+     */
+    const captures: (string | undefined)[] = [];
     for (const rec of records) {
-      replay.move({
+      const applied = replay.move({
         from: rec.from,
         to: rec.to,
         ...(rec.promotion ? { promotion: rec.promotion } : {}),
       });
+      captures.push(applied?.captured);
       fens.push(replay.fen());
     }
 
@@ -682,7 +744,10 @@ export class PostGameAnalyzer {
         positions.push(posEval);
 
         if (i >= 1) {
-          const moveEval = evaluatePlayedMove(i, records[i - 1], positions[i - 1], posEval);
+          // The move at ply i−1 belongs to the opponent: what it captured is the debt ply i has to answer for, or
+          // `…Bxc3` followed by a shuffle would read as level material (`applyMaterialDebt`).
+          const materialDebt = i >= 2 ? captureValue(captures[i - 2]) : 0;
+          const moveEval = evaluatePlayedMove(i, records[i - 1], positions[i - 1], posEval, { materialDebt });
           moves.push(moveEval);
         }
         onUpdate(makeReport(i === fens.length - 1 ? 'done' : 'running'));

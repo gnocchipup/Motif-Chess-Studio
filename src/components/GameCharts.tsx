@@ -236,7 +236,7 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
                     onSelectPly(pt.ply);
                   }}
                 >
-                  <title>{`${movePrefix(pt.ply)} ${pt.move?.playedSan}${pt.move?.glyph} (${pt.move?.evalAfterLabel}, -${pt.move?.winDrop.toFixed(1)}% win)`}</title>
+                  <title>{`${movePrefix(pt.ply)} ${pt.move?.playedSan}${pt.move?.glyph} (${pt.move?.evalAfterLabel}, -${pt.move?.winDrop.toFixed(1)}% win)${pt.move?.blunder ? ` · ${pt.move.blunder.text}` : ''}`}</title>
                 </circle>
               );
             })}

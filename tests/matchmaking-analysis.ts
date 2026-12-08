@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
 import {
   buildAnnotatedPgn,
   classifyWinDrop,
@@ -12,6 +13,7 @@ import {
   type PositionEval,
 } from '../src/lib/gameAnalysis';
 import { computeMatchmakingWeights, pickRandomMatch, pushRecentOpponent } from '../src/lib/matchmaking';
+import { blunderNote, tagLabel } from '../src/lib/blunderNote';
 import { starterBots } from '../src/lib/storage';
 import type { BotProfile, MoveRecord } from '../src/lib/types';
 
@@ -74,6 +76,9 @@ async function main() {
   const wInfo = parseUciInfoScore('info depth 20 seldepth 28 multipv 1 score cp 135 nodes 150000 pv e2e4 e7e5', 'w')!;
   assert.equal(wInfo.whiteCp, 135);
   assert.equal(wInfo.bestUci ?? wInfo.pvMove, 'e2e4');
+  // The whole line survives the parse: `PositionEval.pv` is a straight copy of this, and it is what the blunder
+  // note's material walk reads.
+  assert.deepEqual(wInfo.pv, ['e2e4', 'e7e5'], 'the full PV survives parsing');
 
   const bInfo = parseUciInfoScore('info depth 20 seldepth 28 multipv 1 score cp 135 nodes 150000 pv c7c5 g1f3', 'b')!;
   assert.equal(bInfo.whiteCp, -135, 'Black +135 cp is -135 cp from White POV');
@@ -130,7 +135,107 @@ async function main() {
   const pgn = buildAnnotatedPgn({ Event: 'Test', White: 'tester', Black: 'mbot_bot', Result: '*' }, undefined, [rec1], report);
   assert.ok(pgn.includes('[%eval -2.40]') && pgn.includes('[%clk ') && pgn.includes('[%emt '), pgn);
 
-  console.log(`Matchmaking & post-game analysis unit tests passed: avgDiff=${avgDiff.toFixed(1)} Elo over 200 bots, 0 immediate rematches, Lichess accuracy=${summaryW.accuracy}%.`);
+  // ---- 4) M / L blunder tags: the bot builder's own win-conversion and material readings, reused after the fact.
+  // Every PV below is replayed through chess.js first, so a fixture can never describe an illegal line.
+  const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const play = (fen: string, uci: string) => {
+    const board = new Chess(fen);
+    board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    return board.fen();
+  };
+  const pv = (fen: string, moves: string[]) => {
+    let at = fen;
+    for (const move of moves) at = play(at, move);
+    return moves;
+  };
+
+  // (a) M — Rxa8 wins a whole rook and keeps it; Kc3 leaves it on the board.
+  const ROOK_END = 'r3k3/8/8/8/8/1K6/8/R7 w - - 0 1';
+  const missedRook = blunderNote({
+    beforeFen: ROOK_END, color: 'w',
+    bestPv: pv(ROOK_END, ['a1a8', 'e8d7', 'a8b8']), bestWhiteMate: null,
+    playedUci: 'b3c3', replyPv: pv(play(ROOK_END, 'b3c3'), ['e8d7']),
+  });
+  assert.deepEqual(missedRook?.tags, ['M']);
+  assert.deepEqual(missedRook?.missedWin, { kind: 'material', ply: 1, band: 4, gain: 500 });
+  assert.equal(tagLabel(missedRook!, 'M'), 'missed +5.00 by ply 1');
+
+  // (b) L under a capture debt — `…Nxc3` took a knight, so declining `bxc3` is a loss even though the walk from the
+  // root never sees the capture happen. Without the debt the very same line reads as level.
+  const DEBT_FEN = 'r1bqkbnr/pppp1ppp/8/4p3/8/2n5/PPPPPPPP/R1BQKBNR w KQkq - 0 3';
+  const debt = {
+    beforeFen: DEBT_FEN, color: 'w' as const, bestWhiteMate: null,
+    bestPv: pv(DEBT_FEN, ['b2c3']), playedUci: 'd2d4', replyPv: pv(play(DEBT_FEN, 'd2d4'), ['d7d5']),
+  };
+  assert.equal(blunderNote({ ...debt, debtCp: 0 }), null, 'a walk that never sees the capture reads as level');
+  const unpaid = blunderNote({ ...debt, debtCp: 300 });
+  assert.deepEqual(unpaid?.tags, ['L']);
+  assert.deepEqual(unpaid?.materialLoss, { ply: 1, band: 4, deficit: 300 });
+
+  // (c) L by mate through the real post-game path — 2.g4?? allows Qh4#, which Stockfish scores `mate 1` for Black,
+  // i.e. `-#1` for White. This is exactly the reading the live build printed for that game.
+  const beforeG4 = play(play(START_FEN, 'f2f3'), 'e7e5');
+  const beforePos: PositionEval = {
+    ply: 2, fen: beforeG4, turn: 'w', depth: 20, whiteCp: 20, whiteMate: null, matedSide: null,
+    winWhite: whiteWinPercent(20), bestUci: 'g1h3', bestSan: 'Nh3', evalLabel: '+0.20',
+    pv: pv(beforeG4, ['g1h3', 'b8c6']),
+  };
+  const afterPos: PositionEval = {
+    ply: 3, fen: play(beforeG4, 'g2g4'), turn: 'b', depth: 20, whiteCp: -9950, whiteMate: -1, matedSide: null,
+    winWhite: whiteWinPercent(-9950, -1), bestUci: 'd8h4', bestSan: 'Qh4#', evalLabel: '-#1',
+  };
+  const g4: MoveRecord = { color: 'w', san: 'g4', from: 'g2', to: 'g4', clockMs: 590000, usedMs: 1200, source: 'human' };
+  const g4Eval = evaluatePlayedMove(3, g4, beforePos, afterPos, { materialDebt: 0 });
+  assert.equal(g4Eval.classification, 'blunder');
+  assert.deepEqual(g4Eval.blunder?.tags, ['L']);
+  assert.equal(g4Eval.blunder?.materialLoss?.matedIn, 1);
+  assert.equal(g4Eval.blunder?.text, 'L mated in 1');
+
+  // (d) the same reading from a score: the position `gate.ts` measured, where 29 of White's 34 legal moves are `#-1`.
+  const MATED_IN_1 = '2kr1r2/Bpp5/2p2n1p/P3p3/4P3/2R2pP1/1PP1q2P/2Q2RK1 w - - 0 23';
+  const mated = blunderNote({
+    beforeFen: MATED_IN_1, color: 'w', bestPv: pv(MATED_IN_1, ['c1d1']), bestWhiteMate: null,
+    playedUci: 'c3c4', replyPv: [], afterWhiteMate: -1,
+  });
+  assert.deepEqual(mated?.tags, ['L']);
+  assert.equal(mated?.materialLoss?.matedIn, 1);
+
+  // (e) no tag when there is nothing to explain: playing the winning move yourself, and a line too short to read.
+  assert.equal(blunderNote({
+    beforeFen: ROOK_END, color: 'w', bestPv: pv(ROOK_END, ['a1a8', 'e8d7', 'a8b8']), bestWhiteMate: null,
+    playedUci: 'a1a8', replyPv: pv(play(ROOK_END, 'a1a8'), ['e8d7', 'a8b8']),
+  }), null, 'the win the player took is not a missed win');
+  assert.equal(blunderNote({
+    beforeFen: START_FEN, color: 'w', bestPv: [], bestWhiteMate: null, playedUci: 'e2e4', replyPv: [],
+  }), null, 'an empty PV is silence, not a verdict');
+
+  // (g) both at once: the best line wins a rook (M) and the played move drops one (L) — the classic double blow.
+  const both = blunderNote({
+    beforeFen: ROOK_END, color: 'w', bestPv: pv(ROOK_END, ['a1a8', 'e8d7', 'a8b8']), bestWhiteMate: null,
+    playedUci: 'b3c3', replyPv: pv(play(ROOK_END, 'b3c3'), ['a8a1']),
+  });
+  assert.deepEqual(both?.tags, ['M', 'L']);
+  assert.equal(both?.text, 'M missed +5.00 by ply 1 · L ends 5.00 down by ply 2');
+
+  // (f) it rides into the PGN comment and the side summary, which is where a review actually reads it.
+  const foolsReport: GameAnalysisReport = {
+    targetDepth: 20, totalPlies: 3, completedPlies: 3, status: 'done',
+    positions: [beforePos, afterPos], moves: [g4Eval],
+    summary: {
+      w: computeSideSummary([g4Eval], [beforePos, afterPos], 'w'),
+      b: computeSideSummary([], [beforePos, afterPos], 'b'),
+    },
+  };
+  assert.equal(foolsReport.summary.w.materialLosses, 1);
+  assert.equal(foolsReport.summary.w.missedWins, 0);
+  const foolsPgn = buildAnnotatedPgn({ Event: 'Test', Result: '0-1' }, undefined, [
+    { color: 'w', san: 'f3', from: 'f2', to: 'f3', clockMs: 598000, usedMs: 900, source: 'human' },
+    { color: 'b', san: 'e5', from: 'e7', to: 'e5', clockMs: 598000, usedMs: 800, source: 'human' },
+    g4,
+  ], foolsReport);
+  assert.ok(foolsPgn.includes('L mated in 1'), foolsPgn);
+
+  console.log(`Matchmaking & post-game analysis unit tests passed: avgDiff=${avgDiff.toFixed(1)} Elo over 200 bots, 0 immediate rematches, Lichess accuracy=${summaryW.accuracy}%, blunder tags M/L verified.`);
 }
 
 main().catch((err) => {

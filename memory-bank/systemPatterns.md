@@ -45,6 +45,7 @@ src/
     enginePool.ts         # parallel engines for tournaments/study
     arena.ts              # pairings, standings, runJobs, playGame loop
     gameAnalysis.ts       # post-game SF19 d20 evaluation, ACPL, accuracy, annotated PGN
+    blunderNote.ts        # why a `??` was one: M missed win / L material loss, from the v2 win+material rules
     calibrate.ts, sfFit.ts, puzzleSuite.ts, elo.ts, identity.ts, matchmaking.ts, pgn.ts, premove.ts
   data/                   # tacticsSuite.json (32 Lichess CC0 puzzles)
 tests/                    # tsx unit suites (*.ts) + Playwright browser suites (*.mjs)
