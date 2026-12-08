@@ -5,8 +5,8 @@
  * overrides any cell (a blank cell inherits the default). Press Start to fetch, fit and save one bot at a time.
  * Opened from the Bot library (the mass-create icon). The companion Mass edit view retunes existing bots.
  */
-import { useRef, useState, type CSSProperties } from 'react';
-import { Info, LoaderCircle, Play, Plus, Square as StopIcon, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Info, Play, Plus, Square as StopIcon, Trash2 } from 'lucide-react';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { fitV2Model, layoutOfModel, sampleV2Positions } from '../lib/modelV2/fit';
 import { V2_CFG_ALL } from '../lib/modelV2/layout';
@@ -18,6 +18,7 @@ import { fetchLichessGames, parsePgnCollection, type SampleSelector } from '../l
 import { createBook } from '../lib/polyglot';
 import { normalizeBot, saveBook, saveBot } from '../lib/storage';
 import { DEFAULT_TUNING, type BookRecord, type BotProfile } from '../lib/types';
+import { yieldToUi } from '../lib/yield';
 import { Header } from './ui';
 
 const MODEL_DEPTH = 12;
@@ -35,7 +36,13 @@ type Config = {
 };
 type Overrides = Partial<Record<keyof Config, string>>;
 type Row = { id: string; name: string; username: string; o: Overrides };
-type Status = { kind: 'idle' | 'running' | 'done' | 'error'; text: string };
+/**
+ * A row's progress. While running, `text` is a **fixed** word (Fetching / Analysing / Fitting / Book) and the
+ * count lives in the bar, so a changing number can never push the columns around; `progress` is the 0..1
+ * fraction, and its absence means "no measurable fraction" (the bar animates instead). Once the row is done or
+ * failed, `text` is the result or the error and `detail` carries anything longer for the tooltip.
+ */
+type Status = { kind: 'idle' | 'running' | 'done' | 'error'; text: string; progress?: number; detail?: string };
 type Props = {
   engineReady: boolean;
   notify: (message: string, error?: boolean) => void;
@@ -83,7 +90,7 @@ const toggleSpeed = (text: string, speed: string, on: boolean): string => {
   if (on) set.add(speed); else set.delete(speed);
   return SPEED_OPTIONS.filter((option) => set.has(option)).join(' ');
 };
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const tick = () => yieldToUi();
 const newRow = (): Row => ({ id: crypto.randomUUID(), name: '', username: '', o: {} });
 
 const NAME_VOWELS = 'aeiou';
@@ -166,8 +173,19 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
   const runRef = useRef(false);
   /** The download in flight, so Stop aborts the stream instead of waiting for the last game. */
   const abortRef = useRef<AbortController | null>(null);
+  const [backgroundTab, setBackgroundTab] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden');
 
-  const setStatus = (id: string, kind: Status['kind'], text: string) => setStatuses((cur) => ({ ...cur, [id]: { kind, text } }));
+  useEffect(() => {
+    const watch = () => setBackgroundTab(document.visibilityState === 'hidden');
+    watch();
+    document.addEventListener('visibilitychange', watch);
+    return () => document.removeEventListener('visibilitychange', watch);
+  }, []);
+
+  const setStatus = (id: string, kind: Status['kind'], text: string, progress?: number, detail?: string) => setStatuses((cur) => ({
+    ...cur,
+    [id]: { kind, text, ...(progress === undefined ? {} : { progress }), ...(detail ? { detail } : {}) },
+  }));
   const patchDefault = (patch: Partial<Config>) => setDefaults((cur) => ({ ...cur, ...patch }));
   const patchRow = (id: string, patch: Partial<Row>) => setRows((cur) => cur.map((row) => row.id === id ? { ...row, ...patch } : row));
   const patchOverride = (id: string, key: keyof Config, value: string) => setRows((cur) => cur.map((row) => row.id === id ? { ...row, o: { ...row.o, [key]: value } } : row));
@@ -201,14 +219,15 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
         const handle = row.username.trim();
         const name = row.name.trim() || scrambleName(handle);
         try {
-          setStatus(row.id, 'running', 'Fetching…');
+          setStatus(row.id, 'running', 'Fetching');
           // Lichess streams about 25 games a second, so a big pull reports its progress instead of freezing.
           const abort = new AbortController();
           abortRef.current = abort;
           const text = await fetchLichessGames(handle, cfg.rated, parseSpeeds(cfg.speeds), gamesLimit, {
             signal: abort.signal,
-            onProgress: (games) => setStatus(row.id, 'running', `Fetching ${games} games…`),
-            onWait: (attempt, waitMs) => setStatus(row.id, 'running', `Lichess rate limit — waiting ${Math.round(waitMs / 1000)}s (retry ${attempt})…`),
+            // The bar counts games against the number asked for; the label never changes width.
+            onProgress: (games) => setStatus(row.id, 'running', 'Fetching', games / Math.max(1, gamesLimit), `${games} of ${gamesLimit} games`),
+            onWait: (attempt, waitMs) => setStatus(row.id, 'running', 'Rate limit', undefined, `Lichess asked us to wait ${Math.round(waitMs / 1000)}s (retry ${attempt})`),
           });
           abortRef.current = null;
           if (!runRef.current) throw new Error('Stopped.');
@@ -219,17 +238,17 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
           const analysed: V2Analyzed[] = [];
           for (let index = 0; index < samples.length; index++) {
             if (!runRef.current) throw new Error('Stopped.');
-            setStatus(row.id, 'running', `Analysing ${index + 1}/${samples.length}…`);
+            setStatus(row.id, 'running', 'Analysing', (index + 1) / samples.length, `position ${index + 1} of ${samples.length}`);
             analysed.push(await analysePosition(samples[index], analyser, {
               depth: MODEL_DEPTH, multipv: MODEL_LINES, trajDepths: trajectoryDepthsFor(MODEL_DEPTH), needB: true, discover: MODEL_DISCOVER,
             }));
             await tick();
           }
-          setStatus(row.id, 'running', 'Fitting…');
+          setStatus(row.id, 'running', 'Fitting');
           const fitted = await fitV2Model(analysed, {
             cfg: V2_CFG_ALL, depth: MODEL_DEPTH, multipv: MODEL_LINES, discover: MODEL_DISCOVER, skipMoves, tuneMotifLambda: true, randomness: cfg.randomness,
           });
-          setStatus(row.id, 'running', 'Book…');
+          setStatus(row.id, 'running', 'Book');
           let book: BookRecord | undefined;
           try {
             book = createBook(games, `${name} · opening`, cfg.bookMaxPly, cfg.bookTarget ? selector : null, cfg.bookMinCount);
@@ -279,6 +298,11 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
         <button type="button" className="small-action" onClick={addRow} disabled={running || rows.length >= 20}><Plus size={15} /><span>Add row</span></button>
         <span style={{ marginLeft: 'auto', fontSize: 12, opacity: 0.7 }}>{saved} saved · {rows.filter((row) => row.username.trim()).length} to build</span>
       </div>
+      {backgroundTab && (
+        <p className="mass-note" role="status">
+          <Info size={13} /> This tab is in the background. The browser slows timers down here (and may freeze the page), so the gap between downloads and the engine's own time limits stretch — and nothing is redrawn until you come back. The run itself keeps going.
+        </p>
+      )}
       {!engineReady && <p className="field-caption">Start Stockfish first.</p>}
       <div style={{ overflowX: 'auto', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8 }}>
         <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 1560 }}>
@@ -329,7 +353,18 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
                   <td style={td}>{numOverride(row, 'modelMaterialFloor')}</td>
                   <td style={td}>{bands('mat', row)}</td>
                   <td style={td}>{bands('win', row)}</td>
-                  <td style={{ ...td, color, whiteSpace: 'nowrap' }}>{status.kind === 'running' && <LoaderCircle className="spin" size={12} />} {status.text}</td>
+                  <td style={{ ...td, color, whiteSpace: 'nowrap', width: 178 }} title={status.detail ?? status.text}>
+                    {status.kind === 'running' ? (
+                      <span className="row-progress">
+                        <span className="row-progress-label">{status.text}</span>
+                        <span className={`row-progress-track${status.progress === undefined ? ' indeterminate' : ''}`}>
+                          <span style={status.progress === undefined ? undefined : { width: `${Math.round(Math.min(1, Math.max(0, status.progress)) * 100)}%` }} />
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="row-status-text">{status.text}</span>
+                    )}
+                  </td>
                   <td style={td}><button type="button" className="text-action" onClick={() => removeRow(row.id)} disabled={running}><Trash2 size={13} /></button></td>
                 </tr>
               );

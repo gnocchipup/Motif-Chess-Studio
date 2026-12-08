@@ -1,5 +1,6 @@
 import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'chess.js';
 import type { BotProfile, MotifStat } from './types';
+import { yieldToUi } from './yield';
 
 const FILES = 'abcdefgh';
 const VALUES: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
@@ -478,7 +479,7 @@ export async function profilePositions(samples: SamplePosition[], onProgress?: (
     }
     if (index % 12 === 11) {
       onProgress?.(index + 1);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldToUi();
     }
   }
   onProgress?.(samples.length);

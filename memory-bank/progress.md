@@ -12,8 +12,11 @@
   to the newest move, Pause/Resign — everything returns when the game ends. Every move knocks
   (synthesised, mutable from the board footer).
 - **Downloading games:** one streamed Lichess request per player with live progress
-  (`Fetching 250 games…`, Stop aborts), spaced ≥1.2 s apart across the whole app, `Retry-After`
-  honoured, and a 429 holding every later request for a minute.
+  (a bar, not a count; Stop aborts the stream), spaced ≥1.2 s apart across the whole app,
+  `Retry-After` honoured, and a 429 holding every later request for a minute.
+- **Mass builder:** rows show a fixed-label progress bar (Fetching / Analysing / Fitting / Book /
+  Rate limit), a note explains a background tab, and the loops yield with `yieldToUi()` — a task,
+  not a timer — so a hidden tab no longer stalls the run for a second per item.
 - **Bots:** PGN profiling (upload or Lichess/Chess.com fetch with rated/speed filters; sample one
   player, every player, the winners or the losers), 36 BinProp motif weights, 3-ply motif scoring,
   tuning sliders, crafted-puzzle check, save/duplicate/delete.

@@ -3,6 +3,7 @@ import { Chess, type Square } from 'chess.js';
 import { arenaPairing } from '../src/lib/arena';
 import { fetchChessComGames, fetchLichessGames } from '../src/lib/pgn';
 import { findPremoveMove, premoveDests } from '../src/lib/premove';
+import { yieldToUi } from '../src/lib/yield';
 import { rolloutToThreePly } from '../src/lib/motifs';
 import { normalizeBot, starterBots } from '../src/lib/storage';
 import {
@@ -53,6 +54,24 @@ async function main() {
   const recaptureLive = new Chess('3q3k/8/8/8/3N4/8/8/3Q3K b - - 0 1');
   recaptureLive.move({ from: 'd8', to: 'd4' });
   assert.equal(findPremoveMove(recaptureLive.moves({ verbose: true }), { from: 'd1', to: 'd4' })?.san, 'Qxd4+');
+
+  // A hidden tab clamps timers (and may freeze the page), which is what made a background mass build look like it
+  // had stopped. The yield between items must therefore not go through the timer queue at all.
+  const realSetTimeout = globalThis.setTimeout;
+  const order: string[] = [];
+  let settled = false;
+  try {
+    (globalThis as { setTimeout: typeof setTimeout }).setTimeout = (() => { throw new Error('yieldToUi went through a timer'); }) as unknown as typeof setTimeout;
+    const pending = yieldToUi().then(() => { settled = true; });
+    assert.equal(settled, false, 'the yield is asynchronous, not a no-op');
+    await pending;
+    order.push('first');
+    await yieldToUi();
+    order.push('second');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.deepEqual(order, ['first', 'second'], 'yieldToUi hands the thread back without a timer');
 
   // Breadth controls describe the search tree, not the game phase: anchors at plies 1 / 4 / 8 / 11.
   const curve = { ...DEFAULT_TUNING, tacticalDepth: MAX_TACTICAL_DEPTH, breadthEarly: 90, breadthMidEarly: 80, breadthMidLate: 40, breadthLate: 20 };
@@ -229,7 +248,7 @@ async function main() {
   assert.equal(fetchedRated, 'blitz-rated\n\nbullet-rated');
   globalThis.fetch = originalFetch;
 
-  console.log('Feature tests passed: premove destinations (lenient queue, strict fire), search-ply breadth curve, long-clock search budget, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
+  console.log('Feature tests passed: premove destinations (lenient queue, strict fire), a timer-free UI yield, search-ply breadth curve, long-clock search budget, arena pairing, Lichess/Chess.com filters, 3-ply rollout.');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

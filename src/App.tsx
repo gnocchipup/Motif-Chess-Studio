@@ -272,6 +272,8 @@ export default function App() {
   const [chesscomYear, setChesscomYear] = useState(new Date().getFullYear());
   const [lichessLimit, setLichessLimit] = useState(80);
   const [builderBusy, setBuilderBusy] = useState('');
+  /** The changing detail (games fetched) while `builderBusy` stays one stable word, so nothing resizes. */
+  const [builderNote, setBuilderNote] = useState('');
   const [builderProgress, setBuilderProgress] = useState(0);
   const [showAllMotifs, setShowAllMotifs] = useState(false);
   const [maxBookPly, setMaxBookPly] = useState(24);
@@ -1156,22 +1158,25 @@ export default function App() {
 
   async function downloadLichess() {
     if (!lichessSpeeds.length) return showNotice('Pick at least one speed.', true);
-    setBuilderBusy('Downloading games from Lichess');
+    // The button label stays one short word; the count climbs on the note line so nothing resizes.
+    setBuilderBusy('Downloading games');
+    setBuilderNote('Lichess — connecting…');
     try {
       const text = await fetchLichessGames(lichessUsername, lichessRated, lichessSpeeds, lichessLimit, {
-        onProgress: (games) => setBuilderBusy(`Downloading from Lichess — ${games} games`),
+        onProgress: (games) => setBuilderNote(`Lichess — ${games} games`),
       });
       setRawPgn(text); setParsedGames(null);
       setSourceLabel(`Lichess / ${lichessUsername.trim()}`);
       setTargetPlayer(lichessUsername.trim());
       showNotice('Games downloaded. Choose a sample size and analyze.');
     } catch (error) { showNotice(error instanceof Error ? error.message : 'Could not reach Lichess from this browser.', true); }
-    finally { setBuilderBusy(''); }
+    finally { setBuilderBusy(''); setBuilderNote(''); }
   }
 
   async function downloadChessCom() {
     if (!lichessSpeeds.length) return showNotice('Pick at least one speed.', true);
-    setBuilderBusy('Downloading games from Chess.com');
+    setBuilderBusy('Downloading games');
+    setBuilderNote('Chess.com — fetching the month…');
     try {
       const text = await fetchChessComGames(chesscomUsername, chesscomYear, chesscomMonth, lichessRated, lichessSpeeds);
       setRawPgn(text); setParsedGames(null);
@@ -1179,7 +1184,7 @@ export default function App() {
       setTargetPlayer(chesscomUsername.trim());
       showNotice('Games downloaded. Choose a sample size and analyze.');
     } catch (error) { showNotice(error instanceof Error ? error.message : 'Could not reach Chess.com from this browser.', true); }
-    finally { setBuilderBusy(''); }
+    finally { setBuilderBusy(''); setBuilderNote(''); }
   }
 
   async function analyzePgn() {
@@ -1995,6 +2000,7 @@ export default function App() {
                         <button type="button" className="secondary-button analyze-button" onClick={analyzePgn} disabled={!!builderBusy || !rawPgn}>{builderBusy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={17} />}{builderBusy || 'Analyze motifs'}</button>
                       </div>
                       {builderBusy && <div className="progress-track"><span style={{ width: `${builderProgress}%` }} /></div>}
+                      {builderBusy && <p className="field-caption builder-note">{builderNote || builderBusy}</p>}
                       {draft && (draft.samplesAnalyzed > 0 || bots.some((bot) => bot.id === draft.id)) && <MotifBars bot={draft} expanded={showAllMotifs} onExpand={() => setShowAllMotifs((value) => !value)} />}
                       {draft?.quality && (
                         <div className="sf-fit-card">

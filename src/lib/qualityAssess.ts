@@ -3,6 +3,7 @@ import type { PostGameAnalyzer } from './gameAnalysis';
 import type { SamplePosition } from './motifs';
 import { phaseOf, type QualitySample, type ScoredLine } from './playerQuality';
 import { MATERIAL } from './tacticalGeometry';
+import { yieldToUi } from './yield';
 
 /**
  * Assessment pass: replay the target player's positions through a scored Stockfish MultiPV search so
@@ -58,7 +59,7 @@ export async function collectQualitySamples(
       });
     }
     onProgress(index + 1, samples.length);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await yieldToUi();
   }
   return out;
 }

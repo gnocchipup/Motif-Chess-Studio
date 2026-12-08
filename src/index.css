@@ -772,6 +772,23 @@ a { color: inherit; text-decoration: none; }
 .puzzle-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
 .puzzle-actions .checkbox-field { color: #b5c3b1; }
 
+/* ---------- Mass builder: row progress and the background-tab note ---------- */
+.mass-note { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 11px; border-left: 2px solid var(--gold); background: rgba(208,174,124,.1); color: #e9dcc3; font-size: 11px; line-height: 1.5; }
+.mass-note svg { flex: none; color: var(--gold); }
+/* A fixed-width label beside a fixed-width bar: the row never moves while a count climbs. */
+.row-progress { display: inline-flex; align-items: center; gap: 7px; }
+.row-progress-label { width: 62px; flex: none; color: #cbd5c8; font-size: 11px; }
+.row-progress-track { position: relative; display: block; flex: none; width: 92px; height: 5px; overflow: hidden; background: rgba(255,255,255,.16); border-radius: 3px; }
+.row-progress-track > span { display: block; height: 100%; background: var(--gold); transition: width .2s ease; }
+.row-progress-track.indeterminate > span { width: 40%; animation: row-progress-slide 1.15s ease-in-out infinite; }
+.row-status-text { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+/* The builders' changing detail line: a fixed height so a count ticking over cannot move the form. */
+.builder-note { min-height: 15px; margin-top: 4px; }
+@keyframes row-progress-slide { from { margin-left: -40%; } to { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .row-progress-track.indeterminate > span { width: 100%; animation: none; opacity: .55; }
+}
+
 /* ---------- Random matchmaking, collapsible setup, SF19 d20 analysis & charts ---------- */
 @media (min-width: 1081px) {
   .match-panel { max-height: calc(100vh - 140px); overflow: hidden; }

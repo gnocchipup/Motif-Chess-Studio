@@ -1,5 +1,38 @@
 # Active Context
 
+## Added (2026-12-09 — a background mass build keeps moving, and progress is a bar)
+
+- **The yield between long-loop items is no longer a timer.** `MassBuilder.tick` (once per analysed position),
+  `fit.nextTick`, `parsePgnCollection` (every 15 games), `profilePositions` (every 12), `collectQualitySamples`
+  and `buildSfFitSamples` all yielded with `setTimeout(…, 0)`. A hidden tab clamps that to ≥1 s, then to once a
+  minute, and may freeze the page — which is exactly why a background mass build looked like it finished one name
+  and then waited for the tab to be clicked (50 positions = 50 timers; 120 games = 8 more). New
+  `src/lib/yield.ts` → `yieldToUi()`: `scheduler.yield()` when the host has it, then Node's `setImmediate`, then a
+  shared `MessageChannel` task (created once, `port1.onmessage` + an explicit `port1.start()`, a FIFO of
+  resolvers). Tasks are not timers, so the loop keeps moving in the background and is no slower in the foreground.
+  Two host quirks cost a debug cycle each: Node does **not** auto-start a `MessagePort` from `onmessage` (the
+  helper hung until `start()` was added), and an open `MessagePort` **keeps the Node process alive**, so the unit
+  suite printed "passed" and then never exited — hence `setImmediate` is preferred in Node and the channel is only
+  ever created in a browser. What is still timer-bound, and has to stay: the engine's own `setTimeout` budgets,
+  `lichessQueue`'s polite 1.2 s gap (a *slower* gap in the background is not a bug) and painting itself.
+- **The mass builder says when the tab is in the background.** A `visibilitychange` watcher sets `backgroundTab`
+  and renders `.mass-note`: *"This tab is in the background. The browser slows timers down here (and may freeze the
+  page) … The run itself keeps going."* It is not gated on a run, so it appears the moment the view is opened.
+- **Progress is a bar, not a count.** `Status` gained `progress` (0..1, absent = indeterminate) and `detail` (the
+  tooltip). A running row renders a **fixed 62 px label** (`Fetching` / `Analysing` / `Fitting` / `Book` /
+  `Rate limit`) beside a **fixed 92 px bar** (`.row-progress*`, indeterminate bars slide via
+  `row-progress-slide`, disabled under `prefers-reduced-motion`), so nothing moves while a count climbs; done and
+  error rows keep their text, now ellipsised to 240 px with the full message in `title`. The `LoaderCircle` spinner
+  is gone from the row. The two small builders had the same jitter inside a *button*: the v1 Fetch label became
+  `Downloading games` with the count moved to a new `builderNote` line (`.builder-note { min-height: 15px }`), and
+  BuilderV2 puts it on its existing `stage` line. `startsWith('Downloading')` still drives the spinner.
+- **Tests.** `tests/features2.ts` asserts `yieldToUi` resolves **with `globalThis.setTimeout` replaced by a
+  thrower**, that it is asynchronous, and that two yields keep their order. New `tests/mass-builder.mjs` opens the
+  mass view from the library (status column, six rows, POSITIONS/BOT), fakes `document.visibilityState = 'hidden'`
+  + `visibilitychange`, and asserts the note appears and then clears on `visible`. `tests/browser.mjs` is the proof
+  the browser path resolves, because its analyze step runs `parsePgnCollection` + `profilePositions` through
+  `yieldToUi`.
+
 ## Added (2026-12-09 — premoves queue leniently and fetch politely)
 
 Two changes the user asked for after a "sometimes it fires, sometimes it doesn't" report.

@@ -156,7 +156,9 @@ Playwright output goes to `test-artifacts/` (gitignored).
 - `tests/features2.ts` — premove resolution, **the lenient premove destination generator**
   (`premoveDests`: recapture onto an own piece, pawn recapture, pinned knight, a blocked push still
   refused, the king on its strict list, castling, promotions, unique destinations, the opponent's
-  pieces offering nothing, and queued→fired `Qxd4+`), **search-ply breadth curve**, **long-clock search
+  pieces offering nothing, and queued→fired `Qxd4+`), **`yieldToUi` with `globalThis.setTimeout` replaced by a
+  thrower** (it must still resolve, asynchronously and in order — a timer there is what stalled every long loop
+  in a hidden tab), **search-ply breadth curve**, **long-clock search
   budget** (11 s buys a bigger `maxNodes` and a deeper plan; a 200 ms cap is unchanged), arena pairing,
   Lichess/Chess.com API filters, 3-ply rollouts, legacy bot migration.
 - `tests/pgn-fetch.ts` — the Lichess download contract with a stubbed `fetch`: a chunked PGN body is
@@ -167,10 +169,13 @@ Playwright output goes to `test-artifacts/` (gitignored).
 - `tests/rating-fit.ts`, `tests/matchmaking-analysis.ts` — Elo, SF-fit recovery, puzzle data,
   autosave writes, matchmaking spread, post-game accuracy math.
 - Browser suites (`browser`, `arena`, `layout`, `rating-browser`, `tactics-browser`,
-  `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `mobile-play`, `premove`, `drag`)
+  `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `mass-builder`, `mobile-play`,
+  `premove`, `drag`)
   need `vite` dev/preview on `127.0.0.1:5173` (override with `TEST_URL`). `mobile-play` needs a touch context
   (`newContext({ hasTouch: true, isMobile: true })`) and dispatches `Input.dispatchTouchEvent` over CDP: the mouse
-  paths in Playwright never exercise the finger drag.
+  paths in Playwright never exercise the finger drag. `mass-builder` fakes a hidden tab by
+  `Object.defineProperty(document, 'visibilityState', …)` + a `visibilitychange` event, since Playwright cannot
+  really background a page.
 
 ## Environment constraints
 

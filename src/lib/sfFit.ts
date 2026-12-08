@@ -3,6 +3,7 @@ import type { BrowserEngine } from './engine';
 import { MOTIFS, rolloutToThreePly, type SamplePosition } from './motifs';
 import type { QualitySample } from './playerQuality';
 import type { SfFitReport } from './types';
+import { yieldToUi } from './yield';
 
 /**
  * Compares the player's real moves with Stockfish's ranked replies (rank order only, never scores).
@@ -55,7 +56,7 @@ export async function collectSfFitSamples(
       out.push({ fen: sample.fen, played, lines, motif: lines.map((uci) => motifAfter(sample.fen, uci, weights)) });
     }
     onProgress(index + 1);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await yieldToUi();
   }
   return out;
 }

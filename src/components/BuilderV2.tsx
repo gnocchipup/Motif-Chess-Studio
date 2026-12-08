@@ -466,8 +466,9 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
     try {
       const text = gamesSource === 'lichess'
         ? await fetchLichessGames(handle.trim(), rated, speeds, limit, {
-            onProgress: (games) => markBusy(`Downloading from Lichess — ${games} games`),
-            onWait: (_attempt, waitMs) => markBusy(`Lichess rate limit — waiting ${Math.round(waitMs / 1000)}s…`),
+            // The button keeps one short label; the count rides the stage line under it.
+            onProgress: (games) => setStage(`Lichess — ${games} games`),
+            onWait: (_attempt, waitMs) => setStage(`Lichess asked us to wait ${Math.round(waitMs / 1000)}s`),
           })
         : await fetchChessComGames(handle.trim(), year, month, rated, speeds);
       setRawPgn(text);

@@ -21,6 +21,7 @@ import { MOTIF_IDS, MOTIF_LABELS } from './motifBits';
 import type { V2Model, V2Report } from './persisted';
 import { sampleColours, type SampleSelector } from '../pgn';
 import { simulateMoves, type SimPosition } from './simulate';
+import { yieldToUi } from '../yield';
 import { temperatureOf } from './sampling';
 import type { ParsedGame } from '../types';
 import { hashStr, mulberry32, shuffle, type Color, type TimeClass, type V2Analyzed, type V2Calibration, type V2HeroPosition } from './types';
@@ -287,7 +288,7 @@ export type BuildV2Options = {
   onProgress?: (stage: string, done: number, total: number) => void;
 };
 
-const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const nextTick = () => yieldToUi();
 
 /** Human labels for a motif vocabulary, resolved back to the app's current catalogue. */
 export function labelsFor(motifIds: string[]): string[] {

@@ -38,6 +38,7 @@ src/
     motifs.ts             # 36 BinProp predicates, position features, 3-ply profiling
     timing.ts             # think-time model + clock bookkeeping
     sound.ts              # the one move sound: a synthesised knock (Web Audio, no asset, no dependency)
+    yield.ts              # yieldToUi(): a task (scheduler.yield / setImmediate / MessageChannel), never a timer
     storage.ts            # IndexedDB schema/CRUD, bot normalization/migration, backup import/export
     polyglot.ts           # real Polyglot hashing/book read/write
     engine.ts             # BrowserEngine: Stockfish 19 Lite/Full worker wrapper (rank order only)
@@ -489,6 +490,13 @@ wall-clock cap, because on the clock at 1× a 3+2 game legitimately runs for min
   curve).
 - **Budgeted async loops** yield to the event loop (`checkpoint`), honor `shouldAbort`, and throw
   sentinels instead of returning partial "results".
+- **A UI yield is a task, not a timer.** Anything that stops mid-loop to let the page paint calls
+  `yieldToUi()` (`src/lib/yield.ts`), never `setTimeout(…, 0)`: a hidden tab clamps timers to a second and then
+  to once a minute, which turns "yield between items" into "pause the whole run until the tab is clicked".
+  The helper prefers `scheduler.yield()`, then Node's `setImmediate` (a `MessagePort` keeps Node alive, so the
+  suites would never exit), then a shared `MessageChannel` task with an explicit `port1.start()`.
+  Progress that a user reads is a **bar**, not a changing number in the layout — see the mass builder's
+  `.row-progress` and the builders' `.builder-note`.
 - **Immutable updates via functional state setters** in React; refs mirror bots/books so long-running
   async runners never read stale state.
 - **Non-React core.** Anything testable lives in `src/lib` and takes plain arguments.

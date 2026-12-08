@@ -1,6 +1,7 @@
 import { Chess, type Color, type Square } from 'chess.js';
 import type { ParsedGame, TimeControl } from './types';
 import type { SamplePosition } from './motifs';
+import { yieldToUi } from './yield';
 
 export const STARTER_PGN = `[Event "Italian Game"]
 [White "Archive"]
@@ -105,7 +106,7 @@ export async function parsePgnCollection(raw: string, onProgress?: (done: number
     }
     if (index % 15 === 14) {
       onProgress?.(index + 1, chunks.length);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldToUi();
     }
   }
   onProgress?.(chunks.length, chunks.length);
