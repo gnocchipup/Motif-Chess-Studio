@@ -75,13 +75,20 @@ behaviour. `tests/defaults.mjs` is the one suite that runs against the shipped s
 (`Input.dispatchTouchEvent`), because a Playwright mouse drag would take the native HTML5 path and prove nothing
 about a finger.
 
-**The Play screen's two shapes** (`src/App.tsx`). One breakpoint, two layouts, and the switch is in JS because the
-phone shape *removes* panels rather than restyling them: `compactPlay = useMediaQuery('(max-width: 870px)')`
-mirrors the CSS single-column stack, and `mobileFocus = view === 'play' && compactPlay && playing|paused` renders
+**The Play screen's three shapes** (`src/App.tsx`). One breakpoint, three layouts, and the switch is in JS because
+the phone shapes *remove* panels rather than restyling them: `compactPlay = useMediaQuery('(max-width: 870px)')`
+mirrors the CSS single-column stack. `mobileFocus = view === 'play' && compactPlay && playing|paused` renders
 the header-less, panel-less game screen (two `PlayerLine`s with name/rating/clock, the board, the board footer,
-`.mobile-move-strip`, and the shared `gameActions`). Every panel returns on `finished`, so analysis and the next
-opponent are never hidden. `ChessBoard` splits its input the same way: a mouse keeps `draggable`/`drop`, a finger
-goes through pointer events (`FingerDrag` in a ref, pointer capture, `elementFromPoint` for the target square,
+`.mobile-move-strip`, and the shared `gameActions`). `phoneReview = view === 'play' && compactPlay && finished &&
+moveRecords.length > 0` is the finished-game shape: the same band plus `.mobile-review-bar` (a `.review-ply`
+readout and four arrows at the lower right) stays **fixed**, and the whole `.match-panel` scrolls under it as
+the only scroll pane — `.app-shell.review-shell` is `height: 100dvh; overflow: hidden`, the flex chain down to
+`.play-grid.review-grid` keeps `min-height: 0`, and `.board-area` is `flex: none`. That is what makes stepping
+through a game unable to move the board; all of it lives in `@media (max-width: 870px) and (min-height: 600px)`,
+with the board shrinking (`max-width: max(200px, calc(100dvh - 420px))`) on small phones and a landscape
+viewport keeping the ordinary page-scroll layout. Every other panel returns on `finished` too, one scroll away.
+`ChessBoard` splits its input the same way: a mouse keeps `draggable`/`drop`, a finger goes through pointer
+events (`FingerDrag` in a ref, pointer capture, `elementFromPoint` for the target square,
 `anchor = finger?.from ?? selected`, `movesFor()` for legality, and a swallowed click after a drop).
 
 **Premoves** (`premoveDests`, `src/lib/premove.ts`; `queuePremove` + the fire effect in `src/App.tsx`).

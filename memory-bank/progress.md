@@ -3,14 +3,17 @@
 ## Working (verified)
 
 - **Play:** setup/pause/resign, legal moves, drag + click (mouse **and finger**, premove included),
-  promotions, board flip, collapsible setup, live move-time and advantage charts, PGN
+  promotions, board flip, collapsible setup, live move-time and advantage charts — **Move Times draws both
+  clocks at once**: a bar is what the move spent, and the two overlaid lines are the time each side had left
+  (White above the axis, Black below) — PGN
   copy/download with `[%clk]`/`[%emt]`. **Premoves** queue leniently and fire strictly
   (`premoveDests`: recaptures onto your own piece, pawn recaptures, pinned pieces; a blocked
   push is still refused), a second premove replaces the first, and an impossible
   click/drop withdraws it. Below 870 px a running game becomes the **phone game screen**:
   no header, no match panel, two player lines with clocks, a horizontally-scrolling scoresheet pinned
-  to the newest move, Pause/Resign — everything returns when the game ends. Every move knocks
-  (synthesised, mutable from the board footer).
+  to the newest move, Pause/Resign — **and a finished game becomes the phone review**: the same band plus
+  ←/→ arrows at the lower right stays fixed while the report scrolls in a panel underneath, so replaying a
+  game never moves the board. Every move knocks (synthesised, mutable from the board footer).
 - **Downloading games:** one streamed Lichess request per player with live progress
   (a bar, not a count; Stop aborts the stream), spaced ≥1.2 s apart across the whole app,
   `Retry-After` honoured, and a 429 holding every later request for a minute.
@@ -124,6 +127,11 @@
 | Check | Result |
 | --- | --- |
 | `tsc --noEmit` | clean |
+| `vite build` | pass — `dist/index.html` 3,918.33 kB (+ `dist/defaults/workspace.json`) |
+| Playwright `tests/mobile-review.mjs` (390×844, touch) | pass — the finished game on a phone is the review shell: no page header, one scoresheet strip, `.mobile-review-bar` with four arrows at the board's lower right, the report panel and the charts; the page cannot scroll (`844/844`); `boardMustNotMove` around step back / first / forward / latest, a scoresheet chip, a chart bar and a panel scroll (board box identical, `scrollY` 0); the panel is the scroller (`overflow-y: auto`, `scrollHeight 534 > clientHeight 207`, ≥150 px); two `.remaining-line` polylines with ≥3 points, White's all above the axis and Black's all below, both at full clock, readout ending `left` |
+| Playwright `tests/mobile-play.mjs` (360×800, touch) | pass — the focus screen is untouched (no header, no panel, no charts, both player lines/clocks/ratings, the strip pinned right and overflowing at 9 plies, the finger drag plays `e4`) |
+| Playwright `tests/postgame-browser.mjs` (desktop) | pass — with the overlay assertion (`.times-chart-svg .remaining-line` = 2 on the Move Times tab), the SF19 d20 summary, the Advantage chart, Copy PGN with `[%eval`/`[%clk`/`[%emt`, random-match rotation, and the zero-scroll fit at 1440×900 and 1366×768 all unchanged |
+| Playwright `tests/browser.mjs`, `tests/drag.mjs`, `tests/premove.mjs` | pass — live play notes and PGN, the review's Copy FEN/`f`, drag and the three premove flows, no page errors |
 | `tests/quality.ts` | pass (band thresholds, smoothing, monotone rank curve, mixture, 4,000-draw sampler, persistence, endgame eval, guard reach + material tier, engine-measured loss + noise-free guard) |
 | `tests/modelv2.ts` | pass (layout F=288 / 146 base / 140 slopes for 36 motifs, 4/2/1 phase axis, sparse rows incl. phase mirroring + progress + out-of-MPV + "not listed" trajectory, win% scale, blindness shrinkage/rates/context/calibrated keeps, gate invariants, sampling + seeded simulation, training-vs-honest views, legacy short weights, λ slopes, synthetic phase sign-flip and motif learning, game-grouped folds + 3-fold λ tuning + CV, **coverage maths** — `coverageOf` on `[0.5, 0.3, 0.2]` (index 1 inside, index 2 outside), the exact boundary, a hero outside the pool, tie-breaking, `playedAgreement` 3/4 + 2/4 — the **two-word motif mask** (bit 31 readable, bit 32 in word 1, `hiddenMotifIndices` on word 1), the **six ported predicates** each pinned on and off, `fitV2Model` report incl. the monotone ladder with `coverage(1) === inPool` and a draw table that matches it to 1e-12, `decideBotMove` v2 path with a fake engine + engine-failure fallback, `normalizeBot` v2 persistence/clamping) |
 | `test-artifacts/v2-probe.ts` (scratch) | measured — real Stockfish under Node on `tests/fixtures/sample.pgn`: 11 positions, 14 candidates/position, 0.13 s/position (depth 8), CV curve 5→1.6435 … 100→1.6652, gate sweep chose floor 5 (gated mean 0.85 vs ungated 1.04 win%), model 9.8 KB |
@@ -178,6 +186,11 @@ Default tactical depth was raised 3 → 7 after this table was first written; al
 the production build were re-run afterwards and still pass.
 
 ## Known issues / rough edges
+
+- **The phone review's report pane is short.** It is ~207 px on a 390×844 phone, 193 px at 360×800 and 141 px
+  at 360×640 (where the board itself shrinks to 210 px). Lichess buys the pane more room with a collapse
+  chevron on the board; we do not have one yet, so roughly half the report — the move list, or the analysis
+  summary, depending on where it sits — is a scroll away.
 
 - **A long search runs on the main thread.** A 10–12 s move is cooperative-yielded every 8 ms, so the tab
   stays responsive-ish but visibly slow during live play — and since 2026-12-04 live play really does use

@@ -1102,3 +1102,43 @@ a { color: inherit; text-decoration: none; }
   .capture-options { grid-template-columns: repeat(3, 1fr); }
 
 }
+
+/* ---------- Phone game review: the board stays, the report scrolls under it ---------- */
+/* The line over the move-time bars: remaining clock, one per side. Non-scaling keeps it hairline at any width. */
+.chart-svg .remaining-line { vector-effect: non-scaling-stroke; }
+
+@media (max-width: 870px) {
+  /* The arrows are the review's main control on a phone, so they are thumb-sized and sit at the lower right. */
+  .mobile-review-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px; }
+  .review-ply { overflow: hidden; color: #c8d4c5; font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-review-bar .history-arrows { flex: none; gap: 4px; }
+  .mobile-review-bar .history-arrows button { width: 40px; height: 34px; border: 1px solid #3b4d3f; background: #1d2a21; color: #d4ddcf; }
+  .mobile-review-bar .history-arrows button:hover:not(:disabled) { border-color: #55694f; background: #27372b; color: var(--gold-light); }
+  .mobile-review-bar .history-arrows button svg + svg { margin-left: -12px; }
+}
+
+/* Only when there is height to split: the board band on top, the report in a pane of its own underneath.
+   A short viewport (a landscape phone) keeps the ordinary page-scroll layout instead of squeezing the report. */
+@media (max-width: 870px) and (min-height: 600px) {
+  .app-shell.review-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+  /* A column flex parent turns the nav's `flex-basis: 204px` (a *width*) into a height: reset it, or the
+     sidebar eats a quarter of the phone screen and the report is left with nothing. */
+  .app-shell.review-shell .sidebar { flex: none; width: auto; }
+  .app-shell.review-shell .main-shell { flex: 1; min-height: 0; }
+  /* Beats `.main-shell.view-play .content` and the 650 px padding block: this shell owns its own height. */
+  .main-shell.review-play-shell .content { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding-top: 8px; padding-bottom: 6px; }
+  .main-shell.review-play-shell .site-footer { display: none; }
+  .review-play { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .review-play .play-grid.review-grid { display: flex; flex: 1; flex-direction: column; gap: 7px; width: 100%; max-width: 620px; min-height: 0; margin: 0 auto; }
+  .review-play .board-area { flex: none; }
+  /* Keep a floor of report under the board: on a small phone the board gives the pixels up, not the pane. */
+  .review-play .board-frame { max-width: max(200px, calc(100dvh - 420px)); margin-right: auto; margin-left: auto; }
+  .review-play .player-line { min-height: 33px; margin-bottom: 4px; }
+  .review-play .board-motion + .player-line { margin-top: 4px; }
+  .review-play .board-footer { margin-top: 3px; }
+  /* One scroll pane. Tapping a move (or a chart bar) therefore scrolls the report, never the board. */
+  .review-play .match-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 11px 13px 12px; }
+  /* The board already names both players, so the pool count only costs the short pane a wrapped line. */
+  .review-play .match-panel-title-wrap .eyebrow { display: none; }
+  .review-play .move-list { flex: 0 0 auto; min-height: 0; overflow: visible; }
+}

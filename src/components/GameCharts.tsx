@@ -1,5 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import type { GameAnalysisReport, MoveClassification } from '../lib/gameAnalysis';
+import { formatClock } from '../lib/pgn';
 import type { MoveRecord } from '../lib/types';
 
 type ChartTab = 'eval' | 'times';
@@ -86,7 +87,7 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
     }
   } else if (inspectPly >= 1 && moveRecords[inspectPly - 1]) {
     const rec = moveRecords[inspectPly - 1];
-    readout = `${movePrefix(inspectPly)} ${rec.san} · ${(rec.usedMs / 1000).toFixed(1)}s`;
+    readout = `${movePrefix(inspectPly)} ${rec.san} · ${(rec.usedMs / 1000).toFixed(1)}s · ${formatClock(rec.clockMs)} left`;
   } else {
     readout = `${totalPlies} ${totalPlies === 1 ? 'ply' : 'plies'}`;
   }
@@ -109,6 +110,37 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
   const maxSec = Math.max(2, ...moveRecords.map((m) => m.usedMs / 1000));
   const slotW = innerW / Math.max(1, totalPlies);
   const barW = Math.max(2, Math.min(14, slotW * 0.74));
+
+  /**
+   * Time remaining, overlaid on the same bars (this is what Lichess' move-times chart does too). Each side's
+   * clock is mirrored inside its own half of the chart — White drains from the top down, Black from the bottom
+   * up — so a bar is what a move *spent* and a line is what it *left*. Both lines share one scale, taken from
+   * the largest clock seen; the first move's own clock plus its think time is the closest read on the starting
+   * time a `MoveRecord` can give on its own.
+   */
+  const startMs = moveRecords[0] ? moveRecords[0].clockMs + moveRecords[0].usedMs : 0;
+  const maxRemaining = Math.max(startMs, ...moveRecords.map((m) => m.clockMs), 1);
+  const bandH = innerH / 2 - 3;
+  const remainingY = (color: 'w' | 'b', ms: number) => {
+    const share = Math.max(0, Math.min(1, ms / maxRemaining));
+    return color === 'w' ? MID_Y - 2 - share * bandH : MID_Y + 2 + share * bandH;
+  };
+  const remainingLines = (['w', 'b'] as const).map((color) => {
+    const own = moveRecords.flatMap((rec, idx) => (rec.color === color ? [{ ply: idx + 1, ms: rec.clockMs }] : []));
+    const lastMs = own.length ? own[own.length - 1].ms : startMs;
+    const points: [number, number][] = [
+      [PAD_X, remainingY(color, startMs)],
+      ...own.map(({ ply, ms }): [number, number] => [PAD_X + (ply - 0.5) * slotW, remainingY(color, ms)]),
+      // The clock keeps its value after that side's last move, so the line runs to the edge of the chart.
+      [W - PAD_X, remainingY(color, lastMs)],
+    ];
+    return {
+      color,
+      label: color === 'w' ? 'White' : 'Black',
+      lastMs,
+      points: points.map((point) => `${point[0].toFixed(1)},${point[1].toFixed(1)}`).join(' '),
+    };
+  });
 
   return (
     <div className="game-charts" aria-label="Evaluation and move time charts">
@@ -263,7 +295,7 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
           className="chart-svg times-chart-svg"
           viewBox={`0 0 ${W} ${H}`}
           role="img"
-          aria-label="Move times chart"
+          aria-label="Move times chart with time remaining"
           onMouseMove={(e) => setHoverPly(plyFromSvgEvent(e, false))}
           onMouseLeave={() => setHoverPly(null)}
           onClick={(e) => onSelectPly(plyFromSvgEvent(e, false))}
@@ -303,10 +335,27 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
                   onSelectPly(ply);
                 }}
               >
-                <title>{`${movePrefix(ply)} ${rec.san} · ${sec.toFixed(1)}s`}</title>
+                <title>{`${movePrefix(ply)} ${rec.san} · ${sec.toFixed(1)}s · ${formatClock(rec.clockMs)} left`}</title>
               </rect>
             );
           })}
+
+          {/* Time remaining: the line over the bars, mirrored per side (White above the axis, Black below). */}
+          {remainingLines.map((line) => (
+            <polyline
+              key={line.color}
+              className={`remaining-line ${line.color === 'w' ? 'white' : 'black'}`}
+              data-color={line.color}
+              points={line.points}
+              fill="none"
+              stroke={line.color === 'w' ? '#9fd8e8' : '#5f9fb8'}
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            >
+              <title>{`Time left — ${line.label}: ${formatClock(line.lastMs)}`}</title>
+            </polyline>
+          ))}
         </svg>
       )}
     </div>

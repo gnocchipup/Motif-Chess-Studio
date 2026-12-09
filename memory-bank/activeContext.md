@@ -1,5 +1,79 @@
 # Active Context
 
+## Added (2026-12-09 — the phone game review: the board stays, the arrows are under it)
+
+The user reviews games on a phone with Lichess open beside ours and said what was wrong with ours in two
+sentences: *"make it like lichess such that the board doesn't move around when replaying moves. the arrows at
+the lower right is for moving forward backward"* — and, separately, *"for the time spent graph, let's also
+overlay the time remaining graph. no need to add duration, i think they did ave duration per move — no need
+for us."* A finished game on a phone used to drop straight back into the ordinary stacked layout: the board
+at the top, then the whole match panel below it, so touching any stepping control (a move cell, a chart bar)
+either scrolled the page out from under the board or left the board off-screen — and the only arrows were at
+the bottom of that long scroll.
+
+- **`phoneReview`** (`src/App.tsx`) is the third Play-screen shape, beside `mobileFocus`:
+  `view === 'play' && compactPlay && gameState === 'finished' && moveRecords.length > 0`. It is deliberately
+  *not* `mobileFocus` extended: during a game the panel is gone, after it the report is the thing to read —
+  so the review keeps the board **band** and the whole panel, and pins the former.
+- **The band.** With the page header hidden again, the board area keeps two player lines, the board, the
+  board footer and the **reused scoresheet strip**, and gains `.mobile-review-bar`: a `.review-ply` readout
+  (`3. a6` / `Starting position`, `aria-live`) on the left and **four arrows at the lower right** — first,
+  back, forward, latest — as 40×34 px touch targets. Their `aria-label`s are distinct on purpose
+  (`Jump to the first position` / `Step back one move` / `Step forward one move` / `Jump to the latest
+  position`) so a locator can never be ambiguous with the desktop set (`First position` / `Previous
+  position` / …). The readout exists because the strip may have scrolled the move being viewed away.
+- **The report is the only scroll pane.** `.app-shell.review-shell { height: 100dvh; overflow: hidden }` →
+  `.main-shell` → `.content` → `.review-play` → `.play-grid.review-grid` are flex columns with
+  `min-height: 0`, `.board-area` is `flex: none`, and `.match-panel { flex: 1 1 auto; overflow-y: auto }`.
+  The page itself therefore has nothing to scroll (`scrollHeight === innerHeight`, measured), which is what
+  actually fixes the report: `scrollIntoView` on `.move-cell.selected` (and the strip chip) can only move
+  the report pane now. `.review-play .move-list { flex: 0 0 auto; overflow: visible }` keeps it one pane
+  instead of a nested scroller inside the pane. The move-cell call also gained `inline: 'nearest'`.
+- **Two layout bugs the first live runs caught, both worth remembering.** (1) `.sidebar` carries
+  `flex-basis: 204px` from the ≤1280 query — a *width* — so a column flex parent turned it into a 204 px
+  **height** and the report pane got 63 px. Fixed with `.app-shell.review-shell .sidebar { flex: none;
+  width: auto }`; the browser test now asserts `pane.clientHeight >= 150` so it cannot come back silently.
+  (2) On a 360×640 phone the pane was 33 px, so the board gives the pixels up:
+  `.review-play .board-frame { max-width: max(200px, calc(100dvh - 420px)) }` → 210 px board + 141 px pane
+  there, and unchanged where there is room (390×844: board 348 / pane 207; 360×800: 318 / 193).
+- **A short viewport keeps the ordinary layout.** All of the above lives inside
+  `@media (max-width: 870px) and (min-height: 600px)`; a landscape phone (measured 740×360) scrolls the page
+  as before rather than clipping the board (board 606 wide, pane 470, page scrollable). The review bar and
+  its arrows still render there.
+- **The pane's own copy.** `.review-play .match-panel-title-wrap .eyebrow` is hidden: the board already names
+  both players, and on a 328 px panel "YOUR MATCH · 16 BOTS IN POOL" wrapped to two lines and ate the short
+  pane. Nothing else in the panel changed — the analysis trigger and summary, the charts, the move list, the
+  PGN actions, the bottom history controls and "Next Random Opponent" all still there, one scroll away.
+- **A finished game enters the review from the top**: the existing `scrollTo` effect now keys on
+  `mobileFocus || phoneReview`. Desktop is untouched (`phoneReview` is false), so the zero-scroll fit
+  assertions at 1440×900 and 1366×768 still hold.
+
+- **Time remaining, overlaid on the time spent** (`src/components/GameCharts.tsx`). The Move Times tab draws
+  one polyline per side, mirrored inside its own half of the chart — White's clock above the axis, Black's
+  below — over a shared scale `maxRemaining = max(startMs, every clockMs)`, where `startMs` is the first
+  record's `clockMs + usedMs` (the closest read on the starting time a `MoveRecord` carries on its own; no
+  time-control prop was added). Each line opens at the left edge with the full clock, joins that side's own
+  moves, then runs flat to the right edge because a clock keeps its value after its last move. Colours
+  `#9fd8e8` / `#5f9fb8`, `vector-effect: non-scaling-stroke`. The readout and the bar tooltips gained the
+  number the graph is about (`5. O-O · 0.0s · 10:23 left`); no duration or average-per-move label, as asked.
+  **A remaining line can rise** — with an increment a fast move *gains* clock (measured in the 3+2 fixture),
+  so a monotonicity assertion would be a lie; the test pins the mirroring and the full-clock start instead.
+- **Tests.** New `tests/mobile-review.mjs` (390×844, touch): the shell shape (no header, one strip, the
+  review bar with four arrows, the panel, the charts), the page cannot scroll (844/844), the arrows sit at
+  the board's lower right (`right` edge == the board frame's), and a `boardMustNotMove` helper wraps **every**
+  stepping control — back, first, forward, latest, a scoresheet chip, a chart bar, and scrolling the pane
+  itself — asserting the board's box is identical and neither `window.scrollY` nor `documentTop` moved. It
+  also proves the pane is the scroller (`overflow-y: auto`, `scrollHeight > clientHeight`, ≥150 px tall) and
+  the chart overlay: two `.remaining-line` polylines, ≥3 points each, all of White's above the axis and all
+  of Black's below it, both opening at full clock, with the readout ending `left`.
+  `tests/postgame-browser.mjs` gained the desktop half of that (`2` remaining lines on the Move Times tab).
+- Verified: `tsc` clean, `vite build` 3,918.33 kB; `mobile-review`, `mobile-play`, `browser`,
+  `postgame-browser`, `drag` and `premove` all pass against `vite preview` (`127.0.0.1:4319`).
+- **Known limits.** The pane is ~200 px on a 390-wide phone, so roughly half the report is a scroll away;
+  Lichess buys room with a collapse-chevron on the board, which we do not have yet — that is the next step
+  if the pane ever feels tight. And only `finished` games are pinned: reviewing *during* a game on a phone
+  still uses the focus screen, where the footer's "Return to live" is the way back.
+
 ## Added (2026-12-09 — a bot library you can carry: **Save all bots** / **Load bots**)
 
 The library could share **one** bot (builder → *Share bot (.json)* → *Import bot*, into the workshop) and could only be

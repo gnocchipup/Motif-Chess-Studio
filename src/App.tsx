@@ -358,10 +358,16 @@ export default function App() {
   const moveSoundRef = useRef(true);
   /**
    * The phone game screen. Once a game is running there is nothing to set up and nothing to read afterwards, so
-   * only the two player lines (name, rating, clock), the board and a horizontal scoresheet are kept. Finished
-   * games — where the next opponent, the charts and the SF19 report matter — return to the ordinary layout.
+   * only the two player lines (name, rating, clock), the board and a horizontal scoresheet are kept.
    */
   const mobileFocus = view === 'play' && compactPlay && (gameState === 'playing' || gameState === 'paused');
+  /**
+   * A finished game on a phone. The board band — two player lines, the board, the footer, the scoresheet and
+   * the ←/→ controls — is *fixed* at the top and the report scrolls in the panel underneath it, which is how
+   * Lichess reviews a game on a phone: stepping through moves can never scroll the board out from under the
+   * finger, and the arrows are always where the thumb is.
+   */
+  const phoneReview = view === 'play' && compactPlay && gameState === 'finished' && moveRecords.length > 0;
   const [setupCollapsed, setSetupCollapsed] = useState(false);
   const [gameAnalysis, setGameAnalysis] = useState<GameAnalysisReport | null>(null);
   const [pgnCopied, setPgnCopied] = useState(false);
@@ -378,7 +384,8 @@ export default function App() {
   useEffect(() => { window.scrollTo(0, 0); }, [view]);
 
   // The setup panel was scrolled to when Start was pressed; with it gone the page must not stay half-scrolled.
-  useEffect(() => { if (mobileFocus) window.scrollTo({ top: 0 }); }, [mobileFocus]);
+  // A game that ends on a phone becomes the review screen from the top, too.
+  useEffect(() => { if (mobileFocus || phoneReview) window.scrollTo({ top: 0 }); }, [mobileFocus, phoneReview]);
 
   useEffect(() => {
     const list = moveListRef.current;
@@ -386,7 +393,8 @@ export default function App() {
     if (viewPly === null) {
       list.scrollTop = list.scrollHeight;
     } else {
-      list.querySelector('.move-cell.selected')?.scrollIntoView({ block: 'nearest' });
+      // `nearest` on both axes: this must never drag the page sideways, only bring the cell into its own pane.
+      list.querySelector('.move-cell.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }, [moveRecords.length, viewPly]);
 
@@ -1562,12 +1570,19 @@ export default function App() {
       <button type="button" onClick={() => { if (window.confirm('Resign this game?')) finishGame(humanColor === 'w' ? '0-1' : '1-0', 'You resigned.', 'Resignation'); }}><Flag size={13} /> Resign</button>
     </div>
   ) : null;
+  /**
+   * The phone review's own readout. The arrow controls sit under the board while the scoresheet may have
+   * scrolled the move away, so the bar says which ply the board is showing.
+   */
+  const reviewMoveLabel = currentPly === 0
+    ? 'Starting position'
+    : `${Math.ceil(currentPly / 2)}${currentPly % 2 === 1 ? '.' : '...'} ${moveRecords[currentPly - 1]?.san ?? ''}`.trim();
   // The mass builder and mass editor are opened from the Bot library now (no keyboard shortcut).
 
   const bookName = books.find((book) => book.id === draft?.bookId)?.name;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${phoneReview ? 'review-shell' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-top">
           <button type="button" className="brand" onClick={() => setView('play')} aria-label="Motif Chess Studio home">
@@ -1603,13 +1618,13 @@ export default function App() {
         </div>
       </aside>
 
-      <div className={`main-shell view-${view} ${mobileFocus ? 'focus-play-shell' : ''}`}>
+      <div className={`main-shell view-${view} ${mobileFocus ? 'focus-play-shell' : ''} ${phoneReview ? 'review-play-shell' : ''}`}>
         <main className="content">
           <AnimatePresence mode="wait">
             {view === 'play' && (
-              <motion.div key="play" className={`view-content play-view ${mobileFocus ? 'focus-play' : ''}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                {!mobileFocus && <Header eyebrow="01 / THE BOARD" title={<>A game with <em>character.</em></>} description="Play a personality, not just an engine. Every move has a point of view." action={<button className="header-link" type="button" onClick={() => setView('builder')}>Make your own bot <ArrowRight size={16} /></button>} />}
-                <div className="play-grid">
+              <motion.div key="play" className={`view-content play-view ${mobileFocus ? 'focus-play' : ''} ${phoneReview ? 'review-play' : ''}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+                {!mobileFocus && !phoneReview && <Header eyebrow="01 / THE BOARD" title={<>A game with <em>character.</em></>} description="Play a personality, not just an engine. Every move has a point of view." action={<button className="header-link" type="button" onClick={() => setView('builder')}>Make your own bot <ArrowRight size={16} /></button>} />}
+                <div className={`play-grid ${phoneReview ? 'review-grid' : ''}`}>
                   <section className="board-area" aria-label="Live chess game">
                     <PlayerLine
                       name={topIsHuman ? user.username : opponent ? botUsername(opponent) : 'Choose an opponent'}
@@ -1639,7 +1654,7 @@ export default function App() {
                       <button type="button" className="board-tool" onClick={() => setMoveSound((current) => !current)} title={moveSound ? 'Move sound on' : 'Move sound muted'} aria-label={moveSound ? 'Mute move sound' : 'Unmute move sound'} aria-pressed={moveSound}>{moveSound ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
                       <button type="button" className="board-tool" onClick={() => setOrientation((current) => current === 'w' ? 'b' : 'w')} title="Flip board"><RotateCcw size={14} /> Flip board</button>
                     </div>
-                    {mobileFocus && (
+                    {(mobileFocus || phoneReview) && (
                       <div className="mobile-play-bar">
                         <div className="mobile-move-strip" ref={mobileMoveStripRef} aria-label="Move history">
                           {!moveRecords.length ? <span className="mobile-move-empty">Your moves appear here.</span> : moveRecords.map((record, index) => {
@@ -1659,7 +1674,20 @@ export default function App() {
                             );
                           })}
                         </div>
-                        {gameActions}
+                        {/* Finished game on a phone: the arrows live at the lower right, under the board, so a game
+                            can be replayed without the scoresheet — and without ever scrolling the board away. */}
+                        {phoneReview && (
+                          <div className="mobile-review-bar">
+                            <span className="review-ply" aria-live="polite">{reviewMoveLabel}</span>
+                            <div className="history-arrows" role="group" aria-label="Step through the game">
+                              <button type="button" aria-label="Jump to the first position" title="First position" onClick={() => setViewPly(0)} disabled={currentPly === 0}><ChevronLeft size={15} /><ChevronLeft size={15} /></button>
+                              <button type="button" aria-label="Step back one move" title="Previous move" onClick={() => setViewPly(Math.max(0, currentPly - 1))} disabled={currentPly === 0}><ChevronLeft size={18} /></button>
+                              <button type="button" aria-label="Step forward one move" title="Next move" onClick={() => setViewPly(currentPly + 1 >= playedPly ? null : currentPly + 1)} disabled={currentPly >= playedPly}><ChevronRight size={18} /></button>
+                              <button type="button" aria-label="Jump to the latest position" title="Latest position" onClick={() => setViewPly(null)} disabled={!isHistorical}><ChevronRight size={15} /><ChevronRight size={15} /></button>
+                            </div>
+                          </div>
+                        )}
+                        {mobileFocus && gameActions}
                       </div>
                     )}
                   </section>

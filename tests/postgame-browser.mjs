@@ -73,6 +73,8 @@ try {
 
   // Switch to Move Times tab and click bar #1 -> board & scoresheet jump to ply 1
   await page.getByRole('tab', { name: 'Move Times', exact: true }).click();
+  // The chart carries the remaining-clock overlay: one line per side, drawn over the spent-time bars.
+  assert.equal(await page.locator('.times-chart-svg .remaining-line').count(), 2, 'Move Times must overlay both clocks');
   await page.locator('.times-chart-svg .time-bar').first().click();
   await page.getByText(/VIEWING PLY 1 OF/).waitFor();
   await page.getByRole('tab', { name: 'Advantage', exact: true }).click();
