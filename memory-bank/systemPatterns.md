@@ -495,7 +495,16 @@ schedule did not complete.
   panel can show and copy it after a reload.
 - **Persisted state is always normalized.** `normalizeBot` clamps every tuning field and migrates
   legacy profiles (missing fields fall back to `DEFAULT_TUNING`, one flat breadth becomes a flat
-  curve).
+  curve). A file is no different: `botPack.ts` runs every entry through `normalizeBot` on the way in (and
+  refuses an unreadable v2 model by name rather than letting it be downgraded to the motif policy), so a
+  hand-edited pack hits exactly the clamps a profile read from IndexedDB hits.
+- **A file that carries data into a library merges; only a backup replaces.** `Load bots` (`botPack.ts` →
+  `applyBotImport`) answers a collision the way a file manager does — ignore, replace, or keep both under a new
+  name — and never calls `replaceWorkspace`. The file carries no `id` or timestamps (they point into one browser), so
+  *replace* keeps those from the saved record and overwrites what the file does carry. **Books are matched by content,
+  not by name**: the same `.bin` already in the library is reused, so loading a pack twice saves nothing twice and every
+  duplicate bot shares one book, while a same-named but different book is renamed. Only books an accepted bot opens with
+  are written — ignoring a bot must not litter the library with its repertoire.
 - **Budgeted async loops** yield to the event loop (`checkpoint`), honor `shouldAbort`, and throw
   sentinels instead of returning partial "results".
 - **A UI yield is a task, not a timer.** Anything that stops mid-loop to let the page paint calls

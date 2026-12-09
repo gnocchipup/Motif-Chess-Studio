@@ -8,6 +8,7 @@ import {
   FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import BuilderV2 from './components/BuilderV2';
+import BotImportDialog from './components/BotImportDialog';
 import MassBuilder from './components/MassBuilder';
 import MassEdit from './components/MassEdit';
 import RatingHistogram from './components/RatingHistogram';
@@ -38,6 +39,7 @@ import { findPremoveMove, type Premove } from './lib/premove';
 import { playMoveSound, unlockMoveSound } from './lib/sound';
 import type { PendingHumanGame } from './hooks/useRunners';
 import { botUsername, rateFullGame, validUsername } from './lib/identity';
+import { applyBotImport, botPack, planBotImport, readBotPackFile, type BotImportBook, type BotImportItem } from './lib/botPack';
 import { buildSfFitSamples, fitSfSliders } from './lib/sfFit';
 import { QUALITY_BAND_LABEL, QUALITY_BANDS, summarizeQuality } from './lib/playerQuality';
 import { collectQualitySamples, QUALITY_DEPTH, QUALITY_LINES } from './lib/qualityAssess';
@@ -240,6 +242,10 @@ export default function App() {
   /** The saved v2 bot the model workshop is editing; '' means a fresh model bot. */
   const [builderV2BotId, setBuilderV2BotId] = useState('');
   const [libraryQuery, setLibraryQuery] = useState('');
+  /** A bot file being loaded that has conflicts: the plan the dialog is editing, the file's name, and its books. */
+  const [botImport, setBotImport] = useState<{ plan: BotImportItem[]; fileName: string; warnings: string[] } | null>(null);
+  /** The decoded books of the file being loaded — held here until the dialog is answered. */
+  const pendingBooksRef = useRef<BotImportBook[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [engineStatus, setEngineStatus] = useState<BrowserEngine['status']>('idle');
@@ -1147,6 +1153,75 @@ export default function App() {
     } catch { showNotice('Could not delete this bot.', true); }
   }
 
+  /**
+   * *Save all bots*: the library's own file — every bot with its Elo, its play style, its frozen model and the Polyglot
+   * book it opens with. A v2 bot without its book has no repertoire at all (the model never learned the first moves),
+   * so the book is what makes a loaded bot open the way it does at home. What it still leaves out is the player profile,
+   * which is what separates it from **Data & storage → Download backup** (that one replaces a library; this one merges
+   * into one).
+   */
+  function saveAllBots() {
+    if (!bots.length) return showNotice('There are no bots to save yet.', true);
+    const file = botPack(bots, books);
+    downloadFile(JSON.stringify(file, null, 2), `motif-bots-${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
+    const packed = file.books?.length ?? 0;
+    showNotice(`Saved all ${bots.length} bots with their ratings and play styles${packed ? `, and ${packed} opening book${packed === 1 ? '' : 's'}` : ''}. No player profile.`);
+  }
+
+  /**
+   * *Load bots*: a pack, a whole backup, or one shared bot file — anything `readBotPackFile` understands, books
+   * included. Conflicts open the file-copy dialog; a file of entirely new bots is simply added.
+   */
+  async function loadBotsFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const read = readBotPackFile(JSON.parse(await file.text()));
+      pendingBooksRef.current = read.books;
+      const plan = planBotImport(read.entries, botsRef.current, read.books);
+      if (!plan.some((item) => item.conflict)) { await finishBotImport(plan, read.warnings); return; }
+      setBotImport({ plan, fileName: file.name, warnings: read.warnings });
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'That file could not be read as bots.', true);
+    }
+  }
+
+  /** Write the decided bots (and any books they open with) and say what happened, in the words the dialog used. */
+  async function finishBotImport(items: BotImportItem[], warnings: string[] = []) {
+    const result = applyBotImport({
+      items,
+      bots: botsRef.current,
+      books: pendingBooksRef.current,
+      existingBooks: booksRef.current,
+    });
+    const parts = [
+      result.added ? `${result.added} added` : '',
+      result.replaced ? `${result.replaced} replaced` : '',
+      result.duplicated ? `${result.duplicated} kept as a copy` : '',
+      result.ignored ? `${result.ignored} skipped` : '',
+      result.books.length ? `${result.books.length} opening book${result.books.length === 1 ? '' : 's'}` : '',
+    ].filter(Boolean);
+    const caveat = warnings.length ? ` ${warnings[0]}${warnings.length > 1 ? ` (+${warnings.length - 1} more)` : ''}` : '';
+    if (!result.written.length) {
+      pendingBooksRef.current = [];
+      setBotImport(null);
+      showNotice(`Nothing loaded: ${parts.join(' · ') || 'that file had no bots'}.${caveat}`);
+      return;
+    }
+    try {
+      for (const book of result.books) await saveBook(book);
+      for (const bot of result.written) await saveBot(bot);
+      if (result.books.length) setBooks((current) => [...current, ...result.books]);
+      setBots(result.library);
+      pendingBooksRef.current = [];
+      setBotImport(null);
+      showNotice(`Bots loaded — ${parts.join(' · ')}.${caveat}`);
+    } catch {
+      showNotice('Could not save the loaded bots. Check available space or permissions.', true);
+    }
+  }
+
   async function uploadPgn(event: ChangeEvent<HTMLInputElement>, creator = false) {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -1882,10 +1957,17 @@ export default function App() {
                 <Header eyebrow="04 / BOT LIBRARY" title={<>Your stable of <em>players.</em></>} description="Every personality you have built lives here. Open one to edit it, or start a fresh profile from scratch." action={<button type="button" className="primary-button" onClick={startNewBot}><Plus size={16} /> New bot</button>} />
                 <div className="bot-library-toolbar">
                   <label className="form-field bot-library-search"><span>SEARCH</span><input value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Search by name, handle or style" /></label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div className="bot-library-tools">
                     <span className="bot-library-count">{bots.length} {bots.length === 1 ? 'BOT' : 'BOTS'}</span>
                     <button type="button" className="board-tool" title="Mass create bots (Lichess)" aria-label="Mass create bots" onClick={() => setView('mass')}><Layers size={16} /></button>
                     <button type="button" className="board-tool" title="Mass edit bot play style" aria-label="Mass edit bots" onClick={() => setView('massedit')}><SlidersHorizontal size={16} /></button>
+                    {/* The library's own file: every bot with its rating, no player profile and no books. */}
+                    <button type="button" className="board-tool" title="Save every bot as one .json: ratings, models and play styles, without your player profile or opening books" aria-label="Save all bots" onClick={saveAllBots}><Download size={16} /> Save all</button>
+                    {/* One button for all three files a bot can arrive in: a pack, a backup, or a shared bot. */}
+                    <label className="board-tool" title="Load bots from a saved pack, a shared bot file or a backup. Bots you already have can be ignored, replaced or kept as a copy.">
+                      <Upload size={16} /> Load
+                      <input type="file" accept=".json,application/json" hidden onChange={(event) => { void loadBotsFile(event); }} />
+                    </label>
                   </div>
                 </div>
                 <RatingHistogram ratings={bots.map((bot) => bot.rating)} />
@@ -1905,6 +1987,15 @@ export default function App() {
                     <div className="empty-library bot-library-empty"><Library size={35} strokeWidth={1.2} /><h3>{bots.length ? 'No matches' : 'No bots yet'}</h3><p>{bots.length ? 'Try a different search.' : 'Build your first personality and it will appear here.'}</p></div>
                   )}
                 </div>
+                {/* Only a file with a conflict opens this: everything else is added straight away. */}
+                {botImport && (
+                  <BotImportDialog
+                    items={botImport.plan}
+                    fileName={botImport.fileName}
+                    onCancel={() => setBotImport(null)}
+                    onApply={(items) => { void finishBotImport(items, botImport.warnings); }}
+                  />
+                )}
               </motion.div>
             )}
 

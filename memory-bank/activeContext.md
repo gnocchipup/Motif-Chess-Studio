@@ -1,5 +1,88 @@
 # Active Context
 
+## Added (2026-12-09 — a bot library you can carry: **Save all bots** / **Load bots**)
+
+The library could share **one** bot (builder → *Share bot (.json)* → *Import bot*, into the workshop) and could only be
+moved as a whole **backup**, which replaces the library, the books and the profile. The user asked for the obvious
+middle: save every bot, ratings included, with no user info, and load them back with the file-manager answers to a
+collision — then asked the follow-up that decides whether the feature is worth anything: *"can user B get magnus **and**
+magnusbook, or only magnus?"* The first version answered "only magnus", which is why the pack is now **version 2 and
+carries the books**. Also asked — and answered in the README — was the confusion underneath: **Save bot** writes to
+IndexedDB, **Share bot (.json)** is the file, and yes, that file is what **Import bot** reads.
+
+- **New `src/lib/botPack.ts`** — the *bot pack*: `{ format: 'motif-chess-studio/bot-pack', version: 2, exportedAt,
+  bots: [...], books: [...] }`. An entry is `BotPackEntry = Omit<BotProfile, 'id' | 'createdAt' | 'updatedAt' |
+  'bookId'> & { book?: string }`: the first four are pointers into one browser (an id, local history, a `.bin` in *this*
+  IndexedDB) so they never travel, and `book` replaces the link — the **key of a book in the same file**, meaningless
+  anywhere else. `rating` and `games_played` travel (the point: "including their current ratings"). `botPackEntry` names
+  every field explicitly so a future profile field cannot be exported by accident, and there is still no `user` key.
+- **The book travels, because a bot without one is not the bot.** A v2 model never learned its first `skipMoves` moves —
+  the opening book is the whole difference between "my repertoire" and "Stockfish's top choice" (the 2026-12-07
+  "it doesn't know my opening" report). `botPack(bots, books)` inlines each used book as base64 in `books`
+  (`encodeBookData`, the same encoder `exportWorkspace` uses — both now live in `storage.ts`, so a backup and a pack
+  cannot drift), **once per book**: two bots built from one repertoire share a key and ship one copy. A bot whose
+  `bookId` does not resolve simply ships without a book, which is exactly what it plays with here.
+- **One reader for three files.** `readBotPackFile` detects a pack, a `motif-chess-studio` v2 **backup** (its bots *and*
+  books, so a backup can be raided for personalities without replacing everything) or a single **shared bot / bare
+  model** (`readSharedBotFile`), and returns `{ entries, books, source, warnings }`. Every entry is built through
+  `normalizeBot` (`entryFrom`), so a hand-edited file hits exactly the clamps a profile read from IndexedDB hits (win
+  floor 250 → 100, gate depth over the engine ceiling → `MAX_MATERIAL_PLY`, a non-numeric rating → 1500, unknown keys
+  dropped). Tuning is read through a key whitelist, and `policy` is never read: a bot is a v2 bot when it brought a
+  **validated** model. A model `normalizeV2Model` rejects is refused **by name** — silently downgrading to the motif
+  policy would play a bot that is not the one in the file. A **book** is the one thing dropped rather than fatal
+  (`booksFrom`: truncated base64, or bytes that are not whole 16-byte Polyglot entries) — it is an attachment, not the
+  personality — but it goes into `warnings` ("Broken book could not be read, so a bot that used it arrives without an
+  opening book") and the toast repeats it, plus a second warning when a bot points at a book the file does not hold.
+- **The three file-copy answers, as pure functions.** `planBotImport(entries, existing, books)` marks a conflict when the
+  `mbot_` handle already exists (that handle is the bot's identity in PGNs, standings and the ladder) and defaults it to
+  `ignore`; it also carries the incoming book's **name**, so the dialog can say what arrives with the bot.
+  `applyBotImport({ items, bots, books, existingBooks })` returns `{ library, written, books, added, replaced,
+  duplicated, ignored, attached }`: **ignore** writes nothing; **replace** keeps the saved record's `id` and
+  `createdAt`, takes the book the file carries and keeps the attached one only when the file has none; **duplicate**/*add*
+  makes a fresh record with `uniqueBotName`, which renames against **handles** — `botUsername` cuts its slug at 20
+  characters, so `Name (2)` can still collide and the base is shortened until the suffix lands inside that window. Two
+  identically named bots *inside one file* are renamed on their own, because nothing is in conflict and nothing may be
+  overwritten.
+- **Books are matched by bytes, and only kept ones are saved.** `bookIdFor` looks for identical `data` in the library
+  first (`sameBook`), so loading the same pack twice reuses the `.bin` instead of saving it again, and 32 duplicated bots
+  share 17 books; a *different* book with the same name becomes `Name (2)` (`uniqueBookName`, case-insensitive); and a
+  book is only created when an accepted bot actually opens with it, so ignoring a bot does not litter the library with
+  its repertoire.
+- **New `src/components/BotImportDialog.tsx`** — the dialog a file manager shows: one row per bot with its handle, Elo,
+  games, policy **and the book it arrives with**, the conflict named underneath ("Your library has **Spear6000** — Elo
+  1641, 13 games, with an opening book"), a per-row Ignore / Replace / Duplicate, and **Do this for all N conflicts**,
+  which spreads the answer you just gave. It only opens when something conflicts: an all-new file is added straight away,
+  because a dialog that can only say yes is in the way. Esc, the ×, the overlay and Cancel all dismiss it.
+- **`App.tsx`** — the library toolbar gained `Save all` and `Load` (labelled `.board-tool`s beside the mass create/edit
+  icons; `.bot-library-tools` replaces the inline flex). `saveAllBots` downloads `motif-bots-<date>.json` (810 KB for the
+  shipped 16 bots + 16 books, models included); `loadBotsFile` holds the decoded books in `pendingBooksRef`, plans, skips
+  the dialog when nothing conflicts, and `finishBotImport` saves the new books through `saveBook` and then the bots
+  through `saveBot`, toasting the counts (`Bots loaded — 3 added · 2 opening books`, or `Nothing loaded: 2 skipped`) with
+  the first warning appended. It never calls `replaceWorkspace`: loading merges.
+- **Tests.** New `tests/botpack.ts` pins the file (no `user`, no ids, Elo travels, the model survives, the book rides
+  along **once** for two bots with its bytes and re-measured counts intact), the round trip into an empty library (bot
+  *and* book), the same `.bin` reused on a second load, `Name (2)` for a different book with the same name, each of the
+  three answers (replace takes the file's book; a file with no book leaves the attached one alone; duplicate is
+  `Name (2)` sharing the imported book), the in-file double, the handle-window rename, the shared-bot / bare-model /
+  backup sources (a backup's `bookId` becomes the file's `book` link, so a bot loaded out of a backup still opens with
+  its repertoire), every refusal sentence, a corrupt book costing only the book, and the clamps.
+  `test-artifacts/botpack-check.mjs` (gitignored, Playwright) runs it against the shipped 16-bot library: save → 16 bots,
+  no profile, 16 books (810 KB), the dialog lists 16 conflicts and names each book, *Do this for all* + Replace keeps the
+  library at 16 **and reuses all 17 books**, Duplicate doubles it to 32 with `Spear6000 (2)` at ELO 1641 while the book
+  count stays 17, the imported copy's builder reads `Attached: Spear6000 · opening`, and an all-new file is added without
+  a dialog with its book intact (`botpack-dialog.png`).
+- **Backup vs pack, measured (same day, question: "my backup json carries the books right?").** Yes: `exportWorkspace`
+  base64s the **whole** book store, attached or not, and autosave re-writes it 900 ms after any change to `bots`, `books`
+  or `user` (`useEffect` on those three, `writeBackupHandle` → false without permission, which shows as
+  NEEDS PERMISSION). `test-artifacts/backup-books-check.mjs` proves the recovery: upload a hand-built one-entry
+  `.bin` the seed does not ship (16 bytes: key / move / weight / learn — a valid Polyglot book by `inspectBook`'s rules,
+  named after the file), download a backup (18 books, every one base64, the unattached probe included and byte-identical),
+  wipe the origin with CDP `Storage.clearDataForOrigin`, reload → **17 books again, i.e. the shipped seed re-seeds the
+  library** and nothing of ours survives (this is the part users are surprised by), then *Load backup JSON* → all 18
+  books back, the probe reading `1 positions / 1 moves`, and a second export byte-identical. So the honest answer is
+  "yes, **if** a backup file exists": nothing outside IndexedDB holds a `.bin` until one is downloaded or linked, and
+  the handle lives in IndexedDB (`handles` store), so a wipe loses the *link*, never the file.
+
 ## Added (2026-12-09 — a blunder says *why*: **M** missed a win, **L** gave material away)
 
 A `??` was a bare label. Now every blunder carries the bot builder's own two readings, so the review and the bot

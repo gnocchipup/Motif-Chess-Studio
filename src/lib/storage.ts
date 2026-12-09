@@ -237,6 +237,20 @@ function base64FromBuffer(buffer: ArrayBuffer): string {
   return btoa(chunks.join(''));
 }
 
+/**
+ * A Polyglot `.bin` as base64 text, and back. Books are `ArrayBuffer`s, so any file that carries one (a backup, a bot
+ * pack) has to encode it; both directions live here so a backup and a pack cannot drift apart in how they do it.
+ */
+export function encodeBookData(buffer: ArrayBuffer): string {
+  return base64FromBuffer(buffer);
+}
+
+/** Throws on text that is not base64 — the caller decides whether that loses a book or the whole file. */
+export function decodeBookData(text: string): ArrayBuffer {
+  const binary = atob(text);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0)).buffer;
+}
+
 export function exportWorkspace(bots: BotProfile[], books: BookRecord[], user: UserProfile): string {
   return JSON.stringify({
     format: 'motif-chess-studio', version: 2, exportedAt: new Date().toISOString(),
@@ -253,9 +267,7 @@ export function importWorkspace(raw: string): { bots: BotProfile[]; books: BookR
   }
   const books: BookRecord[] = backup.books.map((item: Record<string, unknown>) => {
     if (typeof item.data !== 'string' || typeof item.id !== 'string' || typeof item.name !== 'string') throw new Error('Invalid book in backup.');
-    const binary = atob(item.data);
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const data = bytes.buffer;
+    const data = decodeBookData(item.data);
     const details = inspectBook(data);
     return { ...item, ...details, data } as BookRecord;
   });

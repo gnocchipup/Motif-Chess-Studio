@@ -303,14 +303,40 @@ The app is a static browser application. It does not need a backend, account, se
 - **Downloading from Lichess is one request, not a batch.** The export endpoint streams a whole PGN in one response (there is no page/cursor parameter), and Lichess throttles that stream to about 25 games a second for anonymous callers, so splitting a single download into 25-game requests would only multiply round trips. The app therefore keeps one request per player, reads the body as it arrives (**a progress bar** instead of a changing count, and **Stop** aborts the stream), and honours the API's "only make one request at a time" by spacing consecutive Lichess calls at least 1.2 s apart across the whole app — so a mass run waits between players. A `429` pauses that download with `Retry-After` (or exponential backoff) *and* holds every later request for a minute. A **hidden tab** is throttled by the browser (timers drop to one second, then to once a minute, and the page may be frozen), which is why a background mass build can look stalled until you return: the work no longer waits on a timer, and the mass builder says so when the tab is in the background.
 
 Use **Data & storage > Download backup** to export one JSON file containing the player profile, bot profiles/ratings, and complete base64-encoded `.bin` contents. **Load backup JSON** replaces the current local bot/book library and restores the profile. The latest tournament snapshot (standings and finished games) is stored separately in the same browser's IndexedDB and is not part of this JSON export. The active study session and interface preferences live in localStorage and are not included. Ordinary one-off play games are not kept as a persistent game archive. The engine choice is a browser preference, not part of the backup.
+**The backup is the only copy of your books that lives outside the browser.** Every book in the library is written into it — base64, byte for byte, including books no bot is attached to — so if the browser profile, the site data or the whole machine is lost, the books come back with the bots. Two consequences worth knowing: the file exists only once you download it or link it (**New backup file** / **Use existing backup**, Chromium, autosaved about a second after every change), and a browser whose storage has been cleared starts again from the shipped library, so after a wipe you restore with **Load backup JSON** (or *Use existing backup*, which imports it and re-links autosave). Clearing site data also forgets the linked file's *handle* — the file itself is untouched, you only have to point at it again. Unlike the bot library's own *Save all* pack, which carries only the books a bot opens with, a backup carries the whole book library.
 **Sharing one bot.** *Bot builder v2 → **Share bot (.json)*** writes a single file that holds the fitted model **and** the
 play style which decides its moves — the win floor, the leak, motif blindness, the repetition penalty, the material error
 floor with its three ply bands, the win-sight bands and move randomness — plus the bot's name and description.
 ***Import bot*** reads it back into the workshop (then **Save bot** adds it to the library). The model keeps its own fields
 at the top level, so a bare model file from before sharing still loads — it carries no play style, so the sliders already
 on screen stand, and the builder says so. Imported sliders are clamped to their real ranges, an unknown file format or a
-file written by a newer version is refused, and the opening book is **not** included (a Polyglot `.bin` is a separate
-artifact: attach one after importing, or let the model play its own first moves).
+file written by a newer version is refused, and the opening book is **not** included in this one-bot file (a Polyglot
+`.bin` is a separate artifact: attach one after importing, or let the model play its own first moves). **Save bot**,
+**Save as new bot** and **Share bot** are three different things: the first two write to *this browser's* library, and
+only **Share bot** produces a file.
+
+**Saving and loading the whole library — with the opening books.** *Bot library → **Save all*** writes one
+`motif-bots-<date>.json` holding every bot — the Elo and game count it has settled at, its play style, its frozen model —
+**and the Polyglot book it opens with**, base64-encoded exactly as a backup stores one. The books are there because a v2
+bot without one has no repertoire at all: the model never learned its first moves, so it answers like an engine. A book
+used by two bots is written once, and a bot with no book says so by simply having none. What the file still leaves out is
+your player profile, which is what separates it from **Data & storage → Download backup**: a backup replaces a library
+(profile, bots, ratings and books), while this one is loaded *into* one.
+***Load***, next to it, reads it back — and also accepts one *Share bot* file, a bare model, or a whole backup, taking
+each bot's book out of that last one too.
+Loading merges; it never replaces the library. A bot whose `mbot_` handle is already there opens the same choice a file
+manager gives when you copy files into a folder that has them: **Ignore** (keep yours, skip this one), **Replace**
+(overwrite it — the record keeps its place in the list and its creation date, and takes the book the file carries, or
+keeps the one already attached when the file has none), or **Duplicate** (keep both; the arrival is renamed `Name (2)`,
+`Name (3)`…). **Do this for all N conflicts** applies the answer you just gave to every other conflict. A file whose bots
+are all new is added without asking. Elo travels as written, so a bot arrives at the rating it settled at and a *Replace*
+overwrites the saved rating too. Each row also names the book the bot arrives with, and the bot in your library it would
+land on.
+A book is matched by its **bytes**, never by its name: loading a pack twice reuses the `.bin` already in your library
+instead of saving a second copy, a book shared by several bots is stored once, and a *different* book that happens to
+have the same name arrives as `Name (2)`. A `.bin` that cannot be read costs that book, not the bot — the bot still
+arrives, without a repertoire, and the toast says which book failed and why. Books attached to a bot you *ignore* are not
+imported: the library only gains repertoires something actually opens with.
 
 
 
@@ -330,7 +356,7 @@ github.io serves the site over HTTPS, which the File System Access API (linked a
 
 ## Verification And Credits
 
-Run `npx tsx tests/smoke.ts` for chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game-runner checks, `npx tsx tests/tactics.ts` for puzzle fixtures and clock/cancellation regressions, `npx tsx tests/material.ts` for option B (port fidelity, gate thresholds, Stockfish exemption, legacy-bot migration), `npx tsx tests/rating-fit.ts` for gauntlet pairing, full-game Elo, `mbot_` handles, Stockfish-fit recovery, puzzle data and autosave writes, and `npx tsx tests/features2.ts` for premove destinations (lenient queue, strict fire), the search-ply breadth curve, arena pairing, Lichess/Chess.com filters and 3-ply rollouts. `npx tsx tests/pgn-fetch.ts` covers the streamed download (progress, abort, one-request-at-a-time pacing, Retry-After). Browser suites (`browser`, `arena`, `layout`, `rating-browser`, `tactics-browser`, `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `mass-builder`, `mobile-play`, `premove`, `drag`) exercise gameplay, study sessions, human/arena tournaments, Chess.com fetching (stubbed) and premoves in Chromium when a local Vite server is available.
+Run `npx tsx tests/smoke.ts` for chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game-runner checks, `npx tsx tests/botpack.ts` for the library's own file (*Save all bots* / *Load bots*: what it carries, the three conflict answers, and every refusal), `npx tsx tests/tactics.ts` for puzzle fixtures and clock/cancellation regressions, `npx tsx tests/material.ts` for option B (port fidelity, gate thresholds, Stockfish exemption, legacy-bot migration), `npx tsx tests/rating-fit.ts` for gauntlet pairing, full-game Elo, `mbot_` handles, Stockfish-fit recovery, puzzle data and autosave writes, and `npx tsx tests/features2.ts` for premove destinations (lenient queue, strict fire), the search-ply breadth curve, arena pairing, Lichess/Chess.com filters and 3-ply rollouts. `npx tsx tests/pgn-fetch.ts` covers the streamed download (progress, abort, one-request-at-a-time pacing, Retry-After). Browser suites (`browser`, `arena`, `layout`, `rating-browser`, `tactics-browser`, `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `mass-builder`, `mobile-play`, `premove`, `drag`) exercise gameplay, study sessions, human/arena tournaments, Chess.com fetching (stubbed) and premoves in Chromium when a local Vite server is available.
 
 - [Stockfish.js](https://github.com/nmrugg/stockfish.js) / GPLv3; the distributed license is in `public/stockfish/Copying.txt`.
 - [BinProp](https://github.com/oripress/BinProp) / MIT; motif ideas and names from Ori Press and Alexander Golubev.

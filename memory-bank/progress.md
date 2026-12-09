@@ -520,3 +520,37 @@ number did grow by one row's worth of slack.
     Verified: `tests/modelv2.ts` (whole-budget / floor / legacy-cap / `engineBuild` / realised-depth assertions),
     `smoke`, `quality`, `features2`, `tsc --noEmit`, `vite build` 3 818.85 kB, `polish-check.mjs`
     (`spent 0.7s (2.5s search) / motif on lite / … · d8 · …`) and `slider-check.mjs`.
+
+30. **A bot library you can carry: *Save all bots* / *Load bots* (2026-12-09, latest).** The builder could share one bot;
+    the library could only be moved as a whole backup (which replaces everything, books and profile included). Now
+    `src/lib/botPack.ts` defines a **bot pack** — `motif-chess-studio/bot-pack` **v2**: every bot's profile minus
+    `id` / `createdAt` / `updatedAt` / `bookId` (no dangling links, no local history) with `rating`, `games_played` and
+    the frozen `modelV2` kept, **plus `books`** — the Polyglot `.bin`s base64-encoded (`encodeBookData`, the encoder
+    `exportWorkspace` uses, now shared in `storage.ts`), one copy per book, linked by an entry's `book` key.
+    `botPack(bots, books)` builds it and `readBotPackFile()` reads it (and returns `warnings`).
+    **Why books:** the user's follow-up — *"can user B get magnus **and** magnusbook?"* — and the answer was no: a v2 bot
+    without its book plays Stockfish's first choice, because the model never learned the first `skipMoves` moves. Loading
+    matches a book by **content** (`sameBook`), so a second load reuses the `.bin` already there, 32 duplicated bots share
+    17 books, and a same-named but different book becomes `Name (2)` (`uniqueBookName`); only books an accepted bot opens
+    with are saved. A `.bin` that will not decode costs the book, not the bot, and says so in `warnings` + the toast.
+    Reading also accepts one *Share bot* file, a bare model, and a whole `motif-chess-studio` v2 backup (its bots **and**
+    books, with the backup's `bookId` becoming the file's `book` link), so three different files reach one button; every
+    entry goes through `normalizeBot` in `entryFrom`, with tuning read through a key whitelist and an **unreadable model
+    refused by name** instead of being silently downgraded to the legacy policy. Loading merges: `planBotImport` marks a
+    conflict by `mbot_` handle (default `ignore`, because doing nothing must never lose a saved bot) and
+    `applyBotImport({ items, bots, books, existingBooks })` writes `ignore` / `replace` (keeps the record's id and
+    creation date, takes the file's book and keeps the attached one only when the file has none; everything the file
+    carries is overwritten, Elo included) / `duplicate` (new id, `Name (2)` via `uniqueBotName`, which renames against
+    **handles**, not names, since `botUsername` cuts its slug at 20 characters). New
+    `src/components/BotImportDialog.tsx` is the file-copy dialog — per-conflict Ignore/Replace/Duplicate, the book each
+    bot arrives with, plus **Do this for all N conflicts** — and it only opens when something actually conflicts.
+    Library toolbar: `Save all` and `Load` (`.board-tool`, labelled) beside the mass create/edit icons; the loader writes
+    the books through `saveBook` and the bots through `saveBot`, toasting `Bots loaded — 3 added · 2 opening books`.
+    Verified: new `tests/botpack.ts` (format, no profile/ids, Elo travels, the book carried once with its bytes intact,
+    round trip, book reuse, same-name renaming, all three answers, the in-file double, handle-window renaming, shared bot
+    + bare model + backup sources, every refusal, a corrupt book losing only the book, and the clamps a hand-edited file
+    hits), `tsc --noEmit`, `vite build` 3 914.26 kB, and `test-artifacts/botpack-check.mjs` (Playwright on the shipped
+    16-bot library: save → 16 bots / no `user` / 16 books / 810 KB, dialog lists 16 conflicts with their books, *Do this
+    for all* + Replace keeps the library at 16 and reuses all 17 books, Duplicate doubles it to 32 with `Spear6000 (2)`
+    at ELO 1641 and no new `.bin`, the copy's builder reads `Attached: Spear6000 · opening`; screenshot
+    `botpack-dialog.png`).

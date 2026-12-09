@@ -75,7 +75,14 @@ for the off-list move, and §E — a one-ply `b3b2` reading `gain 100 · gainPly
 which is what the game's move note shows: `material −5 · converted +1.00 @p1`). `bot-tuning-check.mjs` (prints the gate
 every bot *record* carries from a workspace backup, flags a v2 bot with the material tier off, duplicate names, and says
 so when handed a model JSON, which carries no tuning at all). `material-floor-persist-check.ts` (edit → save → reload keeps
-the sliders).
+the sliders). `botpack-check.mjs` (Playwright: library → **Save all** → the pack holds 16 bots with no `user` / ids but
+every Elo, plus the 16 `.bin` books (810 KB); **Load** it back → the conflict dialog lists 16 and names each book,
+*Do this for all* + **Replace** keeps the library at 16 and reuses all 17 books, then **Duplicate** doubles it to 32 with
+`Spear6000 (2)` at ELO 1641 and not one extra `.bin`, and the copy's builder reads `Attached: Spear6000 · opening`;
+screenshot `botpack-dialog.png`). `backup-books-check.mjs` (Playwright: upload a one-entry `.bin` the seed does not ship →
+**Download backup** holds all 18 books byte-identical, the unattached one included → wipe the origin with CDP
+`Storage.clearDataForOrigin` → the reload shows the 17 shipped books and no probe (the wipe was real, and the app
+re-seeds) → **Load backup JSON** restores all 18 with identical bytes).
 
 
 
@@ -99,6 +106,16 @@ Playwright output goes to `test-artifacts/` (gitignored).
   profile in Data & storage, the opponent list / ladder / library / book list matching the seed, a real reply from a
   seeded bot (`Clock … / book`), the export keeping all 16 Elo, and a reload that does not seed twice.
 
+- `tests/botpack.ts` — the library's own file (*Save all bots* / *Load bots*): the pack carries no `user` and no ids but
+  does carry every rating, game count, play style, frozen model **and the opening book each bot opens with** (base64, one
+  copy per book, re-measured counts); a round trip into an empty library brings the bot *and* the book; a second load
+  reuses the same `.bin` by content; a different book with the same name becomes `Name (2)`; the three conflict answers
+  (ignore writes nothing; replace keeps `id`/`createdAt` and takes the file's book, or keeps the attached one when the
+  file has none; duplicate is `Name (2)` sharing the imported book); two identically named bots in one file renamed on
+  their own; the handle-window rename (`botUsername` cuts at 20 characters); a shared bot file, a bare model and a whole
+  backup (whose `bookId` becomes the file's `book` link) read through the same entry point; every refusal (not a bot
+  file, no bots, newer version, no name, an unreadable model named); a corrupt `.bin` costing only the book, with a
+  warning; and the clamps a hand-edited entry hits.
 - `tests/smoke.ts` — chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game runner.
 - `tests/quality.ts` — Lichess band thresholds vs `classifyWinDrop`, mover-POV win%, Dirichlet
   smoothing, monotone rank curve, band-mixture invariants, a 4,000-draw sampler check, profile
