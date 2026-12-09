@@ -70,7 +70,9 @@ IndexedDB, **Share bot (.json)** is the file, and yes, that file is what **Impor
   no profile, 16 books (810 KB), the dialog lists 16 conflicts and names each book, *Do this for all* + Replace keeps the
   library at 16 **and reuses all 17 books**, Duplicate doubles it to 32 with `Spear6000 (2)` at ELO 1641 while the book
   count stays 17, the imported copy's builder reads `Attached: Spear6000 · opening`, and an all-new file is added without
-  a dialog with its book intact (`botpack-dialog.png`).
+  a dialog with its book intact (`botpack-dialog.png`). It also reads the **`title` of the Save all button**: the
+  tooltip is the only place a user learns what the file holds, and it still said "without your player profile or
+  opening books" for a while after the pack started carrying them — behaviour and copy can drift, so both are pinned.
 - **Backup vs pack, measured (same day, question: "my backup json carries the books right?").** Yes: `exportWorkspace`
   base64s the **whole** book store, attached or not, and autosave re-writes it 900 ms after any change to `bots`, `books`
   or `user` (`useEffect` on those three, `writeBackupHandle` → false without permission, which shows as

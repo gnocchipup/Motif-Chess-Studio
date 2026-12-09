@@ -1961,10 +1961,10 @@ export default function App() {
                     <span className="bot-library-count">{bots.length} {bots.length === 1 ? 'BOT' : 'BOTS'}</span>
                     <button type="button" className="board-tool" title="Mass create bots (Lichess)" aria-label="Mass create bots" onClick={() => setView('mass')}><Layers size={16} /></button>
                     <button type="button" className="board-tool" title="Mass edit bot play style" aria-label="Mass edit bots" onClick={() => setView('massedit')}><SlidersHorizontal size={16} /></button>
-                    {/* The library's own file: every bot with its rating, no player profile and no books. */}
-                    <button type="button" className="board-tool" title="Save every bot as one .json: ratings, models and play styles, without your player profile or opening books" aria-label="Save all bots" onClick={saveAllBots}><Download size={16} /> Save all</button>
+                    {/* The library's own file: every bot with its rating and the book it opens with (no player profile). */}
+                    <button type="button" className="board-tool" title="Save every bot as one .json: ratings, play styles, models and the opening book each one plays. Your player profile is not included." aria-label="Save all bots" onClick={saveAllBots}><Download size={16} /> Save all</button>
                     {/* One button for all three files a bot can arrive in: a pack, a backup, or a shared bot. */}
-                    <label className="board-tool" title="Load bots from a saved pack, a shared bot file or a backup. Bots you already have can be ignored, replaced or kept as a copy.">
+                    <label className="board-tool" title="Load bots from a saved pack, a shared bot file or a backup — opening books included. Bots you already have can be ignored, replaced or kept as a copy.">
                       <Upload size={16} /> Load
                       <input type="file" accept=".json,application/json" hidden onChange={(event) => { void loadBotsFile(event); }} />
                     </label>
