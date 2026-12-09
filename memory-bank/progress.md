@@ -110,7 +110,10 @@
   annotated PGN export, clickable eval/time charts. Every `??` also carries the bot builder's own
   reading of *why*: **M** missed a material win or mate inside 12 plies, **L** the move's own line ends
   down material or gets mated (`src/lib/blunderNote.ts`, the win-conversion and material-gate rules
-  reused) — shown in the move list, the ply inspector, the side totals and the PGN comment.
+  reused) — shown in the move list, the ply inspector, the side totals and the PGN comment. The `L`
+  amount is the parity at the **end** of the 12-ply check (so an exchange loss reads 2.00, never the
+  5.00 of the rook that fell), while the ply it names stays the one where the loss first showed; a line
+  the engine stopped short of is continued from where it stopped (`materialCheckLine`).
 - **Study Lab:** PGN/FEN sessions, practice vs a random bot, Stockfish 19 vs bots sample games with
   simulated clocks, session export.
 - **Tournaments:** round robin, double, gauntlet, arena; human entry with a separate live clock;

@@ -19,8 +19,11 @@
  * Limits, both shared with the gate: material that only comes due after `MATERIAL_HORIZON` (12 plies) is
  * invisible, and a line the walk could not read (`MaterialProfile.short`, an empty PV) is silence, not a
  * verdict.
+ *
+ * The amount is always the parity at the **end** of the check, never the dip that first showed it — which is why
+ * the check has to be long enough to have an end: see `materialCheckLine`.
  */
-import type { Color } from 'chess.js';
+import { Chess, type Color } from 'chess.js';
 import {
   applyMaterialDebt, bandFor, materialProfile, MATERIAL_HORIZON, pawnsLabel, WIN_THRESHOLD,
   type MaterialBand,
@@ -45,11 +48,15 @@ export type MissedWin = {
 };
 
 export type MaterialLoss = {
-  /** Ply at which the line first falls below the pre-capture parity. */
+  /** Ply at which the line first falls below the pre-capture parity — *when* it became obvious, not how much. */
   ply: number;
   /** The band that ply falls in (4 / 8 / 12). */
   band: MaterialBand;
-  /** How much material the line ends down by, centipawns (0 when the only loss is the mate). */
+  /**
+   * How much material the line ends down by, centipawns (0 when the only loss is the mate). Read at the end of the
+   * check, so a capture that is answered inside it is 2.00 for the exchange, not the 5.00 of the rook that fell on
+   * `ply`.
+   */
   deficit: number;
   /** Moves to being mated, when the loss is a mate. */
   matedIn?: number;
@@ -100,6 +107,60 @@ function safeProfile(fen: string, pv: string[], color: Color) {
   } catch {
     return null;
   }
+}
+
+/** How many continuation searches one short line may cost: enough to reach the horizon, never a loop. */
+export const MATERIAL_TOP_UP_ATTEMPTS = 2;
+
+/** The FEN after `moves`, or `null` when one of them does not apply (a malformed or illegal continuation). */
+function fenAfter(fen: string, moves: string[]): string | null {
+  try {
+    const board = new Chess(fen);
+    for (const uci of moves) {
+      if (uci.length < 4) return null;
+      board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    }
+    // A finished game has nothing left to continue, so it is not worth a search (`…Qh4#`).
+    return board.isGameOver() ? null : board.fen();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The line the note's material check walks: the engine's PV after the played move, **continued to the end of the
+ * check** when that search stopped short of it.
+ *
+ * The amount a blunder is billed is the parity at the *end* of the check, and the check is only as long as the line
+ * it is handed. Reported 2026-12-09: a blunder that loses the exchange (a rook for a bishop, so 2.00 of material)
+ * read `L ends 5.00 down by ply 4` — the line stopped on the rook capture itself, so the "end" was the dip and the
+ * whole rook was billed. A mid-line dip that is given back is not an error (`MaterialProfile.end` already says
+ * so); a dip the line never got past is the same mistake wearing a disguise.
+ *
+ * So a short line is continued by asking the engine for its best play **from the position it stopped at**, until
+ * the walk can reach `MATERIAL_HORIZON` (12 plies). The caller supplies that one search, which keeps this module
+ * engine-free and testable, and nothing happens at all for a line that already reaches the horizon — the common
+ * case. A position with nothing left to search (mate, a dead position, a PV that does not extend) stops the walk
+ * where it is: the note then reports what could be read, never a guess.
+ *
+ * The returned line is the *reply* half — `blunderNote` prepends the played move itself. The first `afterPv`
+ * entries are kept as given, so a caller that tops up an already-read line cannot change what it read.
+ */
+export async function materialCheckLine(
+  beforeFen: string,
+  playedUci: string,
+  afterPv: string[],
+  search: (fen: string) => Promise<string[]>,
+): Promise<string[]> {
+  const line = [...afterPv];
+  for (let attempt = 0; attempt < MATERIAL_TOP_UP_ATTEMPTS && 1 + line.length < MATERIAL_HORIZON; attempt++) {
+    const stopped = fenAfter(beforeFen, [playedUci, ...line]);
+    if (!stopped) break;
+    const next = await search(stopped).catch(() => [] as string[]);
+    if (!next.length) break;
+    line.push(...next);
+  }
+  return line;
 }
 
 /** The clause one tag contributes, e.g. `missed +3.00 by ply 8`, `ends 3.00 down by ply 2`, `mated in 2`. */
@@ -158,6 +219,10 @@ export function blunderNote(input: BlunderInput): BlunderNote | null {
   // ---- L: material the move gave away.
   // The gate's own rule minus its win% floor: the line ends below the reference, banded by the ply where it first
   // does. `short` is "we could not read this line", which is never a verdict.
+  // Two numbers, two questions: `ply` is *when* it became obvious (the first sample below the reference — the point
+  // in the game where some material stops being recoverable), `deficit` is *how much* the line ends down by. The
+  // amount must never be the dip that ply 2 shows, or an exchange loss (rook for bishop, 2.00) is billed as a whole
+  // rook (5.00) — `materialCheckLine` is what keeps the line long enough for the end to mean the end.
   const firstBelow = playedNow
     ? playedNow.at.find((point) => point.parity < playedNow.base)?.ply ?? 0
     : 0;

@@ -13,7 +13,7 @@ import {
   type PositionEval,
 } from '../src/lib/gameAnalysis';
 import { computeMatchmakingWeights, pickRandomMatch, pushRecentOpponent } from '../src/lib/matchmaking';
-import { blunderNote, tagLabel } from '../src/lib/blunderNote';
+import { blunderNote, materialCheckLine, tagLabel } from '../src/lib/blunderNote';
 import { starterBots } from '../src/lib/storage';
 import type { BotProfile, MoveRecord } from '../src/lib/types';
 
@@ -216,6 +216,102 @@ async function main() {
   });
   assert.deepEqual(both?.tags, ['M', 'L']);
   assert.equal(both?.text, 'M missed +5.00 by ply 1 · L ends 5.00 down by ply 2');
+
+  /**
+   * (h) the amount is the parity at the **end** of the 12-ply check, never the dip it was first seen at.
+   *
+   * Reported 2026-12-09: a blunder that loses the exchange (a rook for a bishop, so 2.00 of material) was reviewed as
+   * `L ends 5.00 down by ply 4` — the whole rook. The engine's PV stopped on the rook capture itself, so the ply the
+   * loss *first showed* was also the last ply the walk had, and the dip became the verdict. Answering the capture two
+   * plies later inside the same line is the difference between the two numbers, and the ply must not move.
+   */
+  // White Rf1 + f2/g2/h2 against Black Bb5 + f7/g7/h7: `h3??` allows …Bc4/…Bxf1, `Kxf1` takes it back.
+  const EXCHANGE_FEN = '6k1/5ppp/8/1b6/8/8/5PPP/5RK1 w - - 0 1';
+  const EXCHANGE_LINE = ['b5c4', 'f2f4', 'c4f1', 'g1f1', 'g8f8', 'f1f2', 'f8e7', 'f2e3', 'e7d6', 'e3d4', 'd6e6'];
+  const exchange = (replyPv: string[]) => blunderNote({
+    beforeFen: EXCHANGE_FEN, color: 'w', bestPv: [], bestWhiteMate: null, playedUci: 'h2h3', replyPv,
+  });
+  const stoppedOnCapture = exchange(EXCHANGE_LINE.slice(0, 3));
+  assert.equal(stoppedOnCapture?.materialLoss?.ply, 4, 'the rook falls on ply 4');
+  assert.equal(stoppedOnCapture?.materialLoss?.deficit, 500, 'a line that stops on the capture bills the whole rook');
+  assert.equal(stoppedOnCapture?.text, 'L ends 5.00 down by ply 4', 'this is the reading that was reported');
+  const answered = exchange(EXCHANGE_LINE);
+  assert.equal(answered?.materialLoss?.ply, 4, 'the ply is where some material became irrecoverable — it does not move');
+  assert.equal(answered?.materialLoss?.deficit, 200, 'the exchange, not the rook: 5.00 − 3.00');
+  assert.equal(answered?.materialLoss?.band, 4);
+  assert.equal(answered?.text, 'L ends 2.00 down by ply 4', 'the true material parity at the end of the check');
+
+  /**
+   * (i) which is why the review continues a line that stopped short of the check: see `materialCheckLine`. It asks the
+   * caller's engine for the best play **from the position the line stopped at**, and stops as soon as the walk can
+   * reach ply 12.
+   */
+  const asked: string[] = [];
+  const continued = await materialCheckLine(EXCHANGE_FEN, 'h2h3', EXCHANGE_LINE.slice(0, 3), async (fen) => {
+    asked.push(fen);
+    return EXCHANGE_LINE.slice(3);
+  });
+  assert.deepEqual(continued, EXCHANGE_LINE, 'the whole line, in order');
+  assert.equal(asked.length, 1, 'one search is enough when the continuation is long');
+  assert.equal(
+    asked[0],
+    play(play(play(play(EXCHANGE_FEN, 'h2h3'), 'b5c4'), 'f2f4'), 'c4f1'),
+    'it asks about the position the line stopped at, after the capture',
+  );
+  assert.equal(
+    blunderNote({ beforeFen: EXCHANGE_FEN, color: 'w', bestPv: [], bestWhiteMate: null, playedUci: 'h2h3', replyPv: continued })?.text,
+    answered?.text,
+    'the continued line reads like the full one',
+  );
+  let calls = 0;
+  const count = async () => { calls += 1; return []; };
+  assert.deepEqual(
+    await materialCheckLine(EXCHANGE_FEN, 'h2h3', EXCHANGE_LINE, count),
+    EXCHANGE_LINE,
+    'a line that already reaches the horizon is returned untouched',
+  );
+  assert.equal(calls, 0, 'and costs no search at all');
+  assert.deepEqual(
+    await materialCheckLine(EXCHANGE_FEN, 'h2h3', EXCHANGE_LINE.slice(0, 3), count),
+    EXCHANGE_LINE.slice(0, 3),
+    'a search with nothing to say stops the walk where it is',
+  );
+  assert.equal(calls, 1, 'and is not retried in a loop');
+  assert.deepEqual(
+    await materialCheckLine(EXCHANGE_FEN, 'h2h3', ['b5c4', 'e2e4'], count),
+    ['b5c4', 'e2e4'],
+    'a line that cannot be replayed cannot be continued',
+  );
+  assert.equal(calls, 1, 'nothing is asked about a position it never reached');
+  assert.deepEqual(
+    await materialCheckLine(beforeG4, 'g2g4', ['d8h4'], count),
+    ['d8h4'],
+    'a line that ends in mate has nothing left to continue',
+  );
+  assert.equal(calls, 1, 'so the mate costs no search');
+  assert.deepEqual(
+    await materialCheckLine(EXCHANGE_FEN, 'h2h3', EXCHANGE_LINE.slice(0, 3), async () => { throw new Error('engine gone'); }),
+    EXCHANGE_LINE.slice(0, 3),
+    'an engine that throws is a short reading, not a crashed review',
+  );
+
+  // (j) the review's own path: `evaluatePlayedMove` walks `after.pv` unless it is handed the continued line.
+  const exchangeBefore: PositionEval = {
+    ply: 0, fen: EXCHANGE_FEN, turn: 'w', depth: 20, whiteCp: 0, whiteMate: null, matedSide: null,
+    winWhite: whiteWinPercent(0), bestUci: 'f1e1', bestSan: 'Re1', evalLabel: '0.00', pv: [],
+  };
+  const exchangeAfter: PositionEval = {
+    ply: 1, fen: play(EXCHANGE_FEN, 'h2h3'), turn: 'b', depth: 20, whiteCp: -520, whiteMate: null, matedSide: null,
+    winWhite: whiteWinPercent(-520), bestUci: 'b5c4', bestSan: 'Bc4', evalLabel: '-5.20', pv: EXCHANGE_LINE.slice(0, 3),
+  };
+  const h3: MoveRecord = { color: 'w', san: 'h3', from: 'h2', to: 'h3', clockMs: 590000, usedMs: 900, source: 'human' };
+  const shortRead = evaluatePlayedMove(1, h3, exchangeBefore, exchangeAfter);
+  assert.equal(shortRead.classification, 'blunder');
+  assert.equal(shortRead.blunder?.text, 'L ends 5.00 down by ply 4', 'the PV stopped on the capture');
+  const continuedRead = evaluatePlayedMove(1, h3, exchangeBefore, exchangeAfter, { playedPv: EXCHANGE_LINE });
+  assert.equal(continuedRead.blunder?.text, 'L ends 2.00 down by ply 4', 'the continued line reads the exchange');
+  assert.equal(continuedRead.blunder?.materialLoss?.ply, 4, 'the ply is unchanged');
+  assert.equal(continuedRead.winDrop, shortRead.winDrop, 'continuing the line changes no score');
 
   // (f) it rides into the PGN comment and the side summary, which is where a review actually reads it.
   const foolsReport: GameAnalysisReport = {

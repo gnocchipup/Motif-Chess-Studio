@@ -1,5 +1,55 @@
 # Active Context
 
+## Fixed (2026-12-09 — the `L` amount is the end of the material check, not the dip it stopped on)
+
+**The ask.** *"When user plays a game, and asks for game review, our annotations add L / M, and notes the material
+lost / missed and at what ply (x) this became obvious. However, what's mentioned is the mat parity deficit at ply x.
+The wanted behavior is what should be mentioned is the true mat parity at the end of the mat parity check for
+blunders. … One's blunder loses the exchange (R vs minor piece) which is a material loss worth 2 points (5-3). If at
+ply 4, the opponent captured the rook, the game review shows that the blunder is worth 5 points of material. However,
+the true material worth of the lost material is just 2 points. … Still show the same X."* Exactly right, and the
+cause was narrower than the wording suggests: `deficit` was **already** `base − end` (`measure`), but "the end" was
+whatever ply the walked line happened to stop on, and the played line is only as long as the engine's PV.
+
+- **Reproduced with the real bundled engine** (`test-artifacts/blunder-exchange-probe.ts`, the app's own shape —
+  `Hash 32`, `MultiPV 1`, `go depth 20 movetime 1800`, `parseUciInfoScore`'s acceptance rule). On
+  `6k1/5ppp/8/1b6/8/8/5PPP/5RK1 w - - 0 1`, `h3??` and a PV of one move:
+
+  ```
+  walk  : p1 2.00 · p2 -3.00            base 2.00 · end -3.00 · deficit 5.00
+  note  : L ends 5.00 down by ply 2        ← the whole rook
+  ```
+
+  and with the line continued past the recapture (`Bxf1 Kxf1 …` to ply 12) the same position reads
+  `p1 2.00 · p2 -3.00 · p3 0.00 … p12 0.00`, `deficit 2.00`, `L ends 2.00 down by ply 2` — the exchange. The three
+  reported exchange-loss positions (`16…Rxb4`, `33…Rxb2`, and the h3 fixture above) all read 2.00 when the PV is
+  long, so the bug is not the arithmetic but **how long the check ran**: a PV that stops on `…BxR` makes the dip
+  (5.00) the "end". PV length is not reliable — 2 of 11 sampled plies of a real game gave a PV shorter than the
+  12-ply horizon (`Hash 32`, depth 13-17, 10-18 plies), and a mate line truncates sooner still.
+- **`materialCheckLine`** (new, `blunderNote.ts`) continues a short line **by asking the engine for its best play
+  from the position it stopped at**, until `1 + line.length` can reach `MATERIAL_HORIZON` (12 plies). The search is
+  injected, so the module stays engine-free and the rule stays testable; `MATERIAL_TOP_UP_ATTEMPTS = 2` bounds it, an
+  empty PV / an unreplayable move / a throwing engine all stop the walk where it is (silence, never a guess), and a
+  line that already reaches the horizon is returned untouched and costs nothing.
+- **`gameAnalysis.ts`**: `evaluatePlayedMove` grew `playedPv` (it walks `after.pv` unless handed a longer line), and
+  `analyzeGame` tops up **only a blunder whose line is short** (`1 + replyPv.length < MATERIAL_HORIZON`) and re-reads
+  the note — one extra `evaluateFen` call on the rare move where it matters, the same "re-price a short line" rule
+  the v2 builder applies (`AnalyzeSettings.minPv`). The run token is re-checked afterwards, so Stop still wins.
+- **`ply` never moves.** It is `firstBelow` — the first sample below `base`, the point where material stops being
+  recoverable — and continuing a line can only add plies after it. Only the amount changes, which is the ask.
+- **Tests** (`tests/matchmaking-analysis.ts`, cases h/i/j). A hand-built 12-ply exchange (`h3?? Bc4 f4 Bxf1 Kxf1`
+  then king shuffling, every move replayed through chess.js first): the 4-ply `replyPv` reads
+  `L ends 5.00 down by ply 4` (the reported string), the full line reads `L ends 2.00 down by ply 4`, and both keep
+  `ply 4`. `materialCheckLine` is pinned on: the exact FEN it asks about (after the capture), one search, no search
+  for a line that already reaches the horizon, an empty continuation, an unreplayable one (`…e2e4` with no pawn on
+  e2), and an engine that throws. `evaluatePlayedMove` is pinned both ways (`playedPv` swaps 5.00 for 2.00 and
+  changes no score).
+- Verified: `tsc` clean; `matchmaking-analysis`, `smoke`, `modelv2` pass; the live probe above prints `note: L ends
+  5.00 down by ply 2` → `fixed: L ends 2.00 down by ply 2` against Stockfish 19.
+- **Known limits, unchanged and shared with the gate.** Material that only comes due after ply 12 is still
+  invisible, and a blunder whose line stops short *and* cannot be continued (a mate line, a dead position) still
+  reads the last parity it has — the honest floor, since the alternative is inventing plies.
+
 ## Added (2026-12-09 — the phone game review: the board stays, the arrows are under it)
 
 The user reviews games on a phone with Lichess open beside ours and said what was wrong with ours in two

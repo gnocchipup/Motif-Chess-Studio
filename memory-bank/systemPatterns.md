@@ -46,6 +46,7 @@ src/
     arena.ts              # pairings, standings, runJobs, playGame loop
     gameAnalysis.ts       # post-game SF19 d20 evaluation, ACPL, accuracy, annotated PGN
     blunderNote.ts        # why a `??` was one: M missed win / L material loss, from the v2 win+material rules
+                          #   (materialCheckLine continues a too-short PV so the L amount is the end of the check)
     calibrate.ts, sfFit.ts, puzzleSuite.ts, elo.ts, identity.ts, matchmaking.ts, pgn.ts, premove.ts
   data/                   # tacticsSuite.json (32 Lichess CC0 puzzles)
 tests/                    # tsx unit suites (*.ts) + Playwright browser suites (*.mjs)
