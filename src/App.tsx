@@ -3,9 +3,9 @@ import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'che
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  CircleHelp, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
+  Menu, Puzzle, ScanSearch, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
   Info, Layers, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
-  FlaskConical, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
+  NotebookPen, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import BuilderV2 from './components/BuilderV2';
 import BotImportDialog from './components/BotImportDialog';
@@ -85,19 +85,23 @@ type PickerWindow = Window & { showDirectoryPicker?: () => Promise<FileSystemDir
  */
 const COMPACT_PLAY_QUERY = '(max-width: 870px)';
 
-const NAV: { id: View; label: string; icon: typeof Swords; /** In the list but not shown in the sidebar (still routable, e.g. a v1 bot opened from the library). */ hidden?: boolean }[] = [
-  { id: 'play', label: 'Play a game', icon: Swords },
-  { id: 'study', label: 'PGN / FEN study', icon: FlaskConical },
-  { id: 'tournament', label: 'Tournament', icon: Trophy },
-  { id: 'library', label: 'Bot library', icon: Library },
-  // The original (v1) builder is hidden while we move to v2. It is NOT removed — the view, the routing and
-  // every v1 bot still work, and a v1 bot opened from the library still lands here. Restore by deleting
-  // `hidden: true`.
-  { id: 'builder', label: 'Bot builder', icon: SlidersHorizontal, hidden: true },
-  { id: 'builder2', label: 'Bot builder v2', icon: Sparkles },
-  { id: 'books', label: 'Opening books', icon: BookOpen },
-  { id: 'lichess', label: 'Lichess Stats', icon: ChartNoAxesCombined },
-  { id: 'storage', label: 'Data & storage', icon: HardDrive },
+const NAV: { group?: string; items: { id: View; label: string; icon: typeof Swords }[] }[] = [
+  { items: [{ id: 'play', label: 'Play a game', icon: Swords }] },
+  { group: 'Train', items: [
+    { id: 'tactics', label: 'Tactics', icon: Puzzle },
+    { id: 'analysis', label: 'Game analysis', icon: ScanSearch },
+    { id: 'study', label: 'PGN / FEN study', icon: NotebookPen },
+  ] },
+  { group: 'Bots', items: [
+    { id: 'tournament', label: 'Tournament', icon: Trophy },
+    { id: 'library', label: 'Bot library', icon: Library },
+    { id: 'builder2', label: 'Bot builder v2', icon: SlidersHorizontal },
+    { id: 'books', label: 'Opening books', icon: BookOpen },
+  ] },
+  { items: [
+    { id: 'lichess', label: 'Lichess Stats', icon: ChartNoAxesCombined },
+    { id: 'storage', label: 'Data & storage', icon: HardDrive },
+  ] },
 ];
 
 const TIME_PRESETS: { label: string; control: TimeControl }[] = [
@@ -204,6 +208,17 @@ function PlayerLine({ name, subtitle, clock, active, human, low, rating }: { nam
 }
 
 export default function App() {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const menuContainer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuContainer.current?.contains(event.target)) setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [menuOpen]);
   const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
   /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
   const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
@@ -1399,17 +1414,38 @@ export default function App() {
   return (
     <div className={`app-shell ${phoneReview ? 'review-shell' : ''}`}>
       <aside className="sidebar">
-        <div className="sidebar-top">
-          <button type="button" className="brand" onClick={() => setView('play')} aria-label="Motif Chess Studio home">
+        <div ref={menuContainer} className="sidebar-top" onKeyDown={(event) => {
+          if (menuOpen && event.key === 'Escape') {
+            setMenuOpen(false);
+            menuButton.current?.focus();
+          }
+        }} onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+        }}>
+          <button type="button" className="brand" onClick={() => { setMenuOpen(false); setView('play'); }} aria-label="Motif Chess Studio home">
             <span className="brand-symbol"><img src={`${import.meta.env.BASE_URL}pieces/wN.svg`} alt="" /></span>
-            <span className="brand-wordmark"><strong>MOTIF</strong><small>CHESS STUDIO</small></span>
+            <span className="brand-wordmark"><strong>Motif</strong><small>Chess Studio</small></span>
           </button>
-          <div className="sidebar-group-label">WORKSPACE</div>
-          <nav className="nav-list" aria-label="Main navigation">
-            {NAV.filter((item) => !item.hidden).map(({ id, label, icon: Icon }) => (
-              <button type="button" key={id} className={`nav-item ${view === id ? 'active' : ''}`} onClick={() => { if (id === 'builder') startNewBot(); else if (id === 'builder2') startNewModelBot(); else setView(id); }} aria-label={label} aria-current={view === id ? 'page' : undefined}>
-                <Icon size={18} strokeWidth={1.8} /><span>{label}</span>{view === id && <span className="nav-indicator" />}
-              </button>
+          <button ref={menuButton} type="button" className="menu-toggle" aria-expanded={menuOpen} aria-controls="navigation" onClick={() => setMenuOpen(!menuOpen)}>
+            {menuOpen ? <X size={18} /> : <Menu size={18} />} Menu
+          </button>
+          <nav id="navigation" className={menuOpen ? 'nav-list open' : 'nav-list'} aria-label="Main navigation">
+            {NAV.map(({ group, items }) => (
+              <div key={items[0].id} role="group" aria-label={group} className="nav-group">
+                {group && <div className="sidebar-group-label">{group}</div>}
+                {items.map(({ id, label, icon: Icon }) => (
+                  <button type="button" key={id} className={view === id ? 'nav-item active' : 'nav-item'}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      if (menuOpen) menuButton.current?.focus();
+                      if (id === 'builder2') startNewModelBot();
+                      else setView(id);
+                    }}
+                    aria-current={view === id ? 'page' : undefined}>
+                    <Icon size={18} strokeWidth={1.7} />{label}
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
         </div>
@@ -1419,26 +1455,32 @@ export default function App() {
               <span className={`engine-dot ${engineStatus}`} />
               <div>
                 <strong>Stockfish 19 {engineBuild === 'full' ? 'Full' : 'Lite'}</strong>
-                <small>{engineStatus === 'ready' ? 'WASM engine ready' : engineStatus === 'loading' ? (engineBuild === 'full' ? 'Downloading full engine…' : 'Starting local engine…') : engineStatus === 'error' ? 'Engine unavailable' : (engineBuild === 'full' ? 'CDN engine selected' : 'Local engine')}</small>
+                <small>{engineStatus === 'ready' ? 'Engine ready' : engineStatus === 'loading' ? (engineBuild === 'full' ? 'Downloading full engine…' : 'Starting local engine…') : engineStatus === 'error' ? 'Engine unavailable' : (engineBuild === 'full' ? 'CDN engine selected' : 'Local engine')}</small>
               </div>
             </div>
-            <button type="button" className="local-first-pill" onClick={() => setView('storage')} title="All bots, books, and games stay in your browser">
-              <span className="local-dot" />
-              <span>LOCAL-FIRST</span>
-              <CircleHelp size={13} />
-            </button>
           </div>
-          <p>Made for the love of the game.<br />Kept entirely on your device.</p>
-          <span className="sidebar-version">MOTIF STUDIO / V1.0</span>
         </div>
       </aside>
 
       <div className={`main-shell view-${view} ${mobileFocus ? 'focus-play-shell' : ''} ${phoneReview ? 'review-play-shell' : ''}`}>
         <main className="content">
           <AnimatePresence mode="wait">
+            {(view === 'tactics' || view === 'analysis') && (
+              <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                <Header title={view === 'tactics' ? 'Tactics' : 'Game analysis'} />
+                <section className="training-preview">
+                  {view === 'tactics' ? <Puzzle size={28} /> : <ScanSearch size={28} />}
+                  <h2>Coming soon</h2>
+                  <p>{view === 'tactics' ? 'Tactical puzzles will appear here. For now, practice a position in PGN / FEN study.' : 'Standalone analysis will be available here. You can still review a game immediately after playing it.'}</p>
+                  <button type="button" className="outline-button" onClick={() => setView(view === 'tactics' ? 'study' : 'play')}>
+                    {view === 'tactics' ? 'Open study' : 'Go to board'} <ArrowRight size={16} />
+                  </button>
+                </section>
+              </motion.div>
+            )}
             {view === 'play' && (
-              <motion.div key="play" className={`view-content play-view ${mobileFocus ? 'focus-play' : ''} ${phoneReview ? 'review-play' : ''}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                {!mobileFocus && !phoneReview && <Header eyebrow="01 / THE BOARD" title={<>A game with <em>character.</em></>} description="Play a personality, not just an engine. Every move has a point of view." action={<button className="header-link" type="button" onClick={() => setView('builder')}>Make your own bot <ArrowRight size={16} /></button>} />}
+              <motion.div key="play" className={`view-content play-view ${mobileFocus ? 'focus-play' : ''} ${phoneReview ? 'review-play' : ''}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+                {!mobileFocus && !phoneReview && <Header title="Play a game" />}
                 <div className={`play-grid ${phoneReview ? 'review-grid' : ''}`}>
                   <section className="board-area" aria-label="Live chess game">
                     <PlayerLine
@@ -1511,11 +1553,10 @@ export default function App() {
                   <aside className="match-panel">
                     <div className="match-panel-top">
                       <div className="match-panel-title-wrap">
-                        <span className="eyebrow">YOUR MATCH · {bots.length} {bots.length === 1 ? 'BOT' : 'BOTS'} IN POOL</span>
                         <h2>{setupCollapsed && opponent ? `vs ${botUsername(opponent)}` : 'Game setup'}</h2>
                       </div>
                       <div className="match-panel-right">
-                        <span className="match-status">{gameState === 'playing' ? 'IN PLAY' : gameState === 'paused' ? 'PAUSED' : gameState === 'finished' ? 'FINISHED' : 'NEW GAME'}</span>
+                        <span className="match-status">{gameState === 'playing' ? 'In play' : gameState === 'paused' ? 'Paused' : gameState === 'finished' ? 'Finished' : ''}</span>
                         <button
                           type="button"
                           className="setup-collapse-btn"
@@ -1531,18 +1572,18 @@ export default function App() {
                       <div className="setup-drawer">
                         <div className="setup-top-grid">
                           <div className="opponent-group">
-                            <div className="field-header"><label htmlFor="opponent-select">OPPONENT</label><button type="button" onClick={() => setView('builder')}>Edit bots <ArrowRight size={12} /></button></div>
+                            <div className="field-header"><label htmlFor="opponent-select">Opponent</label><button type="button" onClick={() => setView('library')}>Edit bots <ArrowRight size={12} /></button></div>
                             <div className="select-wrap"><select id="opponent-select" value={selectedBotId} onChange={(event) => setSelectedBotId(event.target.value)} disabled={loading || !bots.length}>{bots.length ? bots.map((bot) => <option key={bot.id} value={bot.id}>{botUsername(bot)} ({Math.round(bot.rating)})</option>) : <option value="">No bots saved</option>}</select></div>
                           </div>
                           <div className="color-group">
-                            <div className="field-header"><label>PLAY AS</label></div>
+                            <div className="field-header"><label>Play as</label></div>
                             <div className="color-switch"><button type="button" className={setupColor === 'w' ? 'active' : ''} onClick={() => setSetupColor('w')}><span className="color-piece white-piece" /> White</button><button type="button" className={setupColor === 'b' ? 'active' : ''} onClick={() => setSetupColor('b')}><span className="color-piece black-piece" /> Black</button></div>
                           </div>
                         </div>
                         <p className="field-caption">{selectedBot?.description || 'Build a personality to get started.'}</p>
 
                         <div className="time-heading">
-                          <span>TIME CONTROL</span>
+                          <span>Time control</span>
                           <div className="time-presets" role="group" aria-label="Time control presets">
                             {TIME_PRESETS.map((preset) => (
                               <button
@@ -1579,7 +1620,7 @@ export default function App() {
                             <Play size={14} fill="currentColor" /> {gameState === 'setup' ? 'Start game' : 'Start new game'}
                           </button>
                         </div>
-                        {gameState === 'setup' && <p className="setup-footnote">Random Match pairs near your Elo ({Math.round(user.rating)}) with random color.</p>}
+                        {gameState === 'setup' && <p className="setup-footnote">Random Match picks a color and a bot near your Elo ({Math.round(user.rating)}).</p>}
                       </div>
                     )}
 
@@ -1722,9 +1763,9 @@ export default function App() {
                     )}
 
                     <div className="panel-divider" />
-                    <div className="moves-heading"><div><span className="eyebrow">GAME RECORD</span><h2>Moves & clocks</h2></div><span>{playedPly ? `${Math.ceil(playedPly / 2)} MOVES` : 'NO MOVES'}</span></div>
+                    <div className="moves-heading"><div><h2>Moves & clocks</h2></div><span>{playedPly ? `${Math.ceil(playedPly / 2)} moves` : ''}</span></div>
                     <div className="move-list" ref={moveListRef} aria-label="Move history">
-                      {!moveRecords.length ? <div className="move-empty"><FileText size={20} strokeWidth={1.2} /><span>Your moves will appear here.<br />So will every second spent.</span></div> : (
+                      {!moveRecords.length ? <div className="move-empty"><FileText size={20} strokeWidth={1.2} /><span>Moves and time spent will appear here.</span></div> : (
                         Array.from({ length: Math.ceil(moveRecords.length / 2) }, (_, index) => (
                           <div className="move-pair" key={index}>
                             <span className="move-number">{index + 1}.</span>
@@ -1782,22 +1823,22 @@ export default function App() {
             )}
 
             {view === 'study' && (
-              <motion.div key="study" className="view-content study-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="02 / STUDY LAB" title={<>Study a line, <em>then test it.</em></>} description="Practice your opening against a bot, or let Stockfish 19 play your side against any of your bots from the same position." />
+              <motion.div key="study" className="view-content study-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+                <Header title="PGN / FEN study" description="Practice a line against a bot or let Stockfish play your side." />
                 <StudyLab bots={bots} userRating={user.rating} playControl={timeControl} onPractice={startPractice} onRandomPractice={startRandomStudyPractice} canNextRandomBot={Boolean(studyPractice?.random && studyPractice.sessionKey && studyPractice.sessionKey === (studySession?.key ?? null))} onNextRandomBot={startNextRandomStudyBot} sessionKey={studySession?.key ?? null} sessionGames={studySession?.games ?? []} onSessionKey={handleSessionKey} onAppendSessionGames={appendSessionGames} runner={studyRunner} notify={showNotice} />
               </motion.div>
             )}
 
             {view === 'tournament' && (
-              <motion.div key="tournament" className="view-content study-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="03 / THE ARENA" title={<>Let the bots <em>settle it.</em></>} description="Round-robin tournaments between your bots, with live standings, game review and Elo ratings that persist." />
+              <motion.div key="tournament" className="view-content study-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+                <Header title="Tournament" description="Run a round robin, follow the standings and review games." />
                 <TournamentView bots={bots} user={user} tournament={tournamentRunner.tournament} pendingHuman={tournamentRunner.pendingHuman} runner={tournamentRunner} onPlayHumanGame={playTournamentGame} onResetRatings={resetRatings} notify={showNotice} />
               </motion.div>
             )}
 
             {view === 'library' && (
-              <motion.div key="library" className="view-content library-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="04 / BOT LIBRARY" title={<>Your stable of <em>players.</em></>} description="Every personality you have built lives here. Open one to edit it, or start a fresh profile from scratch." action={<button type="button" className="primary-button" onClick={startNewBot}><Plus size={16} /> New bot</button>} />
+              <motion.div key="library" className="view-content library-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+                <Header title="Bot library" action={<button type="button" className="primary-button" onClick={startNewBot}><Plus size={16} /> New bot</button>} />
                 <div className="bot-library-toolbar">
                   <label className="form-field bot-library-search"><span>SEARCH</span><input value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Search by name, handle or style" /></label>
                   <div className="bot-library-tools">
@@ -1843,7 +1884,7 @@ export default function App() {
             )}
 
             {view === 'builder2' && (
-              <motion.div key="builder2" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+              <motion.div key="builder2" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
                 <BuilderV2
                   key={`v2-${openV2Bot?.id ?? 'new'}`}
                   bots={bots}
@@ -1865,7 +1906,7 @@ export default function App() {
               </motion.div>
             )}
             {view === 'mass' && (
-              <motion.div key="mass" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+              <motion.div key="mass" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
                 <MassBuilder
                   engineReady={engineStatus === 'ready'}
                   notify={showNotice}
@@ -1881,7 +1922,7 @@ export default function App() {
             )}
 
             {view === 'massedit' && (
-              <motion.div key="massedit" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+              <motion.div key="massedit" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
                 <MassEdit
                   bots={bots}
                   notify={showNotice}
@@ -1896,8 +1937,8 @@ export default function App() {
             )}
 
             {view === 'builder' && (
-              <motion.div key="builder" className="view-content builder-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow={builderMode === 'edit' ? '05 / PERSONALITY LAB · EDITING' : '05 / PERSONALITY LAB · NEW'} title={builderMode === 'edit' ? <>Editing <em>{draft?.name || 'this bot'}.</em></> : <>Build a player, <em>not a preset.</em></>} description="Give your bot a playing history, an opening repertoire, and its own sense of time." action={<button type="button" className="outline-button" onClick={startNewBot}><Plus size={16} /> New personality</button>} />
+              <motion.div key="builder" className="view-content builder-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+                <Header title={builderMode === 'edit' ? "Edit " + (draft?.name || "bot") : "Bot builder"} action={<button type="button" className="outline-button" onClick={startNewBot}><Plus size={16} /> New personality</button>} />
                 <div className="builder-grid">
                   <div className="builder-main">
                     <section className="builder-section identity-section">
@@ -2093,9 +2134,9 @@ export default function App() {
             )}
 
             {view === 'books' && (
-              <motion.div key="books" className="view-content library-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="06 / OPENING LIBRARY" title={<>The opening is <em>yours.</em></>} description="Import a Polyglot repertoire or turn a PGN collection into one, entirely in your browser." action={<div className="header-actions"><label className="outline-button"><Upload size={16} /> Upload .bin<input type="file" accept=".bin" multiple hidden onChange={(event) => { void importBinFiles(event.target.files, false); event.target.value = ''; }} /></label><button type="button" className="outline-button" onClick={openBookFolder}><FolderOpen size={16} /> Open folder</button></div>} />
-                <div className="library-layout"><div className="library-main"><div className="list-header"><span>BOOK LIBRARY</span><span>{books.length} {books.length === 1 ? 'BOOK' : 'BOOKS'}</span></div><div className="book-list">{books.map((book, index) => <div className="book-row" key={book.id}><div className="book-art"><BookOpen size={24} strokeWidth={1.25} /><span>0{index + 1}</span></div><div className="book-details"><strong>{book.name}</strong><span>{book.source} <i /> {book.positionCount.toLocaleString()} positions <i /> {book.entryCount.toLocaleString()} moves</span><small>{new Date(book.createdAt).toLocaleDateString()} / {(book.data.byteLength / 1024).toFixed(1)} KB</small></div><div className="book-actions"><button type="button" title="Download Polyglot book" aria-label={`Download ${book.name}`} onClick={() => downloadFile(book.data, `${book.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bin`, 'application/octet-stream')}><Download size={18} /></button><button type="button" title="Delete book" aria-label={`Delete ${book.name}`} onClick={() => deleteBook(book)}><Trash2 size={17} /></button></div></div>)}{!books.length && <div className="empty-library"><BookOpen size={35} strokeWidth={1.2} /><h3>No books in the library</h3><p>Upload a Polyglot .bin or make one below from a PGN collection.</p></div>}</div><div className="library-explainer"><Info size={17} /><p>Books are copied into this browser's IndexedDB. A folder import is not a live link. Export a workspace backup to keep your books and bots together.</p></div></div><aside className="book-creator"><span className="eyebrow">IN-BROWSER BOOK MAKER</span><h2>From games<br /><em>to repertoire.</em></h2><p>Convert the first moves of your PGN collection into a real, weighted Polyglot .bin file.</p><label className="source-box creator-upload"><FileText size={20} /><span><strong>{creatorLabel || 'Choose PGN files'}</strong><small>Multiple games supported</small></span><Upload size={16} /><input type="file" accept=".pgn,.txt" multiple hidden onChange={(event) => uploadPgn(event, true)} /></label><label className="form-field"><span>BOOK NAME</span><input value={creatorName} onChange={(event) => setCreatorName(event.target.value)} placeholder="My opening book" /></label><label className="form-field"><span>ONLY THIS PLAYER (OPTIONAL)</span><input value={creatorTarget} onChange={(event) => setCreatorTarget(event.target.value)} placeholder="Exact PGN player name" /></label><label className="form-field"><span>MAXIMUM PLY</span><input type="number" min="1" max="80" value={creatorPly} onChange={(event) => setCreatorPly(Number(event.target.value))} /></label><button type="button" className="primary-button" disabled={!creatorPgn || bookBusy} onClick={generateLibraryBook}>{bookBusy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} {bookBusy ? 'Building book...' : 'Create Polyglot book'} <ArrowRight size={17} /></button><div className="creator-footnote">Entries are weighted by how often each move appears. You can download the resulting .bin and attach it to any bot.</div></aside></div>
+              <motion.div key="books" className="view-content library-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+                <Header title="Opening books" action={<div className="header-actions"><label className="outline-button"><Upload size={16} /> Upload .bin<input type="file" accept=".bin" multiple hidden onChange={(event) => { void importBinFiles(event.target.files, false); event.target.value = ''; }} /></label><button type="button" className="outline-button" onClick={openBookFolder}><FolderOpen size={16} /> Open folder</button></div>} />
+                <div className="library-layout"><div className="library-main"><div className="list-header"><span>BOOK LIBRARY</span><span>{books.length} {books.length === 1 ? 'BOOK' : 'BOOKS'}</span></div><div className="book-list">{books.map((book, index) => <div className="book-row" key={book.id}><div className="book-art"><BookOpen size={24} strokeWidth={1.25} /><span>0{index + 1}</span></div><div className="book-details"><strong>{book.name}</strong><span>{book.source} <i /> {book.positionCount.toLocaleString()} positions <i /> {book.entryCount.toLocaleString()} moves</span><small>{new Date(book.createdAt).toLocaleDateString()} / {(book.data.byteLength / 1024).toFixed(1)} KB</small></div><div className="book-actions"><button type="button" title="Download Polyglot book" aria-label={`Download ${book.name}`} onClick={() => downloadFile(book.data, `${book.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bin`, 'application/octet-stream')}><Download size={18} /></button><button type="button" title="Delete book" aria-label={`Delete ${book.name}`} onClick={() => deleteBook(book)}><Trash2 size={17} /></button></div></div>)}{!books.length && <div className="empty-library"><BookOpen size={35} strokeWidth={1.2} /><h3>No books in the library</h3><p>Upload a Polyglot .bin or make one below from a PGN collection.</p></div>}</div><div className="library-explainer"><Info size={17} /><p>Books are copied into this browser's IndexedDB. A folder import is not a live link. Export a workspace backup to keep your books and bots together.</p></div></div><aside className="book-creator"><h2>Create a book</h2><p>Build a weighted Polyglot .bin from PGN games.</p><label className="source-box creator-upload"><FileText size={20} /><span><strong>{creatorLabel || 'Choose PGN files'}</strong><small>Multiple games supported</small></span><Upload size={16} /><input type="file" accept=".pgn,.txt" multiple hidden onChange={(event) => uploadPgn(event, true)} /></label><label className="form-field"><span>BOOK NAME</span><input value={creatorName} onChange={(event) => setCreatorName(event.target.value)} placeholder="My opening book" /></label><label className="form-field"><span>ONLY THIS PLAYER (OPTIONAL)</span><input value={creatorTarget} onChange={(event) => setCreatorTarget(event.target.value)} placeholder="Exact PGN player name" /></label><label className="form-field"><span>MAXIMUM PLY</span><input type="number" min="1" max="80" value={creatorPly} onChange={(event) => setCreatorPly(Number(event.target.value))} /></label><button type="button" className="primary-button" disabled={!creatorPgn || bookBusy} onClick={generateLibraryBook}>{bookBusy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} {bookBusy ? 'Building book...' : 'Create Polyglot book'} <ArrowRight size={17} /></button><div className="creator-footnote">Entries are weighted by how often each move appears. You can download the resulting .bin and attach it to any bot.</div></aside></div>
               </motion.div>
             )}
 
@@ -2104,19 +2145,12 @@ export default function App() {
             )}
 
             {view === 'storage' && (
-              <motion.div key="storage" className="view-content storage-view" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                <Header eyebrow="07 / YOUR DATA" title={<>Keep your <em>workspace.</em></>} description="Your profiles and books live in this browser. Export the saved workspace or link a backup file for autosave." />
+              <motion.div key="storage" className="view-content storage-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
+                <Header title="Data &amp; storage" />
                 <div className="storage-grid">
                   <section className="storage-main">
                     <div className="storage-feature">
-                      <div className="storage-title-row">
-                        <span className="storage-icon"><HardDrive size={22} strokeWidth={1.5} /></span>
-                        <div>
-                          <span className="eyebrow">LOCAL DATA</span>
-                          <h2>Local by design.</h2>
-                        </div>
-                      </div>
-                      <p>Bot profiles and ratings, your player profile, opening books, and the latest tournament snapshot are stored in IndexedDB. Small interface preferences and your active study session use localStorage. There is no account or cloud sync; clearing this site's browser data or using private browsing can erase these records.</p>
+                      <p>This workspace is saved in your browser. Back it up before clearing site data or closing a private window.</p>
                       <div className="storage-facts">
                         <span><strong>{bots.length}</strong> personalities</span>
                         <span><strong>{books.length}</strong> opening books</span>
@@ -2140,8 +2174,8 @@ export default function App() {
                           {engineBuild === 'full' && <Check size={15} className="engine-choice-check" />}
                         </button>
                       </div>
-                      <p className="engine-settings-note">Lite stays the default and needs no external engine download. Full uses the larger neural network and is fetched from a version-pinned unpkg URL only after you select it. It runs single-threaded, so it does not need special GitHub Pages response headers. Switching engines restarts the current engine worker. Each Full worker loads its own large network, including the separate post-game analysis worker. Keep Parallel Games low on memory-limited devices.</p>
-                      <p className="engine-settings-note build-stamp">Build <strong>{__BUILD_ID__}</strong> — quote this when reporting a problem. It is printed in the browser console on every load.</p>
+                      <p className="engine-settings-note">Lite is bundled. Full downloads a larger network from unpkg. Switching restarts Stockfish. Each game and analysis worker loads its own copy, so limit parallel games on devices with less memory.</p>
+                      <p className="engine-settings-note build-stamp">Build <strong>{__BUILD_ID__}</strong></p>
                     </section>
                     <div className="storage-cards">
                     <section className="profile-card">
@@ -2173,9 +2207,8 @@ export default function App() {
                     </div>
                     <div className="storage-actions">
                       <div>
-                        <span className="eyebrow">BACKUP & RESTORE</span>
-                        <h2>Make it yours to keep.</h2>
-                        <p>Export your player profile, bot profiles and ratings, plus complete .bin books. Importing replaces those local records. The latest tournament snapshot and the active study session are not part of this backup.</p>
+                        <h2>Backup &amp; restore</h2>
+                        <p>Backups include your profile, bots, ratings and books. Loading one replaces those records.</p>
                       </div>
                       <div className="storage-buttons">
                         <button type="button" className="primary-button" onClick={downloadBackup}><Download size={16} /> Download backup <ArrowRight size={16} /></button>
@@ -2186,11 +2219,11 @@ export default function App() {
                   </section>
                   <aside className="storage-side">
                     <span className="eyebrow">HOW IT WORKS</span>
-                    <div className="storage-step"><span>01</span><div><strong>Runs on this device</strong><p>Chess rules, clocks, bot decisions and study logic run in your browser. Stockfish 19 Lite is bundled; the optional Full single-threaded WASM is fetched from unpkg only when selected (~94 MB).</p></div></div>
-                    <div className="storage-step"><span>02</span><div><strong>What is saved, and where</strong><p>Bot profiles and ratings, your profile, books and the latest tournament snapshot live in IndexedDB. Small interface preferences and the active study session use localStorage. They belong to this browser and site origin.</p></div></div>
-                    <div className="storage-step"><span>03</span><div><strong>Train and build books locally</strong><p>PGN profiling uses {MOTIFS.length} browser-ported predicates from the published BinProp motif libraries, not their Python/LLM discovery pipeline. Imported .bin files and generated Polyglot books are copied into IndexedDB.</p></div></div>
-                    <div className="storage-step"><span>04</span><div><strong>When the app connects out</strong><p>Fetching games explicitly contacts the public Lichess or Chess.com game APIs. Choosing Stockfish Full contacts unpkg for its engine files. The app does not upload your PGNs or bot profiles; opening a Lichess analysis link does send that position's FEN in the URL to Lichess.</p></div></div>
-                    <div className="storage-step"><span>05</span><div><strong>Backups have a defined scope</strong><p>The JSON backup contains your profile, bot profiles, ratings and complete opening books. It does not include the latest tournament snapshot, the active study session or interface preferences; one-off play games are not kept as a permanent archive. Clearing site data can erase browser-only records.</p></div></div>
+                    <div className="storage-step"><span>01</span><div><strong>Runs on this device</strong><p>Chess rules, clocks, bot decisions and study tools run in your browser.</p></div></div>
+                    <div className="storage-step"><span>02</span><div><strong>What is saved, and where</strong><p>IndexedDB holds your bots, profile, ratings, books and latest tournament. Preferences and the active study use localStorage.</p></div></div>
+                    <div className="storage-step"><span>03</span><div><strong>Train and build books locally</strong><p>PGN profiling uses {MOTIFS.length} BinProp patterns. Imported and generated opening books are copied to this browser.</p></div></div>
+                    <div className="storage-step"><span>04</span><div><strong>When the app connects out</strong><p>Game imports contact Lichess or Chess.com. Opening a Lichess analysis link shares the position in its URL. PGNs and bot profiles stay on this device.</p></div></div>
+                    <div className="storage-step"><span>05</span><div><strong>Backup exclusions</strong><p>Backups exclude tournaments, study sessions and preferences. Individual games are not archived.</p></div></div>
                     <div className="storage-credit"><a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noreferrer">Stockfish.js / GPLv3 <ExternalLink size={12} /></a><a href="https://github.com/oripress/BinProp" target="_blank" rel="noreferrer">BinProp / MIT <ExternalLink size={12} /></a><a href="https://github.com/lichess-org/lila" target="_blank" rel="noreferrer">Lichess piece set <ExternalLink size={12} /></a></div>
                   </aside>
                 </div>
@@ -2198,7 +2231,6 @@ export default function App() {
             )}
           </AnimatePresence>
         </main>
-        <footer className="site-footer"><span>MOTIF CHESS STUDIO</span><span>Thoughtfully played. Locally made.</span></footer>
       </div>
       <AnimatePresence>{notice && <motion.div className={`toast ${notice.error ? 'error' : ''}`} role="status" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.2 }}><span>{notice.error ? <Info size={18} /> : <Check size={18} />}</span><p>{notice.message}</p><button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message"><X size={16} /></button></motion.div>}</AnimatePresence>
     </div>

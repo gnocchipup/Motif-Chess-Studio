@@ -117,6 +117,7 @@ try {
   if (!backup.bots.every((b) => typeof b.rating === 'number' && typeof b.games_played === 'number')) throw new Error('Backup missing Elo fields');
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await nav('Tournament');
   await page.screenshot({ path: 'test-artifacts/tournament-mobile.png', fullPage: true });
   console.log('Page errors:', errors);

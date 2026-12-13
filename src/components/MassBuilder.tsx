@@ -283,8 +283,7 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
   return (
     <div className="view-content" style={{ padding: 20, maxWidth: 1820, margin: '0 auto' }}>
       <Header
-        eyebrow="MASS BUILDER · HIDDEN"
-        title={<>Build a <em>batch</em> of v2 bots.</>}
+        title="Build multiple bots"
         description="Lichess only. One row per bot; leave a cell blank to inherit the DEFAULTS row. Start builds them one at a time."
         action={onClose ? <button type="button" className="small-action" onClick={onClose}><span>Library</span></button> : undefined}
       />

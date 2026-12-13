@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Chess } from 'chess.js';
-import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, Check, Copy, Download, Info, Library, LoaderCircle, Play, RotateCcw, Save, Plus, Search, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
 import { getEngineBuildPreference } from '../lib/engine';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { botUsername } from '../lib/identity';
@@ -812,15 +812,14 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
   return (
     <div className="view-content builder-view">
       <Header
-        eyebrow="06 / MOVE MODEL · V2"
-        title={<>Build how a player <em>chooses</em>.</>}
-        description="A learned distribution over Stockfish's own ranked moves, gated to the player's real error rate. Nothing here is shared with the original builder."
-        action={<button type="button" className="outline-button" onClick={resetWorkshop}><Sparkles size={16} /> New model bot</button>}
+        title="Bot builder v2"
+        description="Train a bot on a player's games to model their move choices and error rate."
+        action={<button type="button" className="outline-button" onClick={resetWorkshop}><Plus size={16} /> New model bot</button>}
       />
       <div className="builder-grid">
         <div className="builder-main">
           <section className="builder-section identity-section">
-            <SectionHeading number="01" title="The personality" detail="Still a personality: the model decides how it plays, this decides how it is introduced." />
+            <SectionHeading number="01" title="Bot profile" />
             <div className="two-fields">
               <label className="form-field"><span>BOT NAME</span><input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="e.g. The Sunday Gambiteer" maxLength={50} /></label>
               <label className="form-field"><span>SHORT DESCRIPTION</span><input value={draft.description} onChange={(event) => update({ description: event.target.value })} placeholder="How does this bot play?" maxLength={110} /></label>
@@ -874,7 +873,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
           </section>
 
           <section className="builder-section">
-            <SectionHeading number="03" title="Preferences to learn" detail="What the model is allowed to be picky about. The engine's own evaluation is always a feature." />
+            <SectionHeading number="03" title="Preferences to learn" detail="Choose which features the model learns. Engine evaluation is always included." />
             <div style={{ display: 'grid', gap: 10 }}>
               <label className="checkbox-field" style={{ alignItems: 'flex-start', gap: 8 }}>
                 <input type="checkbox" checked disabled readOnly />
@@ -897,7 +896,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
             <SectionHeading number="04" title="Build the model" detail={`Stockfish depth ${MODEL_DEPTH} · top ${MODEL_LINES} lines · ${MODEL_DISCOVER} discovered extras · about a second per position.`} />
             <div className="analyze-row">
               <button type="button" className="secondary-button analyze-button" onClick={buildModel} disabled={!!busy || !rawPgn}>
-                {busy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={17} />}{busy || (model ? 'Rebuild the model' : 'Build model v2')}
+                {busy ? <LoaderCircle className="spin" size={16} /> : <SlidersHorizontal size={17} />}{busy || (model ? 'Rebuild the model' : 'Build model v2')}
               </button>
               {busy && <button type="button" className="small-action" onClick={() => { cancelRef.current = true; }}><span>Stop</span></button>}
             </div>
@@ -1158,7 +1157,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
                 <input value={inspectFen} onChange={(event) => setInspectFen(event.target.value)} spellCheck={false} placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" />
               </label>
               <button type="button" className="secondary-button analyze-button" onClick={inspectNow} disabled={inspectBusy || !model || !engineReady || !!busy}>
-                {inspectBusy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={17} />}{inspectBusy ? 'Inspecting' : 'Inspect'}
+                {inspectBusy ? <LoaderCircle className="spin" size={16} /> : <Search size={17} />}{inspectBusy ? 'Inspecting' : 'Inspect'}
               </button>
               <button type="button" className="small-action" onClick={copyInspectFen}><Copy size={15} /><span>{fenCopied ? 'Copied' : 'Copy FEN'}</span></button>
               <button type="button" className="small-action" onClick={() => setInspectFen(START_FEN)}><RotateCcw size={15} /><span>Start</span></button>
@@ -1304,7 +1303,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
           )}
           <div className="side-separator" />
           <div className="builder-aside-note">
-            <Sparkles size={19} />
+            <SlidersHorizontal size={19} />
             <h3>How this bot thinks</h3>
             <p>Stockfish ranks the candidate moves; the learned weights say which of them this player would pick; the realism gate removes the ones that give up too much. There is no tactical search — reproducing the player's choices is the goal, and their mistakes are part of it.</p>
           </div>

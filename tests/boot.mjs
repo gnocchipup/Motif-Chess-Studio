@@ -29,15 +29,18 @@ export async function boot(page) {
 export async function seedClassic(page, file = 'tests/fixtures/classic-backup.json') {
   await boot(page);
   // Load backup JSON confirms with window.confirm; a suite that has no dialog handler would otherwise cancel it.
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
   const accept = (dialog) => dialog.accept().catch(() => {});
   page.once('dialog', accept);
   try {
+    if (await menu.isVisible()) await menu.click();
     await page.getByRole('button', { name: 'Data & storage', exact: true }).click();
     await page.locator('input[accept=".json,application/json"]').setInputFiles(file);
     await page.getByText('Workspace restored from backup.').waitFor();
   } finally {
     page.off('dialog', accept);
   }
+  if (await menu.isVisible()) await menu.click();
   await page.getByRole('button', { name: 'Play a game', exact: true }).click();
   // Return only once the restored library is rendered, so a suite can read the opponent list immediately.
   await page.locator('#opponent-select option').first().waitFor({ state: 'attached' });

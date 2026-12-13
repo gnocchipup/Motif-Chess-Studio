@@ -2,6 +2,11 @@
 
 ## Working (verified)
 
+- **Workspace refresh (2026-12-13)** added grouped navigation, two training placeholders,
+  shorter headings, clearer game controls and a mobile menu. TypeScript, production build,
+  Playwright layout and first-run defaults passed. Layout checks cover the ten destinations
+  at 360px, both navigation groups, Escape, and Play and Storage at four desktop sizes.
+
 - **Audit repairs (2026-12-13)** cover backup protection, atomic restore, profile updates across
   tabs, analysis cancellation, incremental harvest, tournament pairing identity, clock validation,
   timeout material checks and the workspace hook. See `activeContext.md` for the commit map.

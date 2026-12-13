@@ -2,7 +2,7 @@
 .ls-panel { background: var(--surface); border: 1px solid var(--line); padding: clamp(16px, 3vw, 30px); display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 .ls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 .ls-row > :last-child { margin-left: auto; }
-.ls-panel h2 { font: 30px/1.1 'Instrument Serif', serif; }
+.ls-panel h2 { font-size: 19px; font-weight: 600; }
 .ls-view label { font-size: 14px; }
 .ls-panel input { accent-color: var(--gold); vertical-align: middle; }
 .ls-view select { padding: 9px 14px; border: 1px solid var(--line); background: var(--bg); font-size: 13px; }
@@ -21,17 +21,6 @@
 .ls-bars { height: 160px; border-bottom: 1px solid var(--line); margin-bottom: 8px; display: flex; justify-content: center; align-items: end; gap: 5px; }
 .ls-bars span { background: currentColor; width: 22px; position: relative; }
 .ls-bars b { position: absolute; inset: -21px 0 auto; }
-@media (max-width: 1080px) {
-  .sidebar .nav-list { min-width: 0; overflow-x: auto; }
-  .sidebar .nav-item { flex-shrink: 0; white-space: nowrap; }
-}
-@media (max-width: 980px) {
-  .sidebar .nav-item span:not(.nav-indicator) { display: none; }
-}
 @media (max-width: 650px) {
   .ls-metrics { grid-template-columns: 1fr 1fr; }
-  .sidebar .nav-item { width: clamp(25px, 8vw, 34px); }
-}
-@media (max-width: 430px) {
-  .sidebar .brand-wordmark { display: none; }
 }

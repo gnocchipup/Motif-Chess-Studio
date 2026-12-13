@@ -137,7 +137,7 @@ export function LichessStats({ histories, save, busyElsewhere }: {
   }
 
   return <div className="view-content ls-view">
-    <Header eyebrow="PLAYER HISTORY" title={<>Lichess <em>Stats</em></>}
+    <Header title="Lichess Stats"
       description="Track your own Lichess blunders across blitz, rapid and classical games." />
     <section className="ls-panel">
       <div className="ls-row">

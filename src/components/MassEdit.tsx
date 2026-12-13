@@ -101,8 +101,7 @@ export default function MassEdit({ bots, notify, onBusy, onChanged, onClose }: P
   return (
     <div className="view-content" style={{ padding: 20, maxWidth: 1500, margin: '0 auto' }}>
       <Header
-        eyebrow="MASS EDIT · PLAY STYLE"
-        title={<>Retune a <em>batch</em> of bots.</>}
+        title="Edit multiple bots"
         description={`${bots.length} bot${bots.length === 1 ? '' : 's'} — each row starts at its current values and is written back on Save. Only the play-style numbers change.`}
         action={onClose ? <button type="button" className="small-action" onClick={onClose}><ArrowLeft size={15} /> Library</button> : undefined}
       />

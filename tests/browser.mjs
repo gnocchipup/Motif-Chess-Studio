@@ -73,6 +73,7 @@ try {
   console.log('Backup:', backup.bots.length, 'bots /', backup.books.length, 'books');
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('.nav-item').first().click();
   await page.waitForTimeout(550);
   await page.screenshot({ path: 'test-artifacts/play-mobile.png', fullPage: true });

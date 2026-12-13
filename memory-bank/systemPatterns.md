@@ -2,6 +2,12 @@
 
 ## Layout
 
+App.tsx renders one NAV array of groups for the desktop sidebar and mobile menu. Extend
+View in lib/types.ts for new destinations. The v1 builder and batch tools remain reachable
+outside NAV. Shared page headers take a title and optional description and actions.
+Use tests/layout.mjs for responsive navigation checks. TEST_BUILD=dist serves a production
+build through Playwright routing without a separate web server.
+
 ```
 src/
   App.tsx                 # single-page shell: view switching + Play/Library/Builder/Books/Storage screens

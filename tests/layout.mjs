@@ -1,6 +1,7 @@
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
-import { boot } from './boot.mjs';
+import { boot, routeBuild } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -9,6 +10,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   for (const [w, h] of [[1440, 900], [1366, 768], [1280, 800], [1920, 1080]]) {
     const page = await browser.newPage({ viewport: { width: w, height: h } });
+    await routeBuild(page);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await boot(page);
     await page.waitForTimeout(450);
@@ -16,9 +18,8 @@ try {
       scrollH: document.documentElement.scrollHeight,
       innerH: window.innerHeight,
       topStrip: document.querySelectorAll('.top-strip').length,
-      localPill: document.querySelectorAll('.local-first-pill').length,
     }));
-    console.log(`${w}x${h} Play (setup): scrollHeight=${playScroll.scrollH} innerHeight=${playScroll.innerH} overflow=${playScroll.scrollH - playScroll.innerH}px topStrip=${playScroll.topStrip} localPill=${playScroll.localPill}`);
+    console.log(`${w}x${h} Play (setup): scrollHeight=${playScroll.scrollH} innerHeight=${playScroll.innerH} overflow=${playScroll.scrollH - playScroll.innerH}px topStrip=${playScroll.topStrip}`);
     if (w === 1440 && h === 900) await page.screenshot({ path: 'test-artifacts/layout-play-1440x900.png' });
     if (w === 1366 && h === 768) await page.screenshot({ path: 'test-artifacts/layout-play-1366x768.png' });
 
@@ -39,6 +40,7 @@ try {
 
   // Also capture active play + study + tournament + books + builder at 1440x900
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await routeBuild(page);
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await boot(page);
   await page.getByRole('button', { name: 'Start game' }).click();
@@ -69,7 +71,8 @@ try {
 
   // Builder: the quality sliders must exist, the tactical-engine switch must be there, and the breadth
   // labels must stay ply-based.
-  await page.getByRole('button', { name: 'Bot builder', exact: true }).click();
+  await page.getByRole('button', { name: 'Bot library', exact: true }).click();
+  await page.getByRole('button', { name: 'New bot', exact: true }).click();
   await page.waitForTimeout(500);
   const builder = await page.evaluate(() => ({
     sliders: [...document.querySelectorAll('.slider-title label')].map((el) => (el.textContent || '').trim()),
@@ -89,8 +92,35 @@ try {
   console.log(`1440x900 Builder: ${builder.sliders.length} sliders, quality cards=${builder.qualityCards}, engines=${builder.engines.join('/')}`);
   await page.screenshot({ path: 'test-artifacts/layout-builder.png' });
 
+  // Check the grouped menu with a fresh page, outside the compact live-game layout.
+  const phone = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  await routeBuild(phone);
+  await phone.goto(url, { waitUntil: 'domcontentloaded' });
+  await boot(phone);
+  const menu = phone.getByRole('button', { name: 'Menu', exact: true });
+  const navigation = phone.getByRole('navigation');
+  await menu.click();
+  assert.deepEqual(await navigation.getByRole('group', { name: 'Train' }).getByRole('button').allTextContents(),
+    ['Tactics', 'Game analysis', 'PGN / FEN study']);
+  assert.deepEqual(await navigation.getByRole('group', { name: 'Bots' }).getByRole('button').allTextContents(),
+    ['Tournament', 'Bot library', 'Bot builder v2', 'Opening books']);
+  await phone.keyboard.press('Escape');
+  assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+  for (const name of ['Tactics', 'Game analysis', 'PGN / FEN study', 'Tournament', 'Bot library', 'Bot builder v2',
+    'Opening books', 'Lichess Stats', 'Data & storage', 'Play a game']) {
+    await menu.click();
+    const item = navigation.getByRole('button', { name, exact: true });
+    assert.ok((await item.boundingBox()).width >= 250, name + ' needs a full-width tap target');
+    await item.click();
+    await phone.getByRole('heading', { name, level: 1, exact: true }).waitFor();
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 360, name);
+  }
+  await phone.close();
+
   for (const [mw, mh] of [[390, 844], [360, 800]]) {
     await page.setViewportSize({ width: mw, height: mh });
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByRole('button', { name: 'Play a game', exact: true }).click();
     await page.waitForTimeout(350);
     const mob = await page.evaluate(() => ({ scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth }));

@@ -1,7 +1,7 @@
 import type { Color, PieceSymbol, Square } from 'chess.js';
 import type { V2Model } from './modelV2/persisted';
 
-export type View = 'play' | 'study' | 'tournament' | 'library' | 'builder' | 'builder2' | 'mass' | 'massedit' | 'books' | 'storage' | 'lichess';
+export type View = 'play' | 'tactics' | 'analysis' | 'study' | 'tournament' | 'library' | 'builder' | 'builder2' | 'mass' | 'massedit' | 'books' | 'storage' | 'lichess';
 
 export type UserProfile = {
   lichessStats?: import('./lichessStats').History[];

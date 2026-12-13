@@ -1,5 +1,17 @@
 # Active Context
 
+## Workspace refresh (2026-12-13)
+
+Play a game remains the default. Train groups Tactics, Game analysis and PGN / FEN study.
+Bots groups Tournament, Bot library, Bot builder v2 and Opening books. Lichess Stats and
+Data & storage remain standalone. The two new training views are placeholders with links
+to study and play. Post-game review still works independently. The library retains the
+original builder for classic bots and the New bot action.
+
+The shell keeps the forest green, gold and board palette. Page titles now match navigation.
+The sidebar switches to a labeled Menu at 1080px and below. Keep responsive navigation
+rules in src/index.css, since the old Lichess stylesheet also affected unrelated screens.
+
 ## Audit repairs (2026-12-13)
 
 Six local commits cover the twelve audit findings. The numbers below follow the detailed findings.
