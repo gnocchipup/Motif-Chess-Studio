@@ -2,6 +2,10 @@
 
 ## Working (verified)
 
+- **Lichess Stats (2026-12-13)** supports optional OAuth, rated/casual selection, three time
+  controls, local depth-20 review of unannotated games, daily M/L charts and per-account history
+  in the existing workspace backup. Repeat pulls skip saved IDs. See activeContext for test limits.
+
 - **Play:** setup/pause/resign, legal moves, drag + click (mouse **and finger**, premove included),
   promotions, board flip, collapsible setup, live move-time and advantage charts — **Move Times draws both
   clocks at once**: a bar is what the move spent, and the two overlaid lines are the time each side had left
@@ -130,7 +134,8 @@
 | Check | Result |
 | --- | --- |
 | `tsc --noEmit` | clean |
-| `vite build` | pass — `dist/index.html` 3,918.33 kB (+ `dist/defaults/workspace.json`) |
+| `vite build` | pass — 2026-12-13 production build in `test-artifacts/lichess-build` |
+| Lichess Stats | 2026-12-13 passed `lichess.ts`, `lichess-browser.mjs` (mock API, real Lite), `matchmaking-analysis.ts` and `quality.ts` |
 | Playwright `tests/mobile-review.mjs` (390×844, touch) | pass — the finished game on a phone is the review shell: no page header, one scoresheet strip, `.mobile-review-bar` with four arrows at the board's lower right, the report panel and the charts; the page cannot scroll (`844/844`); `boardMustNotMove` around step back / first / forward / latest, a scoresheet chip, a chart bar and a panel scroll (board box identical, `scrollY` 0); the panel is the scroller (`overflow-y: auto`, `scrollHeight 534 > clientHeight 207`, ≥150 px); two `.remaining-line` polylines with ≥3 points, White's all above the axis and Black's all below, both at full clock, readout ending `left` |
 | Playwright `tests/mobile-play.mjs` (360×800, touch) | pass — the focus screen is untouched (no header, no panel, no charts, both player lines/clocks/ratings, the strip pinned right and overflowing at 9 plies, the finger drag plays `e4`) |
 | Playwright `tests/postgame-browser.mjs` (desktop) | pass — with the overlay assertion (`.times-chart-svg .remaining-line` = 2 on the Move Times tab), the SF19 d20 summary, the Advantage chart, Copy PGN with `[%eval`/`[%clk`/`[%emt`, random-match rotation, and the zero-scroll fit at 1440×900 and 1366×768 all unchanged |

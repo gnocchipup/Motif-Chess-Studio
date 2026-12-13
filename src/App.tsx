@@ -16,6 +16,9 @@ import ChessBoard from './components/ChessBoard';
 import GameCharts from './components/GameCharts';
 import PuzzleCheck from './components/PuzzleCheck';
 import { Header, SectionHeading, StageEditor } from './components/ui';
+import { ChartNoAxesCombined } from 'lucide-react';
+import { LichessStats } from './components/LichessStats';
+import { returning } from './lib/lichessAuth';
 import StudyLab, { type PracticeOptions } from './components/StudyLab';
 import TournamentView from './components/TournamentView';
 import { usePersistentState } from './hooks/usePersistentState';
@@ -92,6 +95,7 @@ const NAV: { id: View; label: string; icon: typeof Swords; /** In the list but n
   { id: 'builder', label: 'Bot builder', icon: SlidersHorizontal, hidden: true },
   { id: 'builder2', label: 'Bot builder v2', icon: Sparkles },
   { id: 'books', label: 'Opening books', icon: BookOpen },
+  { id: 'lichess', label: 'Lichess Stats', icon: ChartNoAxesCombined },
   { id: 'storage', label: 'Data & storage', icon: HardDrive },
 ];
 
@@ -230,7 +234,7 @@ function PlayerLine({ name, subtitle, clock, active, human, low, rating }: { nam
 }
 
 export default function App() {
-  const [view, setView] = useState<View>('play');
+  const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
   /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
   const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
   const [bots, setBots] = useState<BotProfile[]>([]);
@@ -2282,6 +2286,16 @@ export default function App() {
                 <Header eyebrow="06 / OPENING LIBRARY" title={<>The opening is <em>yours.</em></>} description="Import a Polyglot repertoire or turn a PGN collection into one, entirely in your browser." action={<div className="header-actions"><label className="outline-button"><Upload size={16} /> Upload .bin<input type="file" accept=".bin" multiple hidden onChange={(event) => { void importBinFiles(event.target.files, false); event.target.value = ''; }} /></label><button type="button" className="outline-button" onClick={openBookFolder}><FolderOpen size={16} /> Open folder</button></div>} />
                 <div className="library-layout"><div className="library-main"><div className="list-header"><span>BOOK LIBRARY</span><span>{books.length} {books.length === 1 ? 'BOOK' : 'BOOKS'}</span></div><div className="book-list">{books.map((book, index) => <div className="book-row" key={book.id}><div className="book-art"><BookOpen size={24} strokeWidth={1.25} /><span>0{index + 1}</span></div><div className="book-details"><strong>{book.name}</strong><span>{book.source} <i /> {book.positionCount.toLocaleString()} positions <i /> {book.entryCount.toLocaleString()} moves</span><small>{new Date(book.createdAt).toLocaleDateString()} / {(book.data.byteLength / 1024).toFixed(1)} KB</small></div><div className="book-actions"><button type="button" title="Download Polyglot book" aria-label={`Download ${book.name}`} onClick={() => downloadFile(book.data, `${book.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bin`, 'application/octet-stream')}><Download size={18} /></button><button type="button" title="Delete book" aria-label={`Delete ${book.name}`} onClick={() => deleteBook(book)}><Trash2 size={17} /></button></div></div>)}{!books.length && <div className="empty-library"><BookOpen size={35} strokeWidth={1.2} /><h3>No books in the library</h3><p>Upload a Polyglot .bin or make one below from a PGN collection.</p></div>}</div><div className="library-explainer"><Info size={17} /><p>Books are copied into this browser's IndexedDB. A folder import is not a live link. Export a workspace backup to keep your books and bots together.</p></div></div><aside className="book-creator"><span className="eyebrow">IN-BROWSER BOOK MAKER</span><h2>From games<br /><em>to repertoire.</em></h2><p>Convert the first moves of your PGN collection into a real, weighted Polyglot .bin file.</p><label className="source-box creator-upload"><FileText size={20} /><span><strong>{creatorLabel || 'Choose PGN files'}</strong><small>Multiple games supported</small></span><Upload size={16} /><input type="file" accept=".pgn,.txt" multiple hidden onChange={(event) => uploadPgn(event, true)} /></label><label className="form-field"><span>BOOK NAME</span><input value={creatorName} onChange={(event) => setCreatorName(event.target.value)} placeholder="My opening book" /></label><label className="form-field"><span>ONLY THIS PLAYER (OPTIONAL)</span><input value={creatorTarget} onChange={(event) => setCreatorTarget(event.target.value)} placeholder="Exact PGN player name" /></label><label className="form-field"><span>MAXIMUM PLY</span><input type="number" min="1" max="80" value={creatorPly} onChange={(event) => setCreatorPly(Number(event.target.value))} /></label><button type="button" className="primary-button" disabled={!creatorPgn || bookBusy} onClick={generateLibraryBook}>{bookBusy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} {bookBusy ? 'Building book...' : 'Create Polyglot book'} <ArrowRight size={17} /></button><div className="creator-footnote">Entries are weighted by how often each move appears. You can download the resulting .bin and attach it to any bot.</div></aside></div>
               </motion.div>
+            )}
+
+            {view === 'lichess' && (
+              <LichessStats key="lichess" histories={user.lichessStats ?? []} save={async history => {
+                const current = userRef.current;
+                const next = { ...current, lichessStats: [history, ...(current.lichessStats ?? []).filter(h => h.account !== history.account)] };
+                userRef.current = next;
+                setUser(next);
+                await saveUser(next);
+              }} />
             )}
 
             {view === 'storage' && (

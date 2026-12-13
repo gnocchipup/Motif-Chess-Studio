@@ -2,6 +2,14 @@
 
 A front-end-only chess application built with React, Vite, Tailwind CSS, chess.js, and Stockfish 19 Lite (single-threaded WASM). Run `npm install` and `npm run dev` for local development; `npm run build` produces a static site in `dist/`.
 
+## Lichess Stats
+
+Open Motif over HTTPS or localhost and choose **Lichess Stats → Connect Lichess**. Sign-in redirects this tab, so finish any active game first. Choose Rated, Casual, or both and click **Pull games**. Each pull checks the latest 100 matching games per time control (blitz, rapid and classical). Selecting both combines them within each 100-game limit. Older games outside that window are not backfilled.
+
+Motif saves game IDs, dates, time controls, rated status and counts per Lichess account in the local profile and workspace JSON. The OAuth session stays in the tab and is excluded from backups. Each completed game is saved immediately. Repeat pulls skip every saved ID, even if Lichess adds analysis later. Stay on this screen while importing. Stop keeps completed games.
+
+The graph counts your blunders by local date. Motif uses Lichess judgments when present. For games without analysis, the selected Stockfish 19 build (Lite or Full) reviews the game at depth 20 using Motif's post-game blunder classifier. Large pulls can take hours. Both paths use Motif's 12-ply rules. **M** means a missed win and **L** means material loss or getting mated. A move can qualify for both or neither. The time control menu filters saved history. Rated and Casual control the next import.
+
 ## Play
 
 - Click a piece and destination, or drag it — with a mouse **or a finger**. A finger drag lifts the piece under your thumb, marks the square it is hovering and drops it where you let go; a plain tap still selects, exactly like a click. Legal moves, promotions, checks, history navigation, board flip, resignation, clipboard **Copy PGN**, and `.pgn` downloads are supported. **Premoves work like Lichess:** during the bot's turn, select one of your pieces and a destination and the move plays automatically if it is still legal on your turn (including a chosen promotion piece). A premove is queued *optimistically* and checked only when it fires, so the squares offered are the ones that could become legal: a recapture onto the square your own piece stands on (`…Qxd4`, `Qxd4`), a pawn recapture (`…Bxe5`, `dxe5`), or a piece that is currently pinned. If the bot's reply makes the premove illegal it is dropped silently, exactly as Lichess does — but a pawn push into a square that is still occupied is never offered, because that is not a chess move even after the reply. A second premove replaces the first, and a premove can be withdrawn: pick any piece and send it somewhere it cannot reach (or drop it off the board). Making a real move, pausing, or starting a new game clears a queued premove.

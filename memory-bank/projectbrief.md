@@ -5,7 +5,8 @@
 A front-end-only chess studio (React + Vite + TypeScript) where players face **personality bots**
 built from their own games, not generic engines. Everything — rules, clocks, bot decisions, PGN
 parsing, motif learning, Polyglot book generation, post-game analysis — runs in the browser. There is
-no backend, no account, no server-side runtime and no remote database.
+no Motif backend, account system or remote database. Lichess Stats optionally connects to Lichess
+to import the player's games for local review.
 
 ## Core requirements
 
@@ -50,7 +51,7 @@ no backend, no account, no server-side runtime and no remote database.
 
 ## Scope boundaries (non-goals)
 
-- No variants, no server, no accounts, no telemetry, no cloud sync.
+- Standard chess only. No Motif server, hosted profiles, telemetry or cloud sync.
 - No real-time multiplayer; PGN/FEN import and bot-vs-bot/bot-vs-human local play only.
 - Images/assets are static from `public/`; the shipped bundle is a single `dist/index.html`.
 

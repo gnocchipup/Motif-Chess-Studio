@@ -1,4 +1,5 @@
 import { eloUpdate } from './elo';
+import { normalizeStats } from './lichessStats';
 import type { BotProfile, UserProfile } from './types';
 
 /** Every bot is shown with an mbot_ handle so it never collides with the people it was modelled on. */
@@ -18,7 +19,9 @@ export function validUsername(name: string): string | null {
 }
 
 export function normalizeUser(user: Partial<UserProfile> | undefined | null): UserProfile {
+  const lichessStats = normalizeStats(user?.lichessStats);
   return {
+    ...(lichessStats?.length ? { lichessStats } : {}),
     username: typeof user?.username === 'string' && !validUsername(user.username) ? user.username.trim() : 'player',
     rating: Number.isFinite(user?.rating) ? Number(user?.rating) : 1500,
     games_played: Number.isFinite(user?.games_played) ? Number(user?.games_played) : 0,

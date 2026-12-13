@@ -11,6 +11,7 @@ named, checkable chess motifs, with human pacing and human weaknesses.
 
 | Problem | Product answer |
 | --- | --- |
+| Which kinds of blunders keep recurring in my games? | Lichess Stats charts daily missed wins (M) and material losses or mates (L) across blitz, rapid and classical. Local review covers games without Lichess analysis. |
 | Generic engines all feel the same | Bots are profiled from 36 binary motifs (material, safety, mobility, king pressure, structure, centre control, pawn majorities) plus style sliders |
 | "Why did it play that?" is unanswerable | Every move carries a tactical note: searched depth, PV, motif count, and the blunder-guard reason when a move is avoided |
 | Bots that never blunder feel fake | A measured blunder band: the bot reproduces the player's own rate of "worse than −15% win" moves, weighted toward near-misses and gated by a realism slider, the blunder guard and the clock |

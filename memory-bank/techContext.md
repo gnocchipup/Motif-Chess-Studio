@@ -97,6 +97,15 @@ Playwright output goes to `test-artifacts/` (gitignored).
 
 ## Test matrix
 
+- `node node_modules/tsx/dist/cli.mjs tests/lichess.ts` covers request filters, failed reviews,
+  duplicate IDs, player-only M/L tagging and JSON round trips without credentials.
+- `node tests/lichess-browser.mjs` uses Playwright with mocked OAuth and NDJSON plus the real
+  Lite worker. It checks depth-only UCI commands, both analysis paths, repeat pulls, reload,
+  the chart filter and responsive widths. For a serverless run, build with
+  `node node_modules/vite/bin/vite.js build --outDir test-artifacts/lichess-build` and set
+  `$env:TEST_BUILD='test-artifacts/lichess-build'` in PowerShell. Leave `TEST_URL` unset.
+  Real OAuth requires HTTPS or localhost and returns to the app's current pathname.
+
 - `tests/defaults.ts` — the shipped first-run library: `public/defaults/workspace.json` through
   `defaultWorkspaceFromJson` (16 bots, 17 books, unique ids, every `bookId` resolving, every v2 model surviving
   `normalizeBot`), the default `player` profile stored in the file, all 16 books answering 1.e4 via `bookOptions`,

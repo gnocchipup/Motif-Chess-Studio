@@ -1,5 +1,22 @@
 # Active Context
 
+## Lichess Stats (2026-12-13)
+
+The player can connect Lichess and pull up to 100 recent standard games **per speed** for blitz, rapid
+and classical. Classical is included by explicit clarification. Bullet is excluded. Rated and Casual
+can be checked together and share the 100-game limit for each speed. They control the next pull.
+The chart dropdown filters saved daily counts by time control or shows all three.
+
+**Final decision.** Every saved game ID is final for that account. The earlier idea of rechecking
+unannotated games was dropped. Use Lichess's own blunder judgments where analysis exists. Otherwise
+run Motif's normal post-game classifier locally with the selected Stockfish 19 Lite or Full at depth 20.
+Count only the connected player's moves. M and L can overlap, and some blunders have neither tag.
+
+Each completed game updates the local profile and triggers the existing linked JSON autosave.
+Stopping or leaving the view cancels the current review. Pull again to resume within the latest
+100 matching games. A large first pull can take hours. Live Lichess authorization and the Full build
+still need an end-to-end check. The browser suite used mocked Lichess responses and real Lite WASM.
+
 ## Fixed (2026-12-09 — the `L` amount is the end of the material check, not the dip it stopped on)
 
 **The ask.** *"When user plays a game, and asks for game review, our annotations add L / M, and notes the material

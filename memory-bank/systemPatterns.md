@@ -104,9 +104,27 @@ events (`FingerDrag` in a ref, pointer capture, `elementFromPoint` for the targe
    (`findPremoveMove`) and commits it 30 ms later; anything else is dropped silently, like Lichess. A real move,
    Pause or a new game also clears it.
 
-**Lichess downloads** (`fetchLichessGames`, `src/lib/pgn.ts`). One streamed request per player (`max` 1–5000); the
+**Lichess Stats** (`src/components/LichessStats.tsx`, `src/lib/lichessAuth.ts`, `src/lib/lichessStats.ts`).
+The optional OAuth flow uses PKCE S256 and verifies state. Session storage holds the verifier and
+then the connection. The callback promise is shared across StrictMode mounts. Never put credentials
+in the workspace. Disconnect clears the session and requests token revocation, keeping local history.
+
+Pull makes three sequential authenticated NDJSON requests with `max=100` each. Each pull fetches
+the latest window again. Deduplication uses saved IDs per account before any engine work, so changing
+filters or adding annotations never regrades a saved game. There is no historical backfill.
+For annotated games, select only the player's `judgment.name === 'Blunder'` plies and use local
+before/after lines with `materialCheckLine` and `blunderNote`. Otherwise replay SAN through chess.js
+and use `PostGameAnalyzer.analyzeGame` and its side summary. Both paths use the selected engine
+with `maxPlyMs: null` for depth-only searches. The ordinary review keeps its existing time budget.
+
+`UserProfile.lichessStats` holds per-account game IDs, dates, speed, rated and analysis flags, and
+blunder, M, L and untagged counts. `normalizeUser` calls `normalizeStats` to whitelist fields on
+profile load and workspace import/export. Save each finished game to IndexedDB. The linked JSON
+file follows the usual debounced autosave. Abort or failure leaves an unfinished game eligible for retry.
+
+**Builder Lichess downloads** (`fetchLichessGames`, `src/lib/pgn.ts`). One streamed request per player (`max` 1–5000); the
 endpoint has no paging, and Lichess throttles the stream to ~25 games/s, so the politeness lives between calls:
-`lichessQueue.run()` serialises every Lichess request and spaces them `LICHESS_GAP_MS` (1200 ms) apart, with
+`lichessQueue.run()` serialises builder requests and spaces them `LICHESS_GAP_MS` (1200 ms) apart, with
 `penalise()` holding later callers for a minute after a 429. `readPgnStream` counts `[Event "` incrementally while
 the body arrives (`onProgress`) and honours `signal`, which is what the mass builder's Stop aborts. Retries (6) stay
 inside the queued task so a retry never overlaps another caller's request.

@@ -163,6 +163,8 @@ export function moverScoreOf(
   return turn === 'w' ? parsed.whiteCp : -parsed.whiteCp;
 }
 
+type ReviewMove = Pick<MoveRecord, 'from' | 'to' | 'promotion' | 'color' | 'san'>;
+
 /**
  * Builds a single `MoveAnalysis` comparing `before` (position prior to the move) and `after`.
  *
@@ -176,7 +178,7 @@ export function moverScoreOf(
  */
 export function evaluatePlayedMove(
   ply: number,
-  record: MoveRecord,
+  record: ReviewMove,
   before: PositionEval,
   after: PositionEval,
   options: { materialDebt?: number; playedPv?: string[] } = {},
@@ -434,7 +436,7 @@ export class PostGameAnalyzer {
           return engine.engineWorkerUrl().then((path) => ({ path, build }));
         })
         .then(({ path, build }) => {
-          if (startupFailed) return;
+          if (startupFailed || !this.resolveReady) return;
           this.worker = new Worker(path);
           this.worker.onmessage = (ev: MessageEvent<string>) => {
             String(ev.data)
@@ -600,7 +602,7 @@ export class PostGameAnalyzer {
   }
 
 
-  private async evaluateFen(fen: string, depth: number, maxTimeMs: number): Promise<PositionEval & { ply: number }> {
+  async evaluateFen(fen: string, depth: number, maxTimeMs: number | null): Promise<PositionEval & { ply: number }> {
     const board = new Chess(fen);
     const turn = board.turn();
     if (board.isGameOver()) {
@@ -644,13 +646,15 @@ export class PostGameAnalyzer {
     }>(
       (resolve, reject) => {
         const timeout = window.setTimeout(() => {
+          // A depth-only harvest must never save a shallow result after a timeout.
+          if (maxTimeMs === null) return this.failWorker(new Error('Depth search timed out. Pull again to resume.'));
           this.worker?.postMessage('stop');
           window.setTimeout(() => {
             if (this.job?.timeout === timeout) {
               this.failWorker(new Error('Position evaluation timed out.'));
             }
           }, 1500);
-        }, maxTimeMs + 3500);
+        }, maxTimeMs === null ? 240000 : maxTimeMs + 3500);
 
         this.job = {
           turn,
@@ -665,7 +669,7 @@ export class PostGameAnalyzer {
           reject,
         };
         this.worker!.postMessage(`position fen ${fen}`);
-        this.worker!.postMessage(`go depth ${depth} movetime ${maxTimeMs}`);
+        this.worker!.postMessage(`go depth ${depth}` + (maxTimeMs === null ? '' : ` movetime ${maxTimeMs}`));
       },
     );
 
@@ -691,12 +695,12 @@ export class PostGameAnalyzer {
    */
   async analyzeGame(
     startFen: string | undefined,
-    records: MoveRecord[],
+    records: ReviewMove[],
     onUpdate: (report: GameAnalysisReport) => void,
-    options: { targetDepth?: number; maxPlyMs?: number } = {},
+    options: { targetDepth?: number; maxPlyMs?: number | null } = {},
   ): Promise<GameAnalysisReport> {
     const targetDepth = options.targetDepth ?? ANALYSIS_DEPTH;
-    const maxPlyMs = options.maxPlyMs ?? 1800;
+    const maxPlyMs = options.maxPlyMs === undefined ? 1800 : options.maxPlyMs;
     const token = ++this.runToken;
 
     if (this.job) {
