@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
 import { chromium } from 'playwright';
 import { boot, routeBuild } from './boot.mjs';
 
@@ -23,14 +24,39 @@ try {
   await click('Analyze game');
   await page.getByText(/Review complete/).waitFor({ timeout: 60000 });
   assert.equal(await page.locator('.ga-moves button').count(), 14);
+  assert.equal(await page.locator('.ga-moves button:not(.blunder) .move-tag').count(), 0);
   assert.equal(await page.locator('.ga-player span').count(), 2);
   await page.locator('.ga-flags button').first().click();
   await page.locator('.ga-evidence').first().click();
   await page.locator('.ga-board .board-square[aria-selected=true]').waitFor();
   await page.locator('.ga-return').click();
+  for (const [width, height] of [[1100, 650], [1440, 900], [1366, 768]]) {
+    await page.setViewportSize({ width, height });
+    const fits = await page.evaluate(() => {
+      const root = document.documentElement;
+      return root.scrollHeight <= innerHeight && root.scrollWidth <= innerWidth &&
+        document.querySelector('.ga-board').lastElementChild.getBoundingClientRect().bottom <= innerHeight &&
+        [...document.querySelectorAll('.ga-panel')].every(el => el.scrollWidth <= el.clientWidth);
+    });
+    assert.ok(fits, 'Desktop layout overflow at ' + width);
+  }
   await page.screenshot({ path: 'test-artifacts/analysis-review.png', fullPage: true });
+  await page.locator('.ga-moves button').nth(4).click();
+  await page.locator('.ga-study').click();
+  const expected = new Chess();
+  expected.loadPgn('1. e4 e5 2. Nf3 Nc6 3. Bc4');
+  assert.equal(await page.getByLabel('FEN', { exact: true }).inputValue(), expected.fen());
+  await click('Game analysis');
+  await page.locator('.ga-moves button').first().waitFor();
   await click('Last position');
   assert.equal(await page.locator('.ga-board .ga-row strong').innerText(), '0-1');
+  await click('New game');
+  await pgn.fill('1. f3 e5 2. g4 Qh4# 0-1');
+  await click('Analyze game');
+  await page.getByText(/Review complete/).waitFor();
+  const loss = page.locator('.ga-moves button').nth(2).locator('.move-tag.loss');
+  assert.equal(await loss.innerText(), 'L');
+  assert.match(await loss.getAttribute('title'), /mated/);
   await click('New game');
   await page.locator('.ga input[type=file]').setInputFiles({
     name: 'black.pgn', mimeType: 'text/plain',

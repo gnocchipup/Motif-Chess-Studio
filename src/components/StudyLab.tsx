@@ -14,6 +14,7 @@ import type { BotProfile, PlayedGame, PgnMove, TimeControl } from '../lib/types'
 export type PracticeOptions = { bot: BotProfile; color: Color; fen?: string; line?: PgnMove[]; studyRandom?: boolean; sessionKey?: string };
 
 type Props = {
+  position: ReturnType<typeof useStudyPosition>;
   bots: BotProfile[];
   userRating: number;
   playControl: TimeControl;
@@ -48,12 +49,17 @@ function normalizeFen(raw: string): string {
   return fields.length === 4 ? `${fields.join(' ')} 0 1` : fields.join(' ');
 }
 
-export default function StudyLab({ bots, userRating, playControl, onPractice, onRandomPractice, canNextRandomBot, onNextRandomBot, sessionKey, sessionGames, onSessionKey, onAppendSessionGames, runner, notify }: Props) {
+export function useStudyPosition() {
   const [mode, setMode] = usePersistentState<'pgn' | 'fen'>('study.mode', 'pgn');
-  const [pgnText, setPgnText] = usePersistentState('study.pgn', '');
   const [fenText, setFenText] = usePersistentState('study.fen', '');
   const [youSide, setYouSide] = usePersistentState<'auto' | Color>('study.you', 'auto');
   const [sfSide, setSfSide] = usePersistentState<'auto' | Color>('study.sf', 'auto');
+  return { mode, setMode, fenText, setFenText, youSide, setYouSide, sfSide, setSfSide };
+}
+
+export default function StudyLab({ position, bots, userRating, playControl, onPractice, onRandomPractice, canNextRandomBot, onNextRandomBot, sessionKey, sessionGames, onSessionKey, onAppendSessionGames, runner, notify }: Props) {
+  const { mode, setMode, fenText, setFenText, youSide, setYouSide, sfSide, setSfSide } = position;
+  const [pgnText, setPgnText] = usePersistentState('study.pgn', '');
   const [lineMode, setLineMode] = usePersistentState<'line' | 'end'>('study.lineMode', 'line');
   const [practiceBotId, setPracticeBotId] = usePersistentState('study.practiceBot', '');
   const [sfBotIds, setSfBotIds] = usePersistentState<string[] | null>('study.sfBots', null);

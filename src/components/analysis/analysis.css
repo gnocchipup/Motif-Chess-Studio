@@ -24,7 +24,15 @@
 .ga-controls label { display: grid; gap: 4px; flex: 1; font-size: 11px; color: var(--muted); }
 .ga select { height: 36px; padding: 0 6px; font-size: 12px; }
 .ga-controls button { min-height: 36px; padding: 0 13px; }
-.ga-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(390px, 1fr); gap: clamp(16px, 2.5vw, 40px); align-items: start; max-width: 1250px; }
+.ga-grid { display: grid; gap: 16px; }
+.ga-study { width: 100%; margin-top: 6px; }
+.ga-study span { color: var(--muted); font-weight: 400; }
+.ga-grid .ga-controls { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+.ga-grid .ga-controls button { grid-column: 1 / -1; width: 100%; }
+.ga-grid .ga-controls button:last-child { grid-row: 2; }
+.ga .ga-controls .primary-button svg { margin-left: 0; }
+.ga-grid .ga-controls select { width: 100%; min-width: 0; padding: 0 2px; }
+.ga-grid .ga-controls label { min-width: 0; }
 .ga-board { width: 100%; max-width: max(355px, calc(100dvh - 316px)); margin: auto; margin-top: 0; position: sticky; top: 12px; min-width: 0; }
 .ga-board .board-square[aria-selected=true]::before { box-shadow: inset 0 0 0 4px #ffe07d; background: #ffd86055; }
 .ga-player { height: 36px; }
@@ -42,6 +50,9 @@
 .ga-moves { display: grid; position: relative; grid-template-columns: repeat(2,minmax(0,1fr)); max-height: clamp(130px, 23vh, 260px); overflow: auto; background: var(--bg); margin: 9px 0 16px; border: 1px solid var(--line); border-radius: 4px; }
 .ga-moves button { display: flex; align-items: baseline; gap: 7px; padding: 7px 9px; font-weight: 600; border: 1px solid var(--surface); }
 .ga-moves span { margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 400; }
+.ga-moves b { font-weight: inherit; overflow-wrap: anywhere; }
+.ga-moves .move-tag { margin-left: 2px; font-size: 10px; }
+.ga-moves .blunder { flex-wrap: wrap; }
 .ga-flags { max-height: 94px; overflow-y: auto; margin-bottom: 15px; }
 .ga-line, .ga-flags { gap: 5px; }
 .ga-line { margin: 8px 0; }
@@ -53,7 +64,26 @@
 .ga-evidence span { margin-left: 10px; font-size: 11px; color: var(--gold-light); }
 .ga-evidence small { display: block; font-size: 12px; color: #c4cebf; margin-top: 2px; }
 .ga-evidence .ga-contrast { font-size: 11px; color: var(--muted); }
-@media (max-width: 1040px) {
+@media (min-width: 1081px) and (min-height: 580px) {
+  .view-analysis .content:has(.ga-grid) { padding: 16px 22px; }
+  .view-analysis .view-content:has(.ga-grid) { display: flex; flex-direction: column; height: calc(100dvh - 32px); }
+  .view-analysis .page-header { margin-bottom: 12px; }
+  .ga-grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1.2fr) minmax(266px, .78fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; }
+  .ga-grid .ga-board { position: static; max-width: calc(100dvh - 362px); margin: 0 auto; }
+  .ga-grid .ga-player { height: 29px; }
+  .ga-grid .chart-svg { height: 68px; }
+  .ga-panel { display: flex; flex-direction: column; padding: 12px; min-height: 0; }
+  .ga-panel h2 { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ga-grid .ga-controls { margin: 10px 0; gap: 6px; }
+  .ga-grid .ga-controls button { min-height: 33px; }
+  .ga-grid .ga-status { margin-bottom: 6px; }
+  .ga-grid .ga-moves { flex: 1; min-height: 0; max-height: none; align-content: start; margin-bottom: 0; }
+  .ga-grid .ga-moves button { font-size: 12px; gap: 3px; padding: 7px 4px; }
+  .ga-grid .ga-moves small, .ga-grid .ga-moves span { font-size: 10px; }
+  .ga-insights .ga-flags { flex: none; }
+  .ga-details { overflow-y: auto; scrollbar-width: thin; }
+}
+@media (max-width: 1080px), (max-height: 579px) {
   .ga-grid { grid-template-columns: 1fr; max-width: 660px; margin: auto; }
   .ga-board { position: static; scroll-margin-top: 64px; }
 }

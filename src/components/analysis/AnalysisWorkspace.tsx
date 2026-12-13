@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { ArrowDownUp, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ScanSearch, Upload } from 'lucide-react';
 import ChessBoard from '../ChessBoard';
+import BlunderTags from '../BlunderTags';
 import GameCharts from '../GameCharts';
 import { flagged } from '../../lib/analysis/review';
 import type { BasisFilter } from '../../lib/analysis/types';
@@ -9,13 +10,14 @@ import Insights, { prefix, type Preview } from './Insights';
 import type { Review } from './useReview';
 import './analysis.css';
 
-type Props = { review: Review; busy: boolean; lastGame?: () => string };
+type Props = { review: Review; busy: boolean; onStudy: (fen: string) => void; lastGame?: () => string };
 const sample = '[White "White"]\n[Black "Black"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1';
 
 function Controls({ review, busy, analyze }: Props & { analyze: () => void }) {
   const { settings, configure, running, stop, error, report } = review;
   return <>
     <div className="ga-controls">
+      {review.game && <button className="outline-button" onClick={() => review.load()}>New game</button>}
       <label>Depth<select disabled={running} value={settings.depth}
         onChange={e => configure({ ...settings, depth: Number(e.target.value) })}>
         {[8, 12, 14, 16, 18, 20].map(n => <option key={n}>{n}</option>)}
@@ -85,6 +87,7 @@ export default function AnalysisWorkspace(props: Props) {
     if (index < 0) return show(undefined);
     if (index < preview.line.moves.length) show({ ...preview, step: index, square: undefined });
   }
+  useEffect(() => { show(undefined); }, [game]);
   useEffect(() => {
     if (!game) return;
     function key(e: KeyboardEvent) {
@@ -115,6 +118,7 @@ export default function AnalysisWorkspace(props: Props) {
   if (!game) return <ImportGame {...props} />;
   const current = moves[ply - 1];
   const shown = preview ? preview.line.moves[preview.step] : current;
+  const fen = shown?.after ?? game.start;
   const grade = report?.moves[ply - 1];
   const flags = report?.moves.filter(flagged) ?? [];
   const count = Object.keys(insights).length;
@@ -131,7 +135,7 @@ export default function AnalysisWorkspace(props: Props) {
   return <div className="ga ga-grid">
     <section ref={board} className="ga-board">
       {player(flip ? 'w' : 'b')}
-      <ChessBoard position={new Chess(shown?.after ?? game.start)} lastMove={shown} markedSquare={preview?.square}
+      <ChessBoard position={new Chess(fen)} lastMove={shown} markedSquare={preview?.square}
         orientation={flip ? 'b' : 'w'} humanColor="w" canMove={false} onMove={() => {}} />
       {player(flip ? 'b' : 'w')}
       <div className="ga-nav">
@@ -144,12 +148,14 @@ export default function AnalysisWorkspace(props: Props) {
       </div>
       {preview ? <button className="ga-return" onClick={() => show(undefined)}>← Back to game · {preview.title}</button> :
         <div className="ga-row"><span>White’s perspective</span><strong>{evaluation?.evalLabel ?? '—'}</strong></div>}
+      <button className="outline-button compact ga-study" onClick={() => props.onStudy(fen)}>
+        Open in PGN / FEN study <span>{fen.split(' ')[1] === 'w' ? 'White' : 'Black'} to move</span>
+      </button>
       {report && report.positions.length > 1 && <GameCharts analysis={report} currentPly={ply}
         prefix={index => index ? prefix(moves[index - 1]) : 'Start'} onSelectPly={go}/>}
     </section>
     <section className="ga-panel">
-      <div className="ga-row"><h2>{game.headers.Event && game.headers.Event !== '?' ? game.headers.Event : 'Game review'} <small>{game.headers.Result}</small></h2>
-        <button className="outline-button compact" onClick={() => { show(undefined); review.load(); }}>New game</button></div>
+      <div className="ga-row"><h2>{game.headers.Event && game.headers.Event !== '?' ? game.headers.Event : 'Game review'} <small>{game.headers.Result}</small></h2></div>
       <Controls {...props} analyze={() => { show(undefined); void review.run(game); }}/>
       {phase !== 'idle' && <div role="status" className="ga-status">
         {phase === 'scan' ? '1 / 2 · Evaluating ' + (report?.completedPlies ?? 0) + ' of ' + last + ' plies' :
@@ -164,14 +170,19 @@ export default function AnalysisWorkspace(props: Props) {
           return <button key={i} style={{ gridColumn: m.color === 'w' ? 1 : 2 }}
             className={score?.classification} aria-current={ply === i + 1 ? 'step' : undefined}
             onClick={() => { go(i + 1); revealBoard(); }}>
-            <small>{prefix(m)}</small>{m.san}{score?.glyph}<span>{score?.evalAfterLabel}</span>
+            <small>{prefix(m)}</small>
+            <b>{m.san}{score?.glyph}<BlunderTags note={score?.blunder} /></b>
+            <span>{score?.evalAfterLabel}</span>
           </button>;
         })}
       </div>
+    </section>
+    <section className="ga-panel ga-insights">
       {!!flags.length && <div className="ga-flags">{flags.map(m =>
         <button key={m.ply} className={m.classification} aria-pressed={ply === m.ply} onClick={() => go(m.ply)}>
           {prefix(moves[m.ply - 1])} {m.playedSan}{m.glyph}
         </button>)}</div>}
+      <div key={ply} className="ga-details">
       <div className="ga-row"><h3>Insights</h3>{grade && <strong className={grade.classification}>{prefix(current)} {current.san} · {grade.classification}</strong>}</div>
       {grade ? <>
         <p>White’s evaluation <b>{grade.evalBeforeLabel} → {grade.evalAfterLabel}</b> · Best {grade.bestSan}</p>
@@ -179,6 +190,7 @@ export default function AnalysisWorkspace(props: Props) {
           show={value => { show(value); revealBoard(); }} reply={moves[ply]} /> :
           flagged(grade) && <p>{running ? 'Comparing candidate lines…' : 'Run analysis again to complete the comparison.'}</p>}
       </> : <p>{!report ? 'Analyze the game to see evaluations and missed motifs.' : !ply ? 'Select a move to inspect its evaluation.' : 'This move has not been evaluated yet.'}</p>}
+      </div>
     </section>
   </div>;
 }

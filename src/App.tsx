@@ -13,6 +13,7 @@ import MassBuilder from './components/MassBuilder';
 import MassEdit from './components/MassEdit';
 import RatingHistogram from './components/RatingHistogram';
 import ChessBoard from './components/ChessBoard';
+import BlunderTags from './components/BlunderTags';
 import AnalysisWorkspace from './components/analysis/AnalysisWorkspace';
 import { useReview } from './components/analysis/useReview';
 import GameCharts from './components/GameCharts';
@@ -21,7 +22,7 @@ import { Header, SectionHeading, StageEditor } from './components/ui';
 import { ChartNoAxesCombined } from 'lucide-react';
 import { LichessStats } from './components/LichessStats';
 import { returning } from './lib/lichessAuth';
-import StudyLab, { type PracticeOptions } from './components/StudyLab';
+import StudyLab, { useStudyPosition, type PracticeOptions } from './components/StudyLab';
 import TournamentView from './components/TournamentView';
 import { usePersistentState } from './hooks/usePersistentState';
 import { useMediaQuery } from './hooks/useMediaQuery';
@@ -224,6 +225,7 @@ export default function App() {
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [menuOpen]);
   const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
+  const studyPosition = useStudyPosition();
   const review = useReview(view === 'analysis');
   /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
   const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
@@ -1486,6 +1488,16 @@ export default function App() {
               <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                 <Header title="Game analysis" />
                 <AnalysisWorkspace review={review} busy={engineBusy}
+                  onStudy={fen => {
+                    if (studyRunner.state.status === 'running') return showNotice('Finish the active study run first.', true);
+                    if (studySession?.games.length && studySession.key && (studyPosition.mode !== 'fen' || studyPosition.fenText !== fen)
+                      && !window.confirm('Start a new study session? This replaces the current study results.')) return;
+                    studyPosition.setMode('fen');
+                    studyPosition.setFenText(fen);
+                    studyPosition.setYouSide('auto');
+                    studyPosition.setSfSide('auto');
+                    setView('study');
+                  }}
                   lastGame={gameState === 'finished' && playedPly ? () => gameRef.current.pgn() : undefined} />
               </motion.div>
             )}
@@ -1800,13 +1812,7 @@ export default function App() {
                                   <span className="move-san-wrap">
                                     <strong>{record.san}</strong>
                                     {mv?.glyph && <em className={`move-glyph ${mv.classification}`}>{mv.glyph}</em>}
-                                    {mv && mv.blunder && mv.blunder.tags.map((tag) => (
-                                      <em
-                                        key={tag}
-                                        className={`move-tag ${tag === 'L' ? 'loss' : 'miss'}`}
-                                        title={mv.blunder!.text}
-                                      >{tag}</em>
-                                    ))}
+                                    <BlunderTags note={mv?.blunder} />
                                   </span>
                                   <small>{mv ? mv.evalAfterLabel : formatClock(record.clockMs)}</small>
                                 </button>
@@ -1840,7 +1846,7 @@ export default function App() {
             {view === 'study' && (
               <motion.div key="study" className="view-content study-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
                 <Header title="PGN / FEN study" description="Practice a line against a bot or let Stockfish play your side." />
-                <StudyLab bots={bots} userRating={user.rating} playControl={timeControl} onPractice={startPractice} onRandomPractice={startRandomStudyPractice} canNextRandomBot={Boolean(studyPractice?.random && studyPractice.sessionKey && studyPractice.sessionKey === (studySession?.key ?? null))} onNextRandomBot={startNextRandomStudyBot} sessionKey={studySession?.key ?? null} sessionGames={studySession?.games ?? []} onSessionKey={handleSessionKey} onAppendSessionGames={appendSessionGames} runner={studyRunner} notify={showNotice} />
+                <StudyLab position={studyPosition} bots={bots} userRating={user.rating} playControl={timeControl} onPractice={startPractice} onRandomPractice={startRandomStudyPractice} canNextRandomBot={Boolean(studyPractice?.random && studyPractice.sessionKey && studyPractice.sessionKey === (studySession?.key ?? null))} onNextRandomBot={startNextRandomStudyBot} sessionKey={studySession?.key ?? null} sessionGames={studySession?.games ?? []} onSessionKey={handleSessionKey} onAppendSessionGames={appendSessionGames} runner={studyRunner} notify={showNotice} />
               </motion.div>
             )}
 
