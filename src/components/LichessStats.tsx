@@ -151,7 +151,7 @@ export function LichessStats({ histories, save, busyElsewhere }: {
         }}>Disconnect</button> :
           <button className="primary-button" disabled={busy} onClick={() => {
             const warning = busyElsewhere ? 'A game or task is in progress and will be interrupted. ' : '';
-            if (window.confirm(warning + 'Connecting to Lichess leaves this page and discards unsaved work. Continue?')) {
+            if (window.confirm(warning + 'Connecting to Lichess leaves this page and discards unsaved work. Motif will request puzzle access to load your puzzles and submit unrated results. Continue?')) {
               void connect().catch(failed);
             }
           }}><Link2 size={16}/>Connect Lichess</button>}

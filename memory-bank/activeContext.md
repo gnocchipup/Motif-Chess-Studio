@@ -3,8 +3,12 @@
 ## Visualization training (2026-12-13)
 
 Train → Tactics now runs the visualization exercise from the sibling Chess-Visualization
-project. New puzzle requests one anonymous Lichess puzzle at the chosen difficulty.
-No login, remote result submission or local SQLite set manager is involved. The board
+project. New puzzle requests one Lichess puzzle at the chosen difficulty. Guests use
+anonymous requests. Signed-in users share the Lichess Stats OAuth session with
+puzzle:read and puzzle:write (older sessions need a reconnect). The authenticated
+GET /api/puzzle/next uses the player's queue. When a solver finishes a line, POST
+/api/puzzle/batch/mix?nb=0 sends one result with rated:false, win only on clean solves.
+Reveals and skips stay local, so Lichess may repeat a puzzle. The board
 stays at the position after initialPly + 1 minus the available context (default 4,
 capped at initialPly). The move list includes the opponent's setup move when depth > 0.
 SAN, UCI and square gestures use the hidden solving position. Replies play automatically.

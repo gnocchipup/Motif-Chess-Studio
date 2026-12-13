@@ -2,6 +2,12 @@
 
 A front-end-only chess application built with React, Vite, Tailwind CSS, chess.js, and Stockfish 19 Lite (single-threaded WASM). Run `npm install` and `npm run dev` for local development; `npm run build` produces a static site in `dist/`.
 
+## Visualization puzzles
+
+Choose **Train → Tactics** to solve puzzles from a frozen board. Each plies-back setting has a separate local rating starting at 1500. A wrong move or reveal counts as one local loss. You can retry without another rating change.
+
+Guests receive anonymous Lichess puzzles. Connect through **Lichess Stats** to use your personal queue. If you connected before puzzle permissions were added, disconnect and reconnect once. Completed lines are submitted as **unrated** wins or losses on Lichess. Reveals and skips are never submitted, so Lichess may serve the same puzzle again.
+
 ## Lichess Stats
 
 Open Motif over HTTPS or localhost and choose **Lichess Stats → Connect Lichess**. Sign-in asks before redirecting this tab. Finish any active game first. Choose Rated, Casual, or both and click **Pull games**. The first pull checks the latest 100 matching games per time control (blitz, rapid and classical). Selecting both combines them within each 100-game limit.

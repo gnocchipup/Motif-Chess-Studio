@@ -2,6 +2,10 @@
 
 ## Working (verified)
 
+- **Lichess puzzle queue (2026-12-13)** added puzzle permissions to the existing OAuth
+  flow. Signed-in Tactics uses the player's queue and reports completed attempts as
+  unrated. Local Elo remains per depth. Guests still train anonymously.
+
 - **Visualization (2026-12-13)** replaced the Tactics placeholder with frozen-board
   Lichess puzzles and independent local Elo per plies-back setting. TypeScript and Vite
   build passed. The built app passed tests/visualization.mjs for tap, drag, SAN, Black

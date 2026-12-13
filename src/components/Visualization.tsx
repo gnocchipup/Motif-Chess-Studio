@@ -3,6 +3,7 @@ import { Chess, type Square } from 'chess.js';
 import { ArrowRight, ArrowUpDown, Lightbulb } from 'lucide-react';
 import { initialScore, preparePuzzle } from '../lib/visualization';
 import type { UserProfile } from '../lib/types';
+import { connection, hasPuzzleAccess, request as lichessRequest, type Connection } from '../lib/lichessAuth';
 import ChessBoard from './ChessBoard';
 import './visualization.css';
 
@@ -22,6 +23,9 @@ export default function Visualization({ ratings, onResult }: Props) {
   const [flip, setFlip] = useState(() => localStorage.getItem(flipKey) === 'true');
   const [exercise, setExercise] = useState<Exercise>();
   const [loading, setLoading] = useState(false);
+  const [auth, setAuth] = useState<Connection | null>();
+  const [reporting, setReporting] = useState(false);
+  const [syncMessage, setSyncMessage] = useState('');
   const [message, setMessage] = useState('');
   const [index, setIndex] = useState(0);
   const [answer, setAnswer] = useState('');
@@ -43,6 +47,10 @@ export default function Visualization({ ratings, onResult }: Props) {
   const solved = session.filter(Boolean).length;
 
   useEffect(() => {
+    void connection.then(value => {
+      if (value instanceof Error) setSyncMessage(value.message);
+      setAuth(value instanceof Error ? null : value);
+    });
     function shortcut(event: KeyboardEvent) {
       if (event.key === 'Escape') setPromotion('');
       if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.altKey && !event.metaKey &&
@@ -74,25 +82,44 @@ export default function Visualization({ ratings, onResult }: Props) {
 
   async function load() {
     clearPuzzle();
+    setSyncMessage('');
     setLoading(true);
     const controller = new AbortController();
     request.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), 20000);
     try {
-      const response = await fetch('https://lichess.org/api/puzzle/next?difficulty=' + difficulty, {
+      const response = await lichessRequest('/api/puzzle/next?difficulty=' + difficulty, {
+        headers: auth ? { Authorization: 'Bearer ' + auth.token } : {},
         signal: controller.signal, cache: 'no-store',
       });
-      if (response.status === 429) {
-        setMessage('Lichess request limit reached. Wait a minute before retrying.');
-        return;
-      }
-      if (!response.ok) throw new Error();
       setExercise(preparePuzzle(await response.json(), depth));
-    } catch {
-      setMessage('Could not load a Lichess puzzle. Check your connection and try again.');
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('Session expired')) setAuth(null);
+      setMessage(error instanceof Error && /^(Lichess|Session expired)/.test(error.message)
+        ? error.message : 'Could not load a Lichess puzzle. Check your connection and try again.');
     } finally {
       window.clearTimeout(timeout);
       setLoading(false);
+    }
+  }
+
+  // Lichess holds the current puzzle until it receives a completed attempt.
+  // Keep this separate from local scoring, which also counts errors and reveals.
+  async function report(account: Connection, id: string, win: boolean) {
+    setReporting(true);
+    try {
+      await lichessRequest('/api/puzzle/batch/mix?nb=0', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + account.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ solutions: [{ id, win, rated: false }] }),
+        signal: AbortSignal.timeout(20000),
+      });
+      setSyncMessage('Unrated result sent to Lichess.');
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('Session expired')) setAuth(null);
+      setSyncMessage('Lichess sync failed. The puzzle may repeat. ' + (error instanceof Error ? error.message : ''));
+    } finally {
+      setReporting(false);
     }
   }
 
@@ -122,8 +149,10 @@ export default function Visualization({ ratings, onResult }: Props) {
     const next = Math.min(index + 2, exercise.line.length);
     setIndex(next);
     if (next === exercise.line.length) {
-      setMessage(scored.current ? 'Line completed in practice.' : 'Solved on the first try!');
+      const win = !scored.current;
+      setMessage(win ? 'Solved on the first try!' : 'Line completed in practice.');
       record(true);
+      if (auth) void report(auth, exercise.puzzle.id, win);
     } else setMessage('Correct. Find the next move.');
   }
 
@@ -199,10 +228,13 @@ export default function Visualization({ ratings, onResult }: Props) {
             {['easiest', 'easier', 'normal', 'harder', 'hardest'].map(d =>
               <option value={d} key={d}>{d[0].toUpperCase() + d.slice(1)}</option>)}
           </select></label>
-          <button className="primary-button" disabled={loading || !valid} onClick={load}>
+          <button className="primary-button" disabled={auth === undefined || !!auth && !hasPuzzleAccess(auth) || reporting || loading || !valid} onClick={load}>
             {loading ? 'Loading…' : 'New puzzle'} <ArrowRight size={15} />
           </button>
         </div>
+        {auth && <p>{hasPuzzleAccess(auth) ? '@' + auth.id + ' · Unrated on Lichess' :
+          'To use your puzzles, disconnect and reconnect in Lichess Stats to grant puzzle access.'}</p>}
+        {(reporting || syncMessage) && <p role="status">{reporting ? 'Sending unrated result…' : syncMessage}</p>}
         <div className="viz-row">
           <span>Your rating · {valid ? depth : '–'} plies back</span>
           <span><strong>{Math.round(score.rating)}</strong> · {score.games_played} rated</span>
@@ -243,6 +275,7 @@ export default function Visualization({ ratings, onResult }: Props) {
               setPromotion('');
               setSelected(undefined);
               setMessage('Solution revealed. Recorded as a loss.');
+              if (auth) setSyncMessage('Reveals stay local. Lichess may repeat this puzzle.');
             }}><Lightbulb size={15} />{hint ? 'Reveal solution' : 'Hint'}</button>}
           </>}
           <div role="status">{valid ? message : 'Enter a whole number of plies, starting at 0.'}</div>

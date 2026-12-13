@@ -17,6 +17,7 @@ try {
     };
   });
   const requests = [];
+  const reports = [];
   const windows = [];
   let challenge;
   page.on('pageerror', err => console.error(err));
@@ -24,6 +25,7 @@ try {
     const req = route.request();
     const { pathname, searchParams } = new URL(req.url());
     if (pathname === '/oauth') {
+      assert.equal(searchParams.get('scope'), 'puzzle:read puzzle:write');
       challenge = searchParams.get('code_challenge');
       const callback = new URL(searchParams.get('redirect_uri'));
       callback.searchParams.set('state', searchParams.get('state'));
@@ -37,6 +39,19 @@ try {
     }
     assert.equal(req.headers().authorization, 'Bearer fixture');
     if (pathname === '/api/account') return route.fulfill({ json: { id: 'alice' } });
+    if (pathname === '/api/puzzle/next') {
+      assert.equal(searchParams.get('difficulty'), 'normal');
+      return route.fulfill({ json: {
+        game: { pgn: '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6' },
+        puzzle: { id: 'test1', initialPly: 5, rating: 1500, themes: ['mateIn1'], solution: ['h5f7'] },
+      } });
+    }
+    if (pathname === '/api/puzzle/batch/mix') {
+      assert.equal(req.method(), 'POST');
+      assert.equal(searchParams.get('nb'), '0');
+      reports.push(req.postDataJSON());
+      return route.fulfill({ json: { rounds: [] } });
+    }
     assert.equal(pathname, '/api/games/user/alice');
     const speed = searchParams.get('perfType');
     requests.push(speed);
@@ -94,6 +109,33 @@ try {
     await page.setViewportSize({ width, height: 780 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  page.setDefaultTimeout(8000);
+  await click('Tactics');
+  await page.getByText('@alice · Unrated on Lichess').waitFor();
+  const move = async value => {
+    await page.getByLabel('Your move').fill(value);
+    await click('Check');
+  };
+  await click('New puzzle');
+  await move('Qxf7#');
+  await page.getByText('Unrated result sent to Lichess.').waitFor();
+  await click('New puzzle');
+  await move('Qh4');
+  assert.equal(reports.length, 1);
+  await move('Qxf7#');
+  await page.getByText('Unrated result sent to Lichess.').waitFor();
+  await click('New puzzle');
+  await click('Hint');
+  await click('Reveal solution');
+  await page.getByText(/Reveals stay local/).waitFor();
+  assert.deepEqual(reports, [true, false].map(win => ({ solutions: [{ id: 'test1', win, rated: false }] })));
+  await page.evaluate(() => sessionStorage.setItem('motif.lichess.session', JSON.stringify({ id: 'alice', token: 'fixture' })));
+  await page.reload();
+  await boot(page);
+  await click('Tactics');
+  await page.getByText(/disconnect and reconnect/).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'New puzzle' }).isDisabled());
   console.log('Lichess browser checks passed');
 } finally {
   await browser.close();
