@@ -3,7 +3,7 @@ import { Download, Link2 } from 'lucide-react';
 import { Header } from './ui';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { connect, connection, forget, request, type Connection } from '../lib/lichessAuth';
-import { exportPath, processGame, speeds, type History, type Result } from '../lib/lichessStats';
+import { exportPath, processGame, speeds, windowKey, type History, type Result } from '../lib/lichessStats';
 import './lichess.css';
 
 function Trends({ games }: { games: Result[] }) {
@@ -79,7 +79,8 @@ export function LichessStats({ histories, save, busyElsewhere }: {
   }, []);
 
   const current = auth?.id || account || histories[0]?.account;
-  const games = histories.find(h => h.account === current)?.games ?? [];
+  const history = histories.find(h => h.account === current);
+  const games = history?.games ?? [];
   function failed(error: unknown) {
     const message = error instanceof Error ? error.message : 'Could not complete the request.';
     if (message.includes('Session expired')) { forget(); setAuth(null); }
@@ -95,11 +96,13 @@ export function LichessStats({ histories, save, busyElsewhere }: {
     signal.addEventListener('abort', () => engine.dispose());
     const known = new Map(games.map(g => [g.id, g]));
     let changed = 0;
-    const checkpoint = () => save({ account: id, games: [...known.values()] });
     try {
       for (const speed of speeds) {
         setStatus('Fetching ' + speed + ' games…');
-        const response = await request(exportPath(id, speed, rated, casual), {
+        const key = windowKey(speed, rated, casual);
+        const since = history?.since?.[key] ?? 0;
+        let newest = since;
+        const response = await request(exportPath(id, speed, rated, casual, since), {
           signal, headers: { Authorization: 'Bearer ' + token, Accept: 'application/x-ndjson' },
         });
         const rows = (await response.text()).split('\n').filter(line => line.trim());
@@ -107,14 +110,20 @@ export function LichessStats({ histories, save, busyElsewhere }: {
           signal.throwIfAborted();
           const label = 'Checking ' + speed + ' · ' + (i + 1) + ' of ' + rows.length;
           setStatus(label);
-          const result = await processGame(JSON.parse(row), id, known, engine, signal,
+          const game = JSON.parse(row);
+          const result = await processGame(game, id, known, engine, signal,
             (done, total) => setStatus(label + ' · Local depth 20 review · ' + done + '/' + total + ' plies'));
           signal.throwIfAborted();
           if (result) {
-            await checkpoint();
+            await save({ account: id, games: [result] });
             changed++;
           }
+          const completed = known.get(game.id);
+          if (completed) newest = Math.max(newest, completed.date);
         }
+        // Newest-first exports must finish before advancing, or a stopped pull skips older games.
+        signal.throwIfAborted();
+        if (newest > since) await save({ account: id, games: [], since: { [key]: newest } });
       }
       setStatus(changed ? 'Done. Added ' + changed + (changed === 1 ? ' game.' : ' games.') : 'No new games found.');
     } catch (error) {

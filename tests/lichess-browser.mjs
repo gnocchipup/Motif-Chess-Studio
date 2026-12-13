@@ -22,6 +22,7 @@ try {
     };
   });
   const requests = [];
+  const windows = [];
   let challenge;
   page.on('pageerror', err => console.error(err));
   await page.route('https://lichess.org/**', async route => {
@@ -44,8 +45,9 @@ try {
     assert.equal(pathname, '/api/games/user/alice');
     const speed = searchParams.get('perfType');
     requests.push(speed);
+    windows.push(searchParams.get('since'));
     return route.fulfill({ body: JSON.stringify({
-      id: (speed + '00000000').slice(0, 8), speed, rated: true, variant: 'standard', createdAt: Date.now(),
+      id: (speed + '00000000').slice(0, 8), speed, rated: true, variant: 'standard', createdAt: 1700000000000,
       players: { white: { user: { id: 'alice' } }, black: {} },
       moves: 'f3 e5 g4 Qh4#', analysis: speed === 'rapid' ? [{}, {}, { judgment: { name: 'Blunder' } }] :
         speed === 'classical' ? [{}, {}, {}, {}] : undefined,
@@ -82,10 +84,15 @@ try {
   await click('Pull games');
   await page.getByText('No new games found.').waitFor();
   assert.deepEqual(await page.evaluate(() => window.searches), searches);
+  assert.deepEqual(windows, [null, null, null, null, ...Array(3).fill('1700000000000')]);
   await page.reload();
   await boot(page);
   await click('Lichess Stats');
   await page.getByText('3 / 3', { exact: true }).waitFor();
+  await page.getByLabel('Casual').uncheck();
+  await click('Pull games');
+  await page.getByText('No new games found.').waitFor();
+  assert.deepEqual(windows.slice(-3), [null, null, null]);
   await page.getByLabel('Time control', { exact: true }).selectOption('rapid');
   assert.deepEqual(await metrics(), ['1 / 1', '1', '0', '1']);
   for (const width of [1440, 1024, 768, 375, 320]) {

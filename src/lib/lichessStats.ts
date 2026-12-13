@@ -9,7 +9,22 @@ export type Result = {
   id: string; speed: Speed; rated: boolean; date: number; analyzed: boolean;
   blunders: number; M: number; L: number; other: number;
 };
-export type History = { account: string; games: Result[] };
+type WindowKey = `${Speed}-${'rated' | 'casual' | 'both'}`;
+export type History = { account: string; games: Result[]; since?: Partial<Record<WindowKey, number>> };
+
+export function windowKey(speed: Speed, rated: boolean, casual: boolean): WindowKey {
+  return `${speed}-${rated && casual ? 'both' : rated ? 'rated' : 'casual'}`;
+}
+
+export function mergeHistory(current: History | undefined, delta: History): History {
+  const games = new Map(current?.games.map(g => [g.id, g]));
+  for (const game of delta.games) if (!games.has(game.id)) games.set(game.id, game);
+  const since = { ...current?.since };
+  for (const key of Object.keys(delta.since ?? {}) as WindowKey[]) {
+    since[key] = Math.max(since[key] ?? 0, delta.since?.[key] ?? 0);
+  }
+  return { account: delta.account, games: [...games.values()], ...(Object.keys(since).length ? { since } : {}) };
+}
 
 export function normalizeStats(raw?: History[]): History[] | undefined {
   if (!Array.isArray(raw)) return;
@@ -25,15 +40,25 @@ export function normalizeStats(raw?: History[]): History[] | undefined {
       const { id, speed, rated, date, analyzed, blunders, M, L, other } = g;
       games.set(id, { id, speed, rated, date, analyzed, blunders, M, L, other });
     }
-    histories.push({ account: h.account, games: [...games.values()] });
+    const since: History['since'] = {};
+    for (const speed of speeds) {
+      for (const mode of ['rated', 'casual', 'both'] as const) {
+        const key = `${speed}-${mode}` as const;
+        const value = h.since?.[key];
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= Date.now()) since[key] = value;
+      }
+    }
+    histories.push({ account: h.account, games: [...games.values()], ...(Object.keys(since).length ? { since } : {}) });
   }
   return histories;
 }
 
-export function exportPath(account: string, speed: Speed, rated: boolean, casual: boolean) {
+export function exportPath(account: string, speed: Speed, rated: boolean, casual: boolean, since?: number) {
   const params = new URLSearchParams({ perfType: speed, max: '100', evals: 'true', moves: 'true', sort: 'dateDesc' });
   if (!rated && !casual) throw new Error('Choose rated or casual games.');
   if (rated !== casual) params.set('rated', String(rated));
+  // Include the boundary instant. ID deduplication handles ties.
+  if (since) params.set('since', String(since));
   return '/api/games/user/' + encodeURIComponent(account) + '?' + params;
 }
 

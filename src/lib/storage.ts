@@ -5,7 +5,7 @@ import { QUALITY_BANDS } from './playerQuality';
 import { inspectBook } from './polyglot';
 import { DEFAULT_TUNING, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type BotTuning, type QualityBand, type QualityProfile, type TournamentState, type UserProfile } from './types';
 import { normalizeUser, rateFullGame } from './identity';
-import type { History } from './lichessStats';
+import { mergeHistory, type History } from './lichessStats';
 
 interface StudioDB extends DBSchema {
   bots: { key: string; value: BotProfile };
@@ -81,9 +81,7 @@ export function saveHistory(history: History) {
   return updateProfile(user => {
     const all = user.lichessStats ?? [];
     const current = all.find(h => h.account === history.account);
-    const games = new Map(current?.games.map(g => [g.id, g]));
-    for (const game of history.games) if (!games.has(game.id)) games.set(game.id, game);
-    const merged = { ...history, games: [...games.values()] };
+    const merged = mergeHistory(current, history);
     return { ...user, lichessStats: [merged, ...all.filter(h => h.account !== history.account)] };
   });
 }
