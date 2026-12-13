@@ -60,7 +60,7 @@ export async function saveUser(user: UserProfile) {
 export async function loadUser(): Promise<UserProfile> {
   const db = await database();
   const raw = (await db.get('meta', 'user'))?.value;
-  try { return normalizeUser(raw ? JSON.parse(raw) : null); } catch { return normalizeUser(null); }
+  return normalizeUser(raw ? JSON.parse(raw) : null);
 }
 
 // `-?` keeps optional tuning fields out of the union: their `?` modifier would otherwise leak `undefined`

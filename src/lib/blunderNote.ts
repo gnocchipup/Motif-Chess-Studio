@@ -151,12 +151,14 @@ export async function materialCheckLine(
   playedUci: string,
   afterPv: string[],
   search: (fen: string) => Promise<string[]>,
+  strict = false,
 ): Promise<string[]> {
   const line = [...afterPv];
   for (let attempt = 0; attempt < MATERIAL_TOP_UP_ATTEMPTS && 1 + line.length < MATERIAL_HORIZON; attempt++) {
     const stopped = fenAfter(beforeFen, [playedUci, ...line]);
     if (!stopped) break;
-    const next = await search(stopped).catch(() => [] as string[]);
+    const next = strict ? await search(stopped) : await search(stopped).catch(() => [] as string[]);
+    if (strict && !next.length) throw new Error('Stockfish returned no continuation. Pull again to retry.');
     if (!next.length) break;
     line.push(...next);
   }

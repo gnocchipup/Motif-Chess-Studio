@@ -412,22 +412,25 @@ export class PostGameAnalyzer {
   private job: EvalSearchJob | null = null;
   private multiJob: MultiEvalJob | null = null;
   private runToken = 0;
+  private workerGeneration = 0;
 
   private ensureWorker(): Promise<void> {
     if (this.ready) return this.ready;
+    const generation = ++this.workerGeneration;
     this.ready = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve;
       this.rejectReady = reject;
       let startupTimer = 0;
       let startupFailed = false;
       const failStartup = (error: Error) => {
-        if (startupFailed) return;
+        if (startupFailed || generation !== this.workerGeneration) return;
         startupFailed = true;
         window.clearTimeout(startupTimer);
         this.failWorker(error);
       };
       import('./engine')
         .then((engine) => {
+          if (generation !== this.workerGeneration) throw new Error('Analysis cancelled.');
           const build = engine.getEngineBuildPreference();
           const timeoutMs = build === 'full' ? 240000 : 25000;
           startupTimer = window.setTimeout(() => failStartup(new Error(build === 'full'
@@ -436,9 +439,10 @@ export class PostGameAnalyzer {
           return engine.engineWorkerUrl().then((path) => ({ path, build }));
         })
         .then(({ path, build }) => {
-          if (startupFailed || !this.resolveReady) return;
+          if (generation !== this.workerGeneration || startupFailed || !this.resolveReady) return;
           this.worker = new Worker(path);
           this.worker.onmessage = (ev: MessageEvent<string>) => {
+            if (generation !== this.workerGeneration) return;
             String(ev.data)
               .split(/\r?\n/)
               .forEach((line) => this.onLine(line.trim(), startupTimer));
@@ -701,11 +705,8 @@ export class PostGameAnalyzer {
   ): Promise<GameAnalysisReport> {
     const targetDepth = options.targetDepth ?? ANALYSIS_DEPTH;
     const maxPlyMs = options.maxPlyMs === undefined ? 1800 : options.maxPlyMs;
+    if (this.job || this.resolveReady) this.dispose();
     const token = ++this.runToken;
-
-    if (this.job) {
-      this.worker?.postMessage('stop');
-    }
 
     const replay = new Chess(startFen);
     const fens: string[] = [replay.fen()];
@@ -772,6 +773,7 @@ export class PostGameAnalyzer {
               moveEval.playedUci,
               replyPv,
               async (fen) => (await this.evaluateFen(fen, targetDepth, maxPlyMs)).pv ?? [],
+              maxPlyMs === null,
             );
             if (token !== this.runToken) return makeReport('stopped');
             if (fuller.length > replyPv.length) {
@@ -793,13 +795,12 @@ export class PostGameAnalyzer {
   }
 
   stop() {
-    this.runToken += 1;
-    if (this.job) {
-      this.worker?.postMessage('stop');
-    }
+    // UCI bestmove has no request ID. Retire the worker before a restart can reuse it.
+    this.dispose();
   }
 
   private failWorker(err: Error) {
+    this.workerGeneration++;
     this.rejectReady?.(err);
     this.rejectReady = null;
     this.resolveReady = null;

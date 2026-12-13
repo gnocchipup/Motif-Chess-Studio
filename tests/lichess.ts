@@ -28,6 +28,15 @@ engine.evaluateFen = async (fen, depth, maxMs) => {
   return { fen, depth, ply: 0, whiteCp: 0, winWhite: 50, evalLabel: '', bestSan: '', bestUci: '',
     ...(++calls === 1 ? { turn: 'b' as const, whiteMate: -1, pv: ['b8c6'] } : { turn: 'w' as const, whiteMate: 1, pv: ['d1h5'] }) };
 };
+const normalSearch = engine.evaluateFen;
+engine.evaluateFen = async (...args) => {
+  if (calls === 2) throw new Error('continuation timed out');
+  return { ...await normalSearch(...args), pv: [] };
+};
+await assert.rejects(process(annotated), /continuation timed out/);
+assert.equal(known.size, 0);
+engine.evaluateFen = normalSearch;
+calls = 0;
 await process(annotated);
 await process(annotated);
 await process(game);

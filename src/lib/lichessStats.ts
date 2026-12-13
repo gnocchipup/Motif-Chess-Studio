@@ -86,7 +86,7 @@ export async function processGame(
         const before = await search(move.before);
         const after = await search(move.after);
         const playedUci = move.lan;
-        const line = await materialCheckLine(move.before, playedUci, after.pv ?? [], async fen => (await search(fen)).pv ?? []);
+        const line = await materialCheckLine(move.before, playedUci, after.pv ?? [], async fen => (await search(fen)).pv ?? [], true);
         const tags = blunderNote({ beforeFen: move.before, color, playedUci, debtCp,
           bestPv: before.pv ?? [], bestWhiteMate: before.whiteMate, replyPv: line, afterWhiteMate: after.whiteMate })?.tags ?? [];
         result.blunders++;

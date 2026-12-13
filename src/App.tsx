@@ -120,7 +120,7 @@ function loadOrSeed() {
   if (!startup) startup = (async () => {
     const saved = await loadWorkspace();
     // `initialized` is the only gate: an existing library is never replaced by a later release.
-    if (saved.initialized) return { bots: saved.bots, books: saved.books, user: null };
+    if (saved.initialized) return { bots: saved.bots, books: saved.books, user: await loadUser() };
     try {
       const response = await fetch(DEFAULT_WORKSPACE_URL, { cache: 'force-cache' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -534,7 +534,6 @@ export default function App() {
     loadOrSeed().then((workspace) => {
       if (!active) return;
       setBots(workspace.bots); setBooks(workspace.books);
-      // A seeded install resets the player profile, so apply it here instead of trusting the separate loadUser pass.
       if (workspace.user) { userRef.current = workspace.user; setUser(workspace.user); setUsernameDraft(workspace.user.username); }
       setSelectedBotId(workspace.bots[0]?.id || '');
       setDraft(workspace.bots[0] ? structuredClone(workspace.bots[0]) : blankBot());
@@ -548,7 +547,7 @@ export default function App() {
       setBooks([book]); setBots(defaults); setSelectedBotId(defaults[0].id); setDraft(structuredClone(defaults[0]));
       setLoading(false);
       ready();
-      showNotice('Browser storage is unavailable. This session will work, but profiles will not persist.', true);
+      showNotice('Could not load the workspace. Linked autosave is suspended. Restore a backup or reload before editing.', true);
     });
     return () => { active = false; };
   }, []);
@@ -595,8 +594,8 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    loadUser().then((saved) => { if (active) { userRef.current = saved; setUser(saved); setUsernameDraft(saved.username); } }).catch(() => {});
-    loadBackupHandle().then(async (saved) => {
+    // Never attach a writable backup to the temporary library shown after a failed boot.
+    loadOrSeed().then(() => loadBackupHandle()).then(async (saved) => {
       if (!active || !saved) return;
       const handle = saved as BackupHandle;
       const granted = (await handle.queryPermission?.({ mode: 'readwrite' })) === 'granted';
