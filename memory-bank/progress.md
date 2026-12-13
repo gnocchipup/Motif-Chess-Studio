@@ -2,6 +2,12 @@
 
 ## Working (verified)
 
+- **Game analysis (2026-12-14)** added PGN replay, the Play handoff, Stockfish
+  accuracy and advantage charts, and clickable motif comparisons at flagged moves.
+  TypeScript, the production build and 31 unit checks passed. The analysis and
+  post-game Chromium suites covered score signs for both colors, custom move
+  numbering, mobile layout, cancellation and restart, and Studio clock headers.
+
 - **Tactics board (2026-12-13)** shows orientation and a draggable grey chip.
   Built-app tests cover flipping by button and F, mouse tracking and cancellation,
   tap input and an emulated touch drag with the diagram frozen.

@@ -1,5 +1,20 @@
 # Active Context
 
+## Standalone game analysis (2026-12-14)
+
+Phases 1 and 2 are live under Train → Game analysis. Import one PGN, including a custom
+FEN start, or open a finished game from Play. Replay works without the engine. The
+two-pass review defaults to depth 14, eight plies and all motif families. Play retains
+its existing depth-20 post-game report. The standalone workspace starts its own scan.
+
+Keep evaluations White-relative everywhere, including Black-to-move setups and flipped
+boards. Keep the 121 review predicates separate from the 30 bot-personality predicates.
+Review explains which ideas appear, disappear or become stronger in competing lines.
+
+The current review lives in memory. Leaving stops the job and preserves partial results.
+Custom move comparisons, Story views, saved reviews and tournament/study shortcuts
+remain future work.
+
 ## Visualization training (2026-12-13)
 
 Train → Tactics now runs the visualization exercise from the sibling Chess-Visualization
@@ -28,7 +43,7 @@ drag to its origin or releasing off-board cancels without scoring.
 
 Play a game remains the default. Train groups Tactics, Game analysis and PGN / FEN study.
 Bots groups Tournament, Bot library, Bot builder v2 and Opening books. Lichess Stats and
-Data & storage remain standalone. Game analysis is a placeholder linking to play.
+Data & storage remain standalone. Game analysis opens the review workspace.
 Post-game review still works independently. The library retains the
 original builder for classic bots and the New bot action.
 

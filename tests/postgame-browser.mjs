@@ -86,6 +86,13 @@ try {
   const copiedPgn = await page.evaluate(() => navigator.clipboard.readText());
   assert.ok(copiedPgn.includes('[%eval ') && copiedPgn.includes('[%clk ') && copiedPgn.includes('[%emt '), 'Clipboard PGN carries eval, clock, and emt');
 
+  const plyCount = await page.locator('.move-cell').count();
+  await page.getByRole('button', { name: 'Open in Game analysis' }).click();
+  await page.locator('.ga-moves button, .ga [role=alert]').first().waitFor();
+  assert.deepEqual(await page.locator('.ga [role=alert]').allTextContents(), []);
+  assert.equal(await page.locator('.ga-moves button').count(), plyCount);
+  await page.getByRole('button', { name: 'Play a game', exact: true }).click();
+
   // Click Next Random Opponent -> pairs against a different bot (no immediate rematch)
   await page.getByRole('button', { name: 'Next Random Opponent', exact: true }).click();
   await page.getByRole('button', { name: 'Resign', exact: true }).waitFor();

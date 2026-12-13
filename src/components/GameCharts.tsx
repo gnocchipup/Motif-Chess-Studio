@@ -6,7 +6,8 @@ import type { MoveRecord } from '../lib/types';
 type ChartTab = 'eval' | 'times';
 
 type Props = {
-  moveRecords: MoveRecord[];
+  moveRecords?: MoveRecord[];
+  prefix?: (ply: number) => string;
   analysis: GameAnalysisReport | null;
   currentPly: number;
   onSelectPly: (ply: number) => void;
@@ -26,13 +27,13 @@ const ERROR_COLOR: Record<MoveClassification, string> = {
   blunder: '#e26d5c',
 };
 
-function movePrefix(ply: number): string {
+function defaultPrefix(ply: number): string {
   if (ply <= 0) return 'Start';
   const num = Math.ceil(ply / 2);
   return ply % 2 === 1 ? `${num}.` : `${num}...`;
 }
 
-export default function GameCharts({ moveRecords, analysis, currentPly, onSelectPly }: Props) {
+export default function GameCharts({ moveRecords = [], prefix: movePrefix = defaultPrefix, analysis, currentPly, onSelectPly }: Props) {
   const hasEval = Boolean(analysis && analysis.positions.length > 1);
   const [tab, setTab] = useState<ChartTab>(hasEval ? 'eval' : 'times');
   const [hoverPly, setHoverPly] = useState<number | null>(null);
@@ -46,7 +47,7 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
     }
   }, [Boolean(analysis && analysis.positions.length > 1)]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const totalPlies = moveRecords.length;
+  const totalPlies = moveRecords.length || analysis?.totalPlies || 0;
   if (totalPlies === 0) return null;
 
   const inspectPly = hoverPly ?? currentPly;
@@ -76,7 +77,9 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
   if (tab === 'eval' && analysis && analysis.positions.length > 0) {
     const pos = analysis.positions[Math.min(inspectPly, analysis.positions.length - 1)];
     const mv = inspectPly >= 1 ? analysis.moves[inspectPly - 1] : undefined;
-    if (inspectPly === 0 || !mv) {
+    if (inspectPly > 0 && !mv) {
+      readout = 'Awaiting evaluation';
+    } else if (inspectPly === 0 || !mv) {
       readout = `Start · ${pos?.evalLabel ?? '0.00'}`;
     } else {
       const bestNote =
@@ -155,7 +158,7 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
           >
             Advantage
           </button>
-          <button
+          {moveRecords.length > 0 && <button
             type="button"
             role="tab"
             aria-selected={tab === 'times'}
@@ -163,7 +166,7 @@ export default function GameCharts({ moveRecords, analysis, currentPly, onSelect
             onClick={() => setTab('times')}
           >
             Move Times
-          </button>
+          </button>}
         </div>
         <span className="chart-readout" title={readout}>{readout}</span>
       </div>

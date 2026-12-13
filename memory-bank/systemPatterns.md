@@ -1,5 +1,22 @@
 # System Patterns
 
+## Standalone review
+
+- App owns `useReview` from `src/components/analysis/` so a view switch keeps the
+  current game and results. The hook aborts work and disposes its worker on exit.
+  Check the app's engine-busy state before starting and block engine switches during review.
+- Pass 1 uses `PostGameAnalyzer.analyzeGame`. Display its White-relative labels and
+  chart values directly. Mover-relative winning chances are for grading and comparing
+  alternatives only.
+- Pass 2 in `src/lib/analysis/review.ts` uses `evaluateMultipvFull` with PVs enabled
+  at the root, after the scan's best move and after the played move. Cache by FEN
+  within the run. Keep the scan's best move if the MultiPV ranking changes.
+- `src/lib/analysis/motifs.ts` scores review trajectories independently of
+  `src/lib/motifs.ts` and the model's feature IDs. Evidence plies are one-based.
+  Reply evidence needs a one-ply offset because its preview starts with the mistake.
+- `readGame` normalizes Stage1 and Stage2 tags before chess.js parses Studio PGNs.
+  Use move FENs for numbering because an imported game can begin on Black's turn.
+
 ## Layout
 
 App.tsx renders one NAV array of groups for the desktop sidebar and mobile menu. Extend

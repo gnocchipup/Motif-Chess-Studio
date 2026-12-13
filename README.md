@@ -258,6 +258,17 @@ build difference — both runs were Lite — but ruling it out is now a one-line
 pipeline; a v2 model that fails validation (a weight vector that does not match its motif list, an out-of-range gate)
 is dropped on load and the bot falls back to the original path instead of half-playing.
 
+## Game analysis
+
+Open **Train → Game analysis** and paste or upload one PGN, or choose **Use sample game**. You can also select **Open in Game analysis** after finishing a game in Play. **Load for replay** opens the board immediately without starting Stockfish.
+
+Choose **Analyze game** to scan every position and calculate accuracy for both players. Stockfish then compares up to five candidate lines at inaccuracies, mistakes and blunders. Select a flagged move to compare the best line with the played move and the engine’s suggested reply. Click a motif to see the position and highlighted square that support it.
+
+- **Positive scores favor White.** Negative scores favor Black. The side to move and board orientation never change the signs.
+- The default target is depth 14 with eight plies per line and all motifs enabled. Searches are time-limited, so the engine may stop short of the target. Change the settings and choose **Reanalyze** to apply them.
+- Use the arrow keys to step through moves, Home and End to jump to the start or finish, F to flip the board and Escape to leave a preview.
+- Leaving the workspace stops a running search. The current review stays available until you load another game, choose **New game** or refresh the page.
+
 ## PGN Profiling And Books
 
 The builder accepts multiple standard-chess PGNs or, on request, downloads public games. **Lichess** takes a username, a game limit, rated/casual/all and any combination of bullet/blitz/rapid/classical speed checkboxes. **Chess.com** takes a username and a month/year (the public API has no game-count limit; that month's archive is downloaded), with the same rated and speed filters applied to each game's time class. **Sample from** then decides which moves the profile learns: **One player** (the exact `White`/`Black` header), **All players** (every move in the collection, so several players can be blended into one personality), **Winners** (only the moves of the side that won each game) or **Losers** (only the losing side). Winners and losers come from the PGN's `Result` tag, so draws and unfinished games are skipped there. Choose a random position count and analyze. For each sampled decision it compares 3-ply motifs after the played move with motifs after up to eight legal alternatives. The resulting preference lift is stored in the bot profile.
@@ -374,6 +385,8 @@ On browsers supporting the File System Access API (typically Chrome/Edge in a se
 github.io serves the site over HTTPS, which the File System Access API (linked autosave and **Save to folder**) requires. The optional Stockfish 19 Full build still downloads its worker and WASM from unpkg at runtime.
 
 ## Verification And Credits
+
+For game analysis, run `node --import tsx --test tests/analysis-*.test.ts tests/matchmaking-analysis.ts`. With Vite running and Playwright Chromium installed, run `node tests/analysis-browser.mjs` and `node tests/postgame-browser.mjs` to check standalone review and the handoff from Play.
 
 Run `npx tsx tests/smoke.ts` for chess/clock/book/profile/backup/round-robin/Sonneborn-Berger/Elo/game-runner checks, `npx tsx tests/botpack.ts` for the library's own file (*Save all bots* / *Load bots*: what it carries, the three conflict answers, and every refusal), `npx tsx tests/tactics.ts` for puzzle fixtures and clock/cancellation regressions, `npx tsx tests/material.ts` for option B (port fidelity, gate thresholds, Stockfish exemption, legacy-bot migration), `npx tsx tests/rating-fit.ts` for gauntlet pairing, full-game Elo, `mbot_` handles, Stockfish-fit recovery, puzzle data and autosave writes, and `npx tsx tests/features2.ts` for premove destinations (lenient queue, strict fire), the search-ply breadth curve, arena pairing, Lichess/Chess.com filters and 3-ply rollouts. `npx tsx tests/pgn-fetch.ts` covers the streamed download (progress, abort, one-request-at-a-time pacing, Retry-After). Browser suites (`browser`, `arena`, `layout`, `rating-browser`, `tactics-browser`, `postgame-browser`, `study-session`, `tournament-human`, `chesscom-browser`, `mass-builder`, `mobile-play`, `mobile-review`, `premove`, `drag`) exercise gameplay, study sessions, human/arena tournaments, Chess.com fetching (stubbed), premoves and the phone review (the board must not move while a game is replayed) in Chromium when a local Vite server is available.
 

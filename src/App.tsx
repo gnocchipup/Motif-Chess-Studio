@@ -13,6 +13,8 @@ import MassBuilder from './components/MassBuilder';
 import MassEdit from './components/MassEdit';
 import RatingHistogram from './components/RatingHistogram';
 import ChessBoard from './components/ChessBoard';
+import AnalysisWorkspace from './components/analysis/AnalysisWorkspace';
+import { useReview } from './components/analysis/useReview';
 import GameCharts from './components/GameCharts';
 import PuzzleCheck from './components/PuzzleCheck';
 import { Header, SectionHeading, StageEditor } from './components/ui';
@@ -222,6 +224,7 @@ export default function App() {
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [menuOpen]);
   const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
+  const review = useReview(view === 'analysis');
   /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
   const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
   const {
@@ -496,7 +499,7 @@ export default function App() {
 
   function changeEngineBuild(next: EngineBuild) {
     if (next === engineBuild) return;
-    if (engineBusy) {
+    if (engineBusy || review.running) {
       showNotice('Finish or stop the active game, tournament, or study run before switching engines.', true);
       return;
     }
@@ -1482,14 +1485,8 @@ export default function App() {
             {view === 'analysis' && (
               <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                 <Header title="Game analysis" />
-                <section className="training-preview">
-                  <ScanSearch size={28} />
-                  <h2>Coming soon</h2>
-                  <p>Standalone analysis will be available here. You can still review a game immediately after playing it.</p>
-                  <button type="button" className="outline-button" onClick={() => setView('play')}>
-                    Go to board <ArrowRight size={16} />
-                  </button>
-                </section>
+                <AnalysisWorkspace review={review} busy={engineBusy}
+                  lastGame={gameState === 'finished' && playedPly ? () => gameRef.current.pgn() : undefined} />
               </motion.div>
             )}
             {view === 'play' && (
@@ -1683,6 +1680,10 @@ export default function App() {
 
                     {gameState === 'finished' && playedPly > 0 && (
                       <div className="postgame-analysis-box">
+                        <button type="button" className="subtle-link" onClick={() => {
+                          review.load(gameRef.current.pgn());
+                          setView('analysis');
+                        }}>Open in Game analysis <ArrowRight size={14} /></button>
                         {!gameAnalysis ? (
                           <div className="analysis-trigger-row">
                             <button type="button" className="secondary-button analyze-game-btn" onClick={runPostGameAnalysis}>
