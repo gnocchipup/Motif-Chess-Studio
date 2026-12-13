@@ -2,6 +2,10 @@
 
 ## Working (verified)
 
+- **Tactics board (2026-12-13)** shows orientation and a draggable grey chip.
+  Built-app tests cover flipping by button and F, mouse tracking and cancellation,
+  tap input and an emulated touch drag with the diagram frozen.
+
 - **Lichess puzzle queue (2026-12-13)** added puzzle permissions to the existing OAuth
   flow. Signed-in Tactics uses the player's queue and reports completed attempts as
   unrated. Local Elo remains per depth. Guests still train anonymously.

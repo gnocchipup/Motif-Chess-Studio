@@ -12,8 +12,21 @@
 .visualization strong { font-size: 21px; font-variant-numeric: tabular-nums; }
 .viz-row, .viz-exercise form { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .viz-row { min-height: 40px; flex-wrap: wrap; }
-.viz-board .board-square { touch-action: none; cursor: pointer; }
-.viz-board [aria-selected=true]::after { content: ''; position: absolute; inset: 14%; background: #24352966; border: 2px solid white; border-radius: 50%; z-index: 4; }
+.visualization .viz-flip { padding: 6px 9px; border-radius: 5px; background: var(--surface-2); color: #abcdf5; }
+.visualization .viz-flip[aria-pressed=true] { background: #422b28; color: #ffb4a5; }
+.viz-board .board-square { touch-action: none; cursor: grab; }
+.viz-chip, .viz-board [aria-selected=true]::after {
+  border-radius: 50%;
+  background: rgba(125, 125, 125, .53);
+  border: 2px solid rgba(255, 255, 255, .85);
+  box-shadow: 0 2px 6px #1116;
+  pointer-events: none;
+  z-index: 4;
+}
+.viz-board [aria-selected=true]::after { content: ''; position: absolute; inset: 12.5%; }
+.viz-chip { position: fixed; top: 0; left: 0; aspect-ratio: 1; z-index: 20; }
+.viz-chip:not([hidden]) ~ .board-frame [aria-selected=true]::after { display: none; }
+.viz-chip:not([hidden]) ~ .board-frame .board-square { cursor: grabbing; }
 .viz-panel { background: var(--surface); padding: clamp(14px, 1.6vw, 24px); border: 1px solid var(--line); border-radius: 10px; }
 .viz-settings { display: grid; grid-template-columns: 1fr 1.4fr auto; align-items: end; gap: 9px; margin-bottom: 10px; }
 .viz-settings label { min-width: 0; font-size: 12px; }

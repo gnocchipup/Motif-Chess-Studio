@@ -4,7 +4,7 @@ import { boot, routeBuild } from './boot.mjs';
 
 const browser = await chromium.launch();
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ hasTouch: true });
   page.setDefaultTimeout(5000);
   await routeBuild(page);
   let fixture = {
@@ -30,6 +30,34 @@ try {
   await check('3. Qh5');
   assert.equal(await panel.getByText(/mateIn1/).count(), 0);
   const queen = page.locator('[data-square=h5]');
+  const flip = button('Flip board');
+  const chip = page.locator('.viz-chip');
+  const center = async square => {
+    const box = await square.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  async function checkChip(point) {
+    const actual = await center(chip);
+    assert.ok(Math.hypot(actual.x - point.x, actual.y - point.y) < 2);
+    assert.equal(await chip.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+  }
+  assert.equal(await flip.getAttribute('aria-pressed'), 'false');
+  await flip.click();
+  assert.match(await flip.innerText(), /Flipped · Black at bottom/);
+  assert.equal(await flip.getAttribute('aria-pressed'), 'true');
+  const origin = await center(queen);
+  const middle = await center(page.locator('[data-square=e4]'));
+  await page.mouse.move(origin.x, origin.y);
+  await page.mouse.down();
+  await checkChip(origin);
+  await page.mouse.move(middle.x, middle.y);
+  await checkChip(middle);
+  await page.mouse.move(origin.x, origin.y);
+  await page.mouse.up();
+  assert.ok(await chip.isHidden());
+  assert.equal(await queen.getAttribute('aria-selected'), 'false');
+  await page.keyboard.press('f');
+  assert.equal(await flip.getAttribute('aria-pressed'), 'false');
   assert.equal(await queen.getAttribute('aria-label'), 'h5');
   await queen.click();
   await page.locator('[data-square=f7]').click();
@@ -63,8 +91,18 @@ try {
   await page.getByLabel('Plies back', { exact: true }).fill('2');
   await button('New puzzle').click();
   await check('Black to play');
+  assert.equal(await flip.innerText(), 'Black at bottom');
   await check('1… e5');
-  await page.locator('[data-square=b8]').dragTo(page.locator('[data-square=c6]'));
+  const touch = await page.context().newCDPSession(page);
+  const dispatch = (type, ...touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const knight = page.locator('[data-square=b8]');
+  const target = await center(page.locator('[data-square=c6]'));
+  await dispatch('touchStart', await center(knight));
+  await dispatch('touchMove', target);
+  await checkChip(target);
+  assert.match(await knight.getAttribute('aria-label'), /black knight/);
+  await dispatch('touchEnd');
+  assert.ok(await chip.isHidden());
   await check('3. Bc4');
   await check('1500');
   await input.fill('Nf6');

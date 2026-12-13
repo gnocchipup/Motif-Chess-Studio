@@ -19,7 +19,10 @@ puzzle rating. The first error or reveal scores one loss immediately. Retries ar
 and a clean finish scores one win. Hints and untouched skips are unscored. Reset session
 clears session results only. updateProfile saves ratings alongside the normal profile in
 IndexedDB and normalizeUser preserves them in workspace backups. Flip and depth are
-localStorage preferences. Full-game Elo is independent.
+localStorage preferences. Full-game Elo is independent. The flip control shows the
+bottom color and flags a manual flip relative to the solver. Mouse and touch drags
+move a grey chip over the static diagram. A tap parks it on a square. Returning a
+drag to its origin or releasing off-board cancels without scoring.
 
 ## Workspace refresh (2026-12-13)
 

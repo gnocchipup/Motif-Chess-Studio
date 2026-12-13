@@ -34,7 +34,8 @@ export default function Visualization({ ratings, onResult }: Props) {
   const [session, setSession] = useState<boolean[]>([]);
   const [selected, setSelected] = useState<Square>();
   const [promotion, setPromotion] = useState('');
-  const drag = useRef<Square | undefined>(undefined);
+  const chip = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; from: Square; bounds: DOMRect; moved: boolean } | null>(null);
   const request = useRef<AbortController | null>(null);
   const scored = useRef(false);
   const moves = useRef<HTMLDivElement>(null);
@@ -42,6 +43,8 @@ export default function Visualization({ ratings, onResult }: Props) {
   const valid = setting !== '' && Number.isSafeInteger(depth) && depth >= 0;
   const score = ratings?.[depth] ?? initialScore;
   const color = exercise?.color ?? 'w';
+  const orientation = flip ? (color === 'w' ? 'b' : 'w') : color;
+  const bottom = orientation === 'w' ? 'White' : 'Black';
   const done = !!exercise && index === exercise.line.length;
   const active = !!exercise && !done && !promotion;
   const solved = session.filter(Boolean).length;
@@ -62,7 +65,10 @@ export default function Visualization({ ratings, onResult }: Props) {
       window.removeEventListener('keydown', shortcut);
     };
   }, []);
-  useEffect(() => { localStorage.setItem(flipKey, String(flip)); }, [flip]);
+  useEffect(() => {
+    cancelDrag();
+    localStorage.setItem(flipKey, String(flip));
+  }, [flip]);
   useEffect(() => {
     if (moves.current) moves.current.scrollTop = moves.current.scrollHeight;
   }, [exercise, index]);
@@ -76,7 +82,7 @@ export default function Visualization({ ratings, onResult }: Props) {
     setPromotion('');
     setHint(false);
     setMessage('');
-    drag.current = undefined;
+    cancelDrag();
     scored.current = false;
   }
 
@@ -169,22 +175,42 @@ export default function Visualization({ ratings, onResult }: Props) {
     } else attempt(from + to);
   }
 
+  function cancelDrag() {
+    drag.current = null;
+    if (chip.current) chip.current.hidden = true;
+  }
+
+  // Move only the translucent marker. The frozen board never needs a frame-by-frame render.
+  function pointerMove(event: PointerEvent<HTMLDivElement>) {
+    const held = drag.current;
+    if (!held || held.id !== event.pointerId || !chip.current) return;
+    const { clientX: x, clientY: y } = event;
+    const { left, right, top, bottom } = held.bounds;
+    if (x < left || x >= right || y < top || y >= bottom) held.moved = true;
+    chip.current.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+  }
+
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (!active || !event.isPrimary || event.button !== 0) return;
-    const from = (event.target as Element).closest<HTMLElement>('[data-square]')?.dataset.square as Square;
-    if (!from) return;
+    if (!active || !event.isPrimary || event.button !== 0 || !chip.current || drag.current) return;
+    const cell = (event.target as Element).closest<HTMLElement>('[data-square]');
+    if (!cell) return;
     event.preventDefault();
-    drag.current = from;
     event.currentTarget.setPointerCapture(event.pointerId);
+    const bounds = cell.getBoundingClientRect();
+    drag.current = { id: event.pointerId, from: cell.dataset.square as Square, bounds, moved: false };
+    chip.current.style.width = bounds.width * 0.75 + 'px';
+    pointerMove(event);
+    chip.current.hidden = false;
   }
 
   function pointerUp(event: PointerEvent<HTMLDivElement>) {
-    if (!drag.current || !event.isPrimary) return;
-    const from = drag.current;
-    drag.current = undefined;
+    if (drag.current?.id !== event.pointerId) return;
+    const { from, moved } = drag.current;
+    cancelDrag();
     const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-square]');
     if (!cell || !event.currentTarget.contains(cell)) return;
     const to = cell.dataset.square as Square;
+    if (moved && from === to) return;
     choose(from === to && selected ? selected : from, to);
   }
 
@@ -194,16 +220,22 @@ export default function Visualization({ ratings, onResult }: Props) {
       <div>
         <div className="viz-row">
           <h2>Visualization</h2>
-          <button className="board-tool" onClick={() => setFlip(!flip)}><ArrowUpDown size={15} /> Flip board</button>
+          <button className="board-tool viz-flip" aria-label="Flip board" aria-pressed={flip}
+            title="Flip board (F)" onClick={() => setFlip(!flip)}>
+            <ArrowUpDown size={15} /> {flip ? 'Flipped · ' : ''}{bottom} at bottom
+          </button>
         </div>
-        <div className="viz-board" onPointerDown={pointerDown}
-          onPointerUp={pointerUp} onPointerCancel={() => { drag.current = undefined; }}
+        <div className="viz-board" onPointerDown={pointerDown} onPointerMove={pointerMove}
+          onPointerUp={pointerUp} onLostPointerCapture={event => {
+            if (drag.current?.id === event.pointerId) cancelDrag();
+          }}
           onClick={event => {
             const square = (event.target as HTMLElement).dataset.square as Square;
             if (event.detail === 0 && square && active) choose(selected ?? square, square);
           }}>
+          <div ref={chip} className="viz-chip" hidden aria-hidden="true" />
           <ChessBoard position={exercise?.board ?? start} humanColor={color} canMove={false} markedSquare={selected}
-            orientation={flip ? (color === 'w' ? 'b' : 'w') : color} onMove={() => {}} />
+            orientation={orientation} onMove={() => {}} />
         </div>
         <div className="viz-row">
           <span>{exercise ? 'Frozen board · ' + exercise.back + (exercise.back === 1 ? ' ply back' : ' plies back') : 'One ply is one move by either side.'}</span>
