@@ -1,11 +1,28 @@
 # Active Context
 
+## Visualization training (2026-12-13)
+
+Train → Tactics now runs the visualization exercise from the sibling Chess-Visualization
+project. New puzzle requests one anonymous Lichess puzzle at the chosen difficulty.
+No login, remote result submission or local SQLite set manager is involved. The board
+stays at the position after initialPly + 1 minus the available context (default 4,
+capped at initialPly). The move list includes the opponent's setup move when depth > 0.
+SAN, UCI and square gestures use the hidden solving position. Replies play automatically.
+
+UserProfile.tacticsRatings stores independent Elo and games_played values keyed by the
+selected plies back, including 0. Each starts at 1500 and uses eloUpdate against the
+puzzle rating. The first error or reveal scores one loss immediately. Retries are practice,
+and a clean finish scores one win. Hints and untouched skips are unscored. Reset session
+clears session results only. updateProfile saves ratings alongside the normal profile in
+IndexedDB and normalizeUser preserves them in workspace backups. Flip and depth are
+localStorage preferences. Full-game Elo is independent.
+
 ## Workspace refresh (2026-12-13)
 
 Play a game remains the default. Train groups Tactics, Game analysis and PGN / FEN study.
 Bots groups Tournament, Bot library, Bot builder v2 and Opening books. Lichess Stats and
-Data & storage remain standalone. The two new training views are placeholders with links
-to study and play. Post-game review still works independently. The library retains the
+Data & storage remain standalone. Game analysis is a placeholder linking to play.
+Post-game review still works independently. The library retains the
 original builder for classic bots and the New bot action.
 
 The shell keeps the forest green, gold and board palette. Page titles now match navigation.

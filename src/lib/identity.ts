@@ -20,7 +20,11 @@ export function validUsername(name: string): string | null {
 
 export function normalizeUser(user: Partial<UserProfile> | undefined | null): UserProfile {
   const lichessStats = normalizeStats(user?.lichessStats);
+  const tacticsRatings = Object.fromEntries(Object.entries(user?.tacticsRatings ?? {}).filter(([depth, entry]) =>
+    /^(0|[1-9]\d*)$/.test(depth) && Number.isSafeInteger(Number(depth)) &&
+    Number.isFinite(entry?.rating) && Number.isSafeInteger(entry.games_played) && entry.games_played >= 0));
   return {
+    ...(Object.keys(tacticsRatings).length ? { tacticsRatings } : {}),
     ...(lichessStats?.length ? { lichessStats } : {}),
     username: typeof user?.username === 'string' && !validUsername(user.username) ? user.username.trim() : 'player',
     rating: Number.isFinite(user?.rating) ? Number(user?.rating) : 1500,

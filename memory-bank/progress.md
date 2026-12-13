@@ -2,6 +2,12 @@
 
 ## Working (verified)
 
+- **Visualization (2026-12-13)** replaced the Tactics placeholder with frozen-board
+  Lichess puzzles and independent local Elo per plies-back setting. TypeScript and Vite
+  build passed. The built app passed tests/visualization.mjs for tap, drag, SAN, Black
+  replies, retries, reveal, session reset, mobile width and ratings after reload. Also
+  verified one live puzzle replay and a workspace JSON round trip with two ratings.
+
 - **Workspace refresh (2026-12-13)** added grouped navigation, two training placeholders,
   shorter headings, clearer game controls and a mobile menu. TypeScript, production build,
   Playwright layout and first-run defaults passed. Layout checks cover the ten destinations

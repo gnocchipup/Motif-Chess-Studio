@@ -35,7 +35,9 @@ import { pickRandomMatch, pushRecentOpponent } from './lib/matchmaking';
 import { getPositionFeatures, MOTIFS, profilePositions } from './lib/motifs';
 import { bookMove, createBook, inspectBook } from './lib/polyglot';
 import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
-import { removeBook, removeBot, saveBook, saveBot, recordHumanGame } from './lib/storage';
+import { removeBook, removeBot, saveBook, saveBot, recordHumanGame, updateProfile } from './lib/storage';
+import Visualization from './components/Visualization';
+import { ratePuzzle } from './lib/visualization';
 import { useWorkspace } from './hooks/useWorkspace';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
 import { timeoutResult } from './lib/timeout';
@@ -1465,15 +1467,27 @@ export default function App() {
       <div className={`main-shell view-${view} ${mobileFocus ? 'focus-play-shell' : ''} ${phoneReview ? 'review-play-shell' : ''}`}>
         <main className="content">
           <AnimatePresence mode="wait">
-            {(view === 'tactics' || view === 'analysis') && (
+            {view === 'tactics' && (
+              <motion.div key="tactics" className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                <Header title="Tactics" />
+                <Visualization ratings={user.tacticsRatings} onResult={async (depth, rating, solved) => {
+                  try {
+                    publishProfile(await updateProfile(profile => ratePuzzle(profile, depth, rating, solved)));
+                  } catch {
+                    showNotice('Could not save your tactics rating.', true);
+                  }
+                }} />
+              </motion.div>
+            )}
+            {view === 'analysis' && (
               <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                <Header title={view === 'tactics' ? 'Tactics' : 'Game analysis'} />
+                <Header title="Game analysis" />
                 <section className="training-preview">
-                  {view === 'tactics' ? <Puzzle size={28} /> : <ScanSearch size={28} />}
+                  <ScanSearch size={28} />
                   <h2>Coming soon</h2>
-                  <p>{view === 'tactics' ? 'Tactical puzzles will appear here. For now, practice a position in PGN / FEN study.' : 'Standalone analysis will be available here. You can still review a game immediately after playing it.'}</p>
-                  <button type="button" className="outline-button" onClick={() => setView(view === 'tactics' ? 'study' : 'play')}>
-                    {view === 'tactics' ? 'Open study' : 'Go to board'} <ArrowRight size={16} />
+                  <p>Standalone analysis will be available here. You can still review a game immediately after playing it.</p>
+                  <button type="button" className="outline-button" onClick={() => setView('play')}>
+                    Go to board <ArrowRight size={16} />
                   </button>
                 </section>
               </motion.div>

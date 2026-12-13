@@ -14,6 +14,7 @@ type Props = {
   humanColor: Color;
   orientation: Color;
   canMove: boolean;
+  markedSquare?: Square;
   lastMove?: { from: Square; to: Square };
   premove?: Premove | null;
   allowPremove?: boolean;
@@ -29,7 +30,7 @@ type Props = {
  */
 type FingerDrag = { from: Square; size: number; startX: number; startY: number; x: number; y: number; active: boolean; over: Square | null };
 
-export default function ChessBoard({ position, humanColor, orientation, canMove, lastMove, premove, allowPremove, onPremove, onCancelPremove, onMove }: Props) {
+export default function ChessBoard({ position, humanColor, orientation, canMove, markedSquare, lastMove, premove, allowPremove, onPremove, onCancelPremove, onMove }: Props) {
   const [selected, setSelected] = useState<Square | null>(null);
   const [dragFrom, setDragFrom] = useState<Square | null>(null);
   const [promotion, setPromotion] = useState<{ from: Square; to: Square; premove?: boolean } | null>(null);
@@ -266,7 +267,7 @@ export default function ChessBoard({ position, humanColor, orientation, canMove,
               role="gridcell"
               data-square={square}
               aria-label={`${square}${occupant ? `, ${occupant.color === 'w' ? 'white' : 'black'} ${PIECES[occupant.type]}` : ''}${premove && (premove.from === square || premove.to === square) ? ' premove' : ''}`}
-              aria-selected={anchor === square}
+              aria-selected={(markedSquare ?? anchor) === square}
               className={`board-square ${isLight ? 'light' : 'dark'} ${anchor === square ? 'selected' : ''} ${lastMove?.from === square || lastMove?.to === square ? 'last-move' : ''} ${inCheck ? 'king-check' : ''} ${dragFrom === square || finger?.from === square ? 'drag-origin' : ''} ${fingerOver === square ? 'finger-over' : ''} ${premove?.from === square ? 'premove-from' : ''} ${premove?.to === square ? 'premove-to' : ''}`}
               onClick={() => clickSquare(square)}
               onPointerDown={(event) => fingerDown(event, square)}

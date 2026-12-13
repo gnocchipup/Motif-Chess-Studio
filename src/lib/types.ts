@@ -4,6 +4,7 @@ import type { V2Model } from './modelV2/persisted';
 export type View = 'play' | 'tactics' | 'analysis' | 'study' | 'tournament' | 'library' | 'builder' | 'builder2' | 'mass' | 'massedit' | 'books' | 'storage' | 'lichess';
 
 export type UserProfile = {
+  tacticsRatings?: Record<number, { rating: number; games_played: number }>;
   lichessStats?: import('./lichessStats').History[];
   username: string;
   rating: number;
