@@ -2,6 +2,14 @@
 
 ## Working (verified)
 
+- **Shared blunder tags (2026-12-14)** aligned Play review, Game Analysis and both
+  Lichess Stats paths. Short best lines and played lines now continue to the same
+  12-ply horizon when possible. Game Analysis defaults to depth 20.
+  `tests/lichess.ts` verifies a missed win on ply 11, a loss on ply 12, a recapture
+  outside the window and a false M removed by a ply-12 recapture.
+  `tests/matchmaking-analysis.ts` covers repeated one-ply continuations.
+  TypeScript, the production build and all three review browser suites passed.
+
 - **Game analysis (2026-12-14)** added PGN replay, the Play handoff, Stockfish
   accuracy and advantage charts, and clickable motif comparisons at flagged moves.
   TypeScript, the production build and 31 unit checks passed. The analysis and

@@ -1,5 +1,5 @@
 import { Chess, type Color } from 'chess.js';
-import { blunderNote, materialCheckLine, type BlunderNote } from './blunderNote';
+import { blunderNote, materialCheckLine, type BlunderInput, type BlunderNote } from './blunderNote';
 import { captureValue, MATERIAL_HORIZON } from './modelV2/material';
 import { emptyDepthHistory, extractShallow, recordDepth, type DepthHistory } from './modelV2/trajectory';
 import { clockTag } from './pgn';
@@ -165,6 +165,29 @@ export function moverScoreOf(
 
 type ReviewMove = Pick<MoveRecord, 'from' | 'to' | 'promotion' | 'color' | 'san'>;
 
+function blunderInput(before: PositionEval, after: PositionEval, playedUci: string, debtCp = 0): BlunderInput {
+  return {
+    beforeFen: before.fen, color: before.turn, playedUci, debtCp,
+    bestPv: before.pv ?? [], bestWhiteMate: before.whiteMate,
+    replyPv: after.pv ?? [], afterWhiteMate: after.whiteMate,
+  };
+}
+
+/** Both lines count the mover's choice as ply one. Keep the original evaluations for scoring and display. */
+export async function reviewBlunder(
+  before: PositionEval, after: PositionEval, playedUci: string, debtCp: number,
+  search: (fen: string) => Promise<PositionEval>, strict: boolean,
+): Promise<BlunderNote | null> {
+  const input = blunderInput(before, after, playedUci, debtCp);
+  const continuation = async (fen: string) => (await search(fen)).pv ?? [];
+  const [best = before.bestUci, ...rest] = input.bestPv;
+  if (best && input.bestPv.length < MATERIAL_HORIZON) {
+    input.bestPv = [best, ...await materialCheckLine(before.fen, best, rest, continuation, strict)];
+  }
+  input.replyPv = await materialCheckLine(before.fen, playedUci, input.replyPv, continuation, strict);
+  return blunderNote(input);
+}
+
 /**
  * Builds a single `MoveAnalysis` comparing `before` (position prior to the move) and `after`.
  *
@@ -172,16 +195,14 @@ type ReviewMove = Pick<MoveRecord, 'from' | 'to' | 'promotion' | 'color' | 'san'
  * excludes it, so without it a move that declines to win the piece back would read as level. The same debt is what
  * `play.ts` passes to the bot's gate, which is why the review and the bot agree on a failed recapture.
  *
- * `options.playedPv` replaces `after.pv` as the line the blunder note walks — `analyzeGame` uses it to hand over a
- * line that was continued past the point the search stopped (`materialCheckLine`), so the material amount is read
- * at the end of the check rather than at whatever ply the engine's line happened to end on.
+ * Supply playedPv to override the reply line for a standalone evaluation.
  */
 export function evaluatePlayedMove(
   ply: number,
   record: ReviewMove,
   before: PositionEval,
   after: PositionEval,
-  options: { materialDebt?: number; playedPv?: string[] } = {},
+  options: { materialDebt?: number; playedPv?: string[]; deferNote?: boolean } = {},
 ): MoveAnalysis {
   const playedUci = `${record.from}${record.to}${record.promotion || ''}`;
   const isEngineBest = Boolean(before.bestUci) && playedUci === before.bestUci;
@@ -202,16 +223,10 @@ export function evaluatePlayedMove(
   const accuracy = moveAccuracyPercent(winDrop);
   // Only a blunder gets an explanation, and only from lines the engine actually handed us: M/L reuse the bot
   // builder's own win-conversion and material readings, so the review and the bot cannot drift apart.
-  const blunder = classification === 'blunder'
+  const blunder = classification === 'blunder' && !options.deferNote
     ? blunderNote({
-      beforeFen: before.fen,
-      color: record.color,
-      bestPv: before.pv ?? [],
-      bestWhiteMate: before.whiteMate,
-      playedUci,
+      ...blunderInput(before, after, playedUci, options.materialDebt),
       replyPv: options.playedPv ?? after.pv ?? [],
-      afterWhiteMate: after.whiteMate,
-      ...(options.materialDebt ? { debtCp: options.materialDebt } : {}),
     }) ?? undefined
     : undefined;
 
@@ -757,28 +772,14 @@ export class PostGameAnalyzer {
           // `…Bxc3` followed by a shuffle would read as level material (`applyMaterialDebt`).
           const materialDebt = i >= 2 ? captureValue(captures[i - 2]) : 0;
           const before = positions[i - 1];
-          let moveEval = evaluatePlayedMove(i, records[i - 1], before, posEval, { materialDebt });
-          /**
-           * A blunder's `L` is the material its line ends down by, and the line is the engine's own PV — which stops
-           * where the search stopped, not at the 12-ply horizon the note reads to. On the reported exchange loss
-           * (`…BxR`, the bishop taken back two plies later) the PV ended on the capture itself, so the review billed
-           * the whole rook (`L ends 5.00 down by ply 4`) instead of the 2.00 the move actually cost. Only a blunder
-           * reads material at all, and only a short line needs continuing, so this costs one search on the rare move
-           * where it matters — the same "re-price a short line" rule the v2 builder applies (`AnalyzeSettings.minPv`).
-           */
-          const replyPv = posEval.pv ?? [];
-          if (moveEval.classification === 'blunder' && 1 + replyPv.length < MATERIAL_HORIZON) {
-            const fuller = await materialCheckLine(
-              before.fen,
-              moveEval.playedUci,
-              replyPv,
-              async (fen) => (await this.evaluateFen(fen, targetDepth, maxPlyMs)).pv ?? [],
-              maxPlyMs === null,
-            );
+          const moveEval = evaluatePlayedMove(i, records[i - 1], before, posEval, { deferNote: true });
+          if (moveEval.classification === 'blunder') {
+            const note = await reviewBlunder(before, posEval, moveEval.playedUci, materialDebt, (fen) => {
+              if (token !== this.runToken) throw new Error('Analysis stopped.');
+              return this.evaluateFen(fen, targetDepth, maxPlyMs);
+            }, maxPlyMs === null);
             if (token !== this.runToken) return makeReport('stopped');
-            if (fuller.length > replyPv.length) {
-              moveEval = evaluatePlayedMove(i, records[i - 1], before, posEval, { materialDebt, playedPv: fuller });
-            }
+            if (note) moveEval.blunder = note;
           }
           moves.push(moveEval);
         }

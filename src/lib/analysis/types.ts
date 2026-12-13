@@ -1,3 +1,4 @@
+import { ANALYSIS_DEPTH } from '../gameAnalysis';
 import type { Color, PieceSymbol, Square } from 'chess.js';
 
 export type { Color, PieceSymbol, Square };
@@ -17,7 +18,7 @@ export interface Settings {
   basis: BasisFilter;
 }
 
-export const DEFAULT_SETTINGS: Settings = { depth: 14, pvLength: 8, basis: 'all' };
+export const DEFAULT_SETTINGS: Settings = { depth: ANALYSIS_DEPTH, pvLength: 8, basis: 'all' };
 export interface Evidence {
   ply: number;
   move: string;

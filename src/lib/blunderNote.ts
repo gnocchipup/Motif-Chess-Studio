@@ -14,7 +14,7 @@
  *
  * Nothing here searches. The best line is the PV of the position *before* the move; the played move's own line
  * is that move followed by the PV of the position *after* it — the shape a MultiPV candidate has for the gate —
- * so a game review needs no extra engine pass.
+ * with short lines continued by the review before scoring.
  *
  * Limits, both shared with the gate: material that only comes due after `MATERIAL_HORIZON` (12 plies) is
  * invisible, and a line the walk could not read (`MaterialProfile.short`, an empty PV) is silence, not a
@@ -109,9 +109,6 @@ function safeProfile(fen: string, pv: string[], color: Color) {
   }
 }
 
-/** How many continuation searches one short line may cost: enough to reach the horizon, never a loop. */
-export const MATERIAL_TOP_UP_ATTEMPTS = 2;
-
 /** The FEN after `moves`, or `null` when one of them does not apply (a malformed or illegal continuation). */
 function fenAfter(fen: string, moves: string[]): string | null {
   try {
@@ -154,7 +151,7 @@ export async function materialCheckLine(
   strict = false,
 ): Promise<string[]> {
   const line = [...afterPv];
-  for (let attempt = 0; attempt < MATERIAL_TOP_UP_ATTEMPTS && 1 + line.length < MATERIAL_HORIZON; attempt++) {
+  while (1 + line.length < MATERIAL_HORIZON) {
     const stopped = fenAfter(beforeFen, [playedUci, ...line]);
     if (!stopped) break;
     const next = strict ? await search(stopped) : await search(stopped).catch(() => [] as string[]);
@@ -232,7 +229,7 @@ export function blunderNote(input: BlunderInput): BlunderNote | null {
   // A forced mate against the mover is a loss even when the material walk has nothing to say (a mate needs no
   // capture). The after position always has the opponent to move, so its score is the only place this can come from.
   const matedIn = afterMate !== null && afterMate < 0 && -afterMate <= MATE_HORIZON_MOVES ? -afterMate : 0;
-  const lossPlies = [materialPly, matedIn > 0 ? matePlies(matedIn) : 0].filter((ply) => ply > 0);
+  const lossPlies = [materialPly, matedIn > 0 ? 1 + matePlies(matedIn) : 0].filter((ply) => ply > 0);
   const materialLoss: MaterialLoss | undefined = lossPlies.length
     ? {
       ply: Math.min(...lossPlies),

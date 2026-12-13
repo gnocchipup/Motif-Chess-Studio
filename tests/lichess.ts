@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import { DEFAULT_SETTINGS } from '../src/lib/analysis/types';
 import { exportPath, processGame, mergeHistory, windowKey, type Result } from '../src/lib/lichessStats';
 import { exportWorkspace, importWorkspace } from '../src/lib/storage';
 import { DEFAULT_USER } from '../src/lib/types';
@@ -26,7 +28,9 @@ engine.evaluateFen = async (fen, depth, maxMs) => {
   assert.equal(depth, 20);
   assert.equal(maxMs, null);
   return { fen, depth, ply: 0, whiteCp: 0, winWhite: 50, evalLabel: '', bestSan: '', bestUci: '',
-    ...(++calls === 1 ? { turn: 'b' as const, whiteMate: -1, pv: ['b8c6'] } : { turn: 'w' as const, whiteMate: 1, pv: ['d1h5'] }) };
+    ...(++calls === 1 ? { turn: 'b' as const, whiteMate: -1, pv: ['b8c6'] }
+      : { turn: 'w' as const, whiteMate: 1, pv: calls === 2 ? ['d1h5']
+        : 'a2a3 a7a6 b2b3 b7b6 c2c3 d7d6 h2h3 h7h6 g2g3 g7g6 f2f3'.split(' ') }) };
 };
 const normalSearch = engine.evaluateFen;
 engine.evaluateFen = async (...args) => {
@@ -40,13 +44,13 @@ calls = 0;
 await process(annotated);
 await process(annotated);
 await process(game);
-assert.equal(calls, 2);
+assert.equal(calls, 3, 'before, after and one best-line continuation');
 assert.equal(known.size, 1);
 const result = known.get(game.id)!;
 known.set(game.id, { ...result, analyzed: false });
 await process(annotated);
 assert.equal(known.get(game.id)?.analyzed, false);
-assert.equal(calls, 2);
+assert.equal(calls, 3);
 assert.deepEqual([result.blunders, result.M, result.L, result.other], [1,1,1,0]);
 const user = { ...DEFAULT_USER, lichessStats: [{ account: 'alice', games: [result] }] };
 const key = windowKey('rapid', true, false);
@@ -59,4 +63,42 @@ const json = exportWorkspace([], [], { ...user, lichessStats: [{ ...user.lichess
 assert(!json.includes('secret'));
 assert.deepEqual(importWorkspace(json).user, user);
 assert.deepEqual(importWorkspace(exportWorkspace([], [], DEFAULT_USER)).user, DEFAULT_USER);
+// Replay the same engine output through Play, Game Analysis and both Lichess paths.
+// The best line wins on ply 11. The played line loses on ply 12 and recaptures on ply 13.
+const board = new Chess();
+const records = ['e4', 'd5', 'Nc3'].map(san => board.move(san));
+const root = records[2].before;
+const lines = new Map<string, string[]>();
+function splitLine(moves: string, split: number, played = false) {
+  const replay = new Chess(root);
+  const line = moves.split(' ').map(san => replay.move(san));
+  const ucis = line.map(m => m.lan);
+  const start = played ? 1 : 0;
+  lines.set(line[start].before, ucis.slice(start, split));
+  lines.set(line[split].before, ucis.slice(split));
+}
+splitLine('Nf3 a6 a3 b6 b3 h6 h3 g6 g3 e6 exd5 a5', 4);
+splitLine('Nc3 a6 a3 b6 b3 h6 h3 g6 g3 e6 f3 dxe4 Nxe4', 5, true);
+engine.evaluateFen = async (fen, depth) => {
+  const pv = lines.get(fen) ?? [];
+  return { fen, depth, ply: 0, turn: new Chess(fen).turn(), whiteCp: 0, whiteMate: null,
+    winWhite: fen === records[2].after ? 25 : 50, evalLabel: '', bestSan: '', bestUci: pv[0] ?? '', pv };
+};
+for (const options of [{}, { targetDepth: DEFAULT_SETTINGS.depth }]) {
+  const report = await engine.analyzeGame(undefined, records, () => {}, options);
+  assert.equal(report.status, 'done');
+  assert.equal(report.targetDepth, 20);
+  assert.deepEqual(report.moves[2].blunder?.tags, ['M', 'L']);
+  assert.equal(report.moves[2].blunder?.missedWin?.ply, 11);
+  assert.equal(report.moves[2].blunder?.materialLoss?.ply, 12);
+}
+for (const analysis of [undefined, [{}, {}, flag]]) {
+  const stats = await processGame({ ...game, moves: 'e4 d5 Nc3', analysis }, 'bob', new Map(),
+    engine, controller.signal, () => {});
+  assert.deepEqual([stats?.blunders, stats?.M, stats?.L, stats?.other], [1, 1, 1, 0]);
+}
+// A best line cut at the capture can also create a false M. The reply restores parity.
+splitLine('Nf3 a6 a3 b6 b3 h6 h3 g6 g3 e6 exd5 exd5', 11);
+const corrected = await engine.analyzeGame(undefined, records, () => {});
+assert.deepEqual(corrected.moves[2].blunder?.tags, ['L']);
 console.log('Lichess stats checks passed');

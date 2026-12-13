@@ -251,6 +251,9 @@ async function main() {
     asked.push(fen);
     return EXCHANGE_LINE.slice(3);
   });
+  let nextPly = 0;
+  const singleSteps = await materialCheckLine(EXCHANGE_FEN, 'h2h3', [], async () => [EXCHANGE_LINE[nextPly++]]);
+  assert.deepEqual(singleSteps, EXCHANGE_LINE.slice(0, 11), 'even one-ply continuations reach the horizon');
   assert.deepEqual(continued, EXCHANGE_LINE, 'the whole line, in order');
   assert.equal(asked.length, 1, 'one search is enough when the continuation is long');
   assert.equal(

@@ -1,7 +1,6 @@
 import { Chess } from 'chess.js';
-import { blunderNote, materialCheckLine } from './blunderNote';
 import { captureValue } from './modelV2/material';
-import { ANALYSIS_DEPTH, type PostGameAnalyzer } from './gameAnalysis';
+import { ANALYSIS_DEPTH, reviewBlunder, type PostGameAnalyzer } from './gameAnalysis';
 
 export const speeds = ['blitz', 'rapid', 'classical'] as const;
 export type Speed = typeof speeds[number];
@@ -110,10 +109,7 @@ export async function processGame(
       if (targets.has(i)) {
         const before = await search(move.before);
         const after = await search(move.after);
-        const playedUci = move.lan;
-        const line = await materialCheckLine(move.before, playedUci, after.pv ?? [], async fen => (await search(fen)).pv ?? [], true);
-        const tags = blunderNote({ beforeFen: move.before, color, playedUci, debtCp,
-          bestPv: before.pv ?? [], bestWhiteMate: before.whiteMate, replyPv: line, afterWhiteMate: after.whiteMate })?.tags ?? [];
+        const tags = (await reviewBlunder(before, after, move.lan, debtCp, search, true))?.tags ?? [];
         result.blunders++;
         if (!tags.length) result.other++;
         for (const tag of tags) result[tag]++;

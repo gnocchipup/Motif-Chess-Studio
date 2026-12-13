@@ -1,5 +1,19 @@
 # System Patterns
 
+## Shared blunder tags
+
+Use `reviewBlunder` in `gameAnalysis.ts` after a move is classified as a blunder.
+Play, Game Analysis and unannotated Lichess games reach it through `analyzeGame`.
+Annotated Lichess games call it directly for the player's flagged moves.
+Continue both the best and played lines from their last positions, one search at
+a time. Each continuation must advance the line. The root move counts as ply 1,
+so at most 11 further plies affect either reading. Keep original scores and PVs intact.
+
+`blunderNote` applies recoverable capture debt to both lines before comparing
+their final balances. M requires a gain of at least one pawn that the played line
+fails to match. L requires a final deficit. Missed and allowed mates also qualify.
+Count the played ply when converting an opponent's mate distance to plies.
+
 ## Standalone review
 
 - App owns `useReview` from `src/components/analysis/` so a view switch keeps the
@@ -69,7 +83,7 @@ src/
     arena.ts              # pairings, standings, runJobs, playGame loop
     gameAnalysis.ts       # post-game SF19 d20 evaluation, ACPL, accuracy, annotated PGN
     blunderNote.ts        # why a `??` was one: M missed win / L material loss, from the v2 win+material rules
-                          #   (materialCheckLine continues a too-short PV so the L amount is the end of the check)
+                          #   (materialCheckLine extends either short line to the 12-ply horizon)
     calibrate.ts, sfFit.ts, puzzleSuite.ts, elo.ts, identity.ts, matchmaking.ts, pgn.ts, premove.ts
   data/                   # tacticsSuite.json (32 Lichess CC0 puzzles)
 tests/                    # tsx unit suites (*.ts) + Playwright browser suites (*.mjs)
@@ -149,7 +163,7 @@ Only advance after the entire newest-first batch succeeds. The next request incl
 timestamp and checks saved game IDs before running Stockfish. Older backups without timestamps get
 one regular pull per selection. No historical backfill or regrading of saved IDs.
 For annotated games, select only the player's `judgment.name === 'Blunder'` plies and use local
-before/after lines with `materialCheckLine` and `blunderNote`. Otherwise replay SAN through chess.js
+before/after lines with `reviewBlunder`. Otherwise replay SAN through chess.js
 and use `PostGameAnalyzer.analyzeGame` and its side summary. Both paths use the selected engine
 with `maxPlyMs: null` for depth-only searches. During harvest a failed or empty continuation on a live
 position fails the review. The ordinary review retains its time budget and best-effort continuation.

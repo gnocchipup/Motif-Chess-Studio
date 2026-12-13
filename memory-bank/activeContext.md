@@ -4,8 +4,10 @@
 
 Phases 1 and 2 are live under Train → Game analysis. Import one PGN, including a custom
 FEN start, or open a finished game from Play. Replay works without the engine. The
-two-pass review defaults to depth 14, eight plies and all motif families. Play retains
-its existing depth-20 post-game report. The standalone workspace starts its own scan.
+two-pass review defaults to depth 20, eight plies per explanation and all motif families.
+The standalone workspace starts its own scan at the same default depth as Play.
+Play, Game Analysis and Lichess Stats share `reviewBlunder`. The 12-ply material
+window stays fixed when explanation length changes. Saved Lichess IDs keep their counts.
 
 Keep evaluations White-relative everywhere, including Black-to-move setups and flipped
 boards. Keep the 121 review predicates separate from the 30 bot-personality predicates.
@@ -112,7 +114,7 @@ whatever ply the walked line happened to stop on, and the played line is only as
   12-ply horizon (`Hash 32`, depth 13-17, 10-18 plies), and a mate line truncates sooner still.
 - **`materialCheckLine`** (new, `blunderNote.ts`) continues a short line **by asking the engine for its best play
   from the position it stopped at**, until `1 + line.length` can reach `MATERIAL_HORIZON` (12 plies). The search is
-  injected, so the module stays engine-free and the rule stays testable; `MATERIAL_TOP_UP_ATTEMPTS = 2` bounds it, an
+  injected, so the module stays engine-free and the rule stays testable; `MATERIAL_TOP_UP_ATTEMPTS = 2` originally bounded it (superseded on 2026-12-14), an
   empty PV / an unreplayable move / a throwing engine all stop the walk where it is (silence, never a guess), and a
   line that already reaches the horizon is returned untouched and costs nothing.
 - **`gameAnalysis.ts`**: `evaluatePlayedMove` grew `playedPv` (it walks `after.pv` unless handed a longer line), and
