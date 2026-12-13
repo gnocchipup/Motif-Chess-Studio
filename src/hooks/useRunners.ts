@@ -76,10 +76,13 @@ export function useTournamentRunner(deps: Deps) {
     }).catch(() => {});
   }, []);
 
-  const completeHumanGame = useCallback((game: PlayedGame): boolean => {
+  const completeHumanGame = useCallback((key: string, game: PlayedGame): boolean => {
     const waiter = waiterRef.current;
-    if (!waiter || !tRef.current) return false;
-    commit((previous) => previous.games.some((item) => item.id === game.id) ? previous : { ...previous, games: [...previous.games, game] });
+    const event = tRef.current;
+    if (!waiter || !event || key !== waiter.key ||
+      key !== `${event.id}:${game.round}:${game.whiteId}:${game.blackId}` ||
+      event.games.some(item => item.id === game.id)) return false;
+    commit(previous => ({ ...previous, games: [...previous.games, game] }));
     depsRef.current.applyResult?.(game.whiteId ?? '', game.blackId ?? '', scoreOf(game.result));
     waiterRef.current = null;
     setPendingHuman(null);

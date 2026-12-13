@@ -350,7 +350,7 @@ export default function App() {
   const studyRecentRef = useRef<string[]>([]);
   const startFenRef = useRef<string | undefined>(undefined);
   const sessionKeyRef = useRef<string | null>(null);
-  const tournamentRef = useRef<{ id: string; round: number; white: string; black: string } | null>(null);
+  const tournamentRef = useRef<PendingHumanGame | null>(null);
   const userRef = useRef<UserProfile>(DEFAULT_USER);
   const humanColorRef = useRef<Color>('w');
   const matchBotIdRef = useRef<string | null>(null);
@@ -639,7 +639,7 @@ export default function App() {
     const humanIsWhite = humanColorRef.current === 'w';
     return {
       id: crypto.randomUUID(),
-      round: tournamentRef.current?.round ?? 0,
+      round: tournamentRef.current?.pairing.round ?? 0,
       white: headers.White || (humanIsWhite ? userRef.current.username : botUsername(matchBot ?? { name: 'Bot' })),
       black: headers.Black || (humanIsWhite ? botUsername(matchBot ?? { name: 'Bot' }) : userRef.current.username),
       whiteId: humanIsWhite ? (kind === 'tournament' ? 'user' : undefined) : botId,
@@ -656,7 +656,9 @@ export default function App() {
   function completeCurrentGame(result: string, termination: string) {
     const kind = gameKindRef.current;
     if (kind === 'tournament' && tournamentRef.current) {
-      tournamentRunner.completeHumanGame(buildCurrentPlayedGame(result, termination));
+      if (!tournamentRunner.completeHumanGame(tournamentRef.current.key, buildCurrentPlayedGame(result, termination))) {
+        showNotice('This pairing is no longer pending. Its result was not counted.', true);
+      }
     } else if (kind === 'exercise' && sessionKeyRef.current && recordsRef.current.length) {
       appendSessionGames([buildCurrentPlayedGame(result, termination)], sessionKeyRef.current);
     }
@@ -903,8 +905,11 @@ export default function App() {
     const bot = botsRef.current.find((item) => item.id === botId);
     if (!bot) return showNotice('Your tournament opponent is no longer in the library.', true);
     const color: Color = pending.pairing.white === 'user' ? 'w' : 'b';
-    tournamentRef.current = { id: pending.tournamentId, round: pending.pairing.round, white: pending.pairing.white, black: pending.pairing.black };
-    startGame({ bot, color, kind: 'tournament', control: pending.control, tournament: tournamentRef.current, skipConfirm: true });
+    if (tournamentRef.current?.key === pending.key && (gameState === 'playing' || gameState === 'paused')) {
+      setView('play');
+      return;
+    }
+    startGame({ bot, color, kind: 'tournament', control: pending.control, tournament: pending });
     setView('play');
   }
 
@@ -913,7 +918,7 @@ export default function App() {
     randomMatch?: boolean;
     skipConfirm?: boolean;
     control?: TimeControl;
-    tournament?: { id: string; round: number; white: string; black: string };
+    tournament?: PendingHumanGame;
     studyRandom?: boolean;
     sessionKey?: string;
   };
@@ -924,7 +929,7 @@ export default function App() {
     const isExercise = options?.kind === 'exercise';
     const control = options?.control ?? timeControl;
     if (!bot) return showNotice('Create or select a bot first.', true);
-    const invalid = validateTimeControl(timeControl);
+    const invalid = validateTimeControl(control);
     if (invalid) return showNotice(invalid, true);
     if (!options?.skipConfirm && (gameState === 'playing' || gameState === 'paused') && !window.confirm('Start a new game? Export this game as PGN first if you want to keep it.')) return;
     analyzerRef.current?.stop();
@@ -2288,7 +2293,7 @@ export default function App() {
             )}
 
             {view === 'lichess' && (
-              <LichessStats key="lichess" histories={user.lichessStats ?? []} save={async history => {
+              <LichessStats key="lichess" busyElsewhere={engineBusy || bookBusy} histories={user.lichessStats ?? []} save={async history => {
                 const current = userRef.current;
                 const next = { ...current, lichessStats: [history, ...(current.lichessStats ?? []).filter(h => h.account !== history.account)] };
                 userRef.current = next;

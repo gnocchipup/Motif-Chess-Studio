@@ -55,6 +55,7 @@ try {
   await boot(page);
   const click = name => page.getByRole('button', { name, exact: true }).click();
   await click('Lichess Stats');
+  page.once('dialog', dialog => dialog.accept());
   await click('Connect Lichess');
   await page.getByText('@alice', { exact: true }).waitFor();
   await click('Pull games');

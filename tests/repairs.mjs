@@ -24,11 +24,17 @@ try {
   const context = await browser.newContext();
   const page = await openPage(context);
   const click = name => page.getByRole('button', {name, exact: true}).click();
-  page.on('dialog', d => d.accept());
 
   // A late bestmove from the stopped worker must not resolve the restarted search.
   await click('White');
   await click('Start game');
+  await click('Lichess Stats');
+  let warning = '';
+  page.once('dialog', dialog => { warning = dialog.message(); return dialog.dismiss(); });
+  await click('Connect Lichess');
+  assert.match(warning, /in progress/);
+  await click('Play a game');
+  page.on('dialog', d => d.accept());
   await page.getByRole('gridcell', { name: /^e2, white pawn/ }).click();
   await page.getByRole('gridcell', { name: 'e4', exact: true }).click();
   await click('Resign');

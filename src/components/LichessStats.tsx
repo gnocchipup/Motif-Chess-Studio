@@ -57,7 +57,9 @@ function Trends({ games }: { games: Result[] }) {
   </section>;
 }
 
-export function LichessStats({ histories, save }: { histories: History[]; save: (h: History) => Promise<void> }) {
+export function LichessStats({ histories, save, busyElsewhere }: {
+  histories: History[]; save: (h: History) => Promise<void>; busyElsewhere: boolean;
+}) {
   const [auth, setAuth] = useState<Connection | null>(null);
   const [account, setAccount] = useState('');
   const [rated, setRated] = useState(true);
@@ -138,7 +140,12 @@ export function LichessStats({ histories, save }: { histories: History[]; save: 
           await request('/api/token', { method: 'DELETE', headers: { Authorization: 'Bearer ' + auth.token } })
             .catch(() => setStatus('Disconnected locally. Revoke access in Lichess settings.'));
         }}>Disconnect</button> :
-          <button className="primary-button" disabled={busy} onClick={() => connect().catch(failed)}><Link2 size={16}/>Connect Lichess</button>}
+          <button className="primary-button" disabled={busy} onClick={() => {
+            const warning = busyElsewhere ? 'A game or task is in progress and will be interrupted. ' : '';
+            if (window.confirm(warning + 'Connecting to Lichess leaves this page and discards unsaved work. Continue?')) {
+              void connect().catch(failed);
+            }
+          }}><Link2 size={16}/>Connect Lichess</button>}
       </div>
       <p>Pull up to 100 games per time control. Saved games are skipped. Games without Lichess analysis get a local Stockfish review at depth 20. This can take hours. Keep this screen open or stop and resume later.</p>
       <div className="ls-row">
