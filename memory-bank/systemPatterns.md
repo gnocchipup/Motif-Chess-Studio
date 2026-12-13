@@ -6,8 +6,10 @@ Use `reviewBlunder` in `gameAnalysis.ts` after a move is classified as a blunder
 Play, Game Analysis and unannotated Lichess games reach it through `analyzeGame`.
 Annotated Lichess games call it directly for the player's flagged moves.
 Continue both the best and played lines from their last positions, one search at
-a time. Each continuation must advance the line. The root move counts as ply 1,
-so at most 11 further plies affect either reading. Keep original scores and PVs intact.
+a time. Each continuation must advance the line. The root move counts as ply 1.
+Only plies 1–12 can trigger tags. For a deficit at ply 12, check the played line
+through ply 14 and keep the smaller deficit. This preserves M, mate distances,
+the original loss band and the bot gate's horizon. Keep original scores and PVs intact.
 
 `blunderNote` applies recoverable capture debt to both lines before comparing
 their final balances. M requires a gain of at least one pawn that the played line

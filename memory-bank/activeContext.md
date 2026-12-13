@@ -7,7 +7,8 @@ FEN start, or open a finished game from Play. Replay works without the engine. T
 two-pass review defaults to depth 20, eight plies per explanation and all motif families.
 The standalone workspace starts its own scan at the same default depth as Play.
 Play, Game Analysis and Lichess Stats share `reviewBlunder`. The 12-ply material
-window stays fixed when explanation length changes. Saved Lichess IDs keep their counts.
+window stays fixed when explanation length changes. A deficit at ply 12 gets
+one more move per side to check for recovery. Saved Lichess IDs keep their counts.
 
 Keep evaluations White-relative everywhere, including Black-to-move setups and flipped
 boards. Keep the 121 review predicates separate from the 30 bot-personality predicates.

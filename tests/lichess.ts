@@ -78,7 +78,7 @@ function splitLine(moves: string, split: number, played = false) {
   lines.set(line[split].before, ucis.slice(split));
 }
 splitLine('Nf3 a6 a3 b6 b3 h6 h3 g6 g3 e6 exd5 a5', 4);
-splitLine('Nc3 a6 a3 b6 b3 h6 h3 g6 g3 e6 f3 dxe4 Nxe4', 5, true);
+splitLine('Nc3 a6 a3 b6 b3 h6 h3 g6 g3 e6 f3 dxe4 Nxe4 a5', 12, true);
 engine.evaluateFen = async (fen, depth) => {
   const pv = lines.get(fen) ?? [];
   return { fen, depth, ply: 0, turn: new Chess(fen).turn(), whiteCp: 0, whiteMate: null,
@@ -88,17 +88,19 @@ for (const options of [{}, { targetDepth: DEFAULT_SETTINGS.depth }]) {
   const report = await engine.analyzeGame(undefined, records, () => {}, options);
   assert.equal(report.status, 'done');
   assert.equal(report.targetDepth, 20);
-  assert.deepEqual(report.moves[2].blunder?.tags, ['M', 'L']);
+  assert.deepEqual(report.moves[2].blunder?.tags, ['M']);
   assert.equal(report.moves[2].blunder?.missedWin?.ply, 11);
-  assert.equal(report.moves[2].blunder?.materialLoss?.ply, 12);
+  assert.equal(report.moves[2].blunder?.materialLoss, undefined);
 }
 for (const analysis of [undefined, [{}, {}, flag]]) {
   const stats = await processGame({ ...game, moves: 'e4 d5 Nc3', analysis }, 'bob', new Map(),
     engine, controller.signal, () => {});
-  assert.deepEqual([stats?.blunders, stats?.M, stats?.L, stats?.other], [1, 1, 1, 0]);
+  assert.deepEqual([stats?.blunders, stats?.M, stats?.L, stats?.other], [1, 1, 0, 0]);
 }
 // A best line cut at the capture can also create a false M. The reply restores parity.
 splitLine('Nf3 a6 a3 b6 b3 h6 h3 g6 g3 e6 exd5 exd5', 11);
+splitLine('Nc3 a6 a3 b6 b3 h6 h3 g6 g3 e6 f3 dxe4 h4 a5', 5, true);
 const corrected = await engine.analyzeGame(undefined, records, () => {});
 assert.deepEqual(corrected.moves[2].blunder?.tags, ['L']);
+assert.equal(corrected.moves[2].blunder?.materialLoss?.ply, 12);
 console.log('Lichess stats checks passed');

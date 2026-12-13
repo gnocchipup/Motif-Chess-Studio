@@ -160,6 +160,25 @@ async function main() {
   assert.deepEqual(missedRook?.missedWin, { kind: 'material', ply: 1, band: 4, gain: 500 });
   assert.equal(tagLabel(missedRook!, 'M'), 'missed +5.00 by ply 1');
 
+  // SF19 Full at depth 20. Bxc6 on ply 12 is answered on a different square.
+  const qd6Fen = 'r1bq4/p5k1/2p4p/2Np1np1/5p2/1BPQ1P2/PP4PP/4R1K1 b - - 0 23';
+  const uciLine = (san: string) => {
+    const board = new Chess(qd6Fen);
+    return san.split(' ').map(move => board.move(move).lan);
+  };
+  const qd6 = {
+    beforeFen: qd6Fen, color: 'b' as const, playedUci: 'd8d6',
+    bestPv: uciLine('Qb6 Kh1 Qxc5 Re5 Kf6 Re2 Bd7 Bc2 Qd6 b4 Rf8 Qd2'),
+    replyPv: uciLine('Qd6 Na6 Ne3 Qd4+ Qf6 Qa4 Bxa6 Qxa6 Kh8 Ba4 Rb8 Bxc6 Rxb2 Qc8+ Kg7 Qc7+').slice(1),
+  };
+  assert.equal(blunderNote({ ...qd6, replyPv: qd6.replyPv.slice(0, 11) })?.materialLoss?.deficit, 100);
+  assert.deepEqual(blunderNote(qd6)?.tags, ['M']);
+  assert.equal(blunderNote(qd6)?.missedWin?.gain, 300);
+  const lateLoss = uciLine('Qd6 Na6 Ne3 Qd4+ Qf6 Qa4 Bxa6 Qxa6 Kh8 Ba4 Rb8 h3 Kg8 Bxc6');
+  assert.deepEqual(blunderNote({ ...qd6, replyPv: lateLoss.slice(1) })?.tags, ['M']);
+  const answeredRecovery = uciLine('Qd6 Na6 Ne3 Qd4+ Qf6 Qa4 Bxa6 Qxa6 Kh8 Ba4 Rb8 Bxc6 Rxb2 Qxa7');
+  assert.deepEqual(blunderNote({ ...qd6, replyPv: answeredRecovery.slice(1) })?.tags, ['M', 'L']);
+
   // (b) L under a capture debt — `…Nxc3` took a knight, so declining `bxc3` is a loss even though the walk from the
   // root never sees the capture happen. Without the debt the very same line reads as level.
   const DEBT_FEN = 'r1bqkbnr/pppp1ppp/8/4p3/8/2n5/PPPPPPPP/R1BQKBNR w KQkq - 0 3';

@@ -1,5 +1,5 @@
 import { Chess, type Color } from 'chess.js';
-import { blunderNote, materialCheckLine, type BlunderInput, type BlunderNote } from './blunderNote';
+import { blunderNote, LOSS_CHECK_PLIES, materialCheckLine, type BlunderInput, type BlunderNote } from './blunderNote';
 import { captureValue, MATERIAL_HORIZON } from './modelV2/material';
 import { emptyDepthHistory, extractShallow, recordDepth, type DepthHistory } from './modelV2/trajectory';
 import { clockTag } from './pgn';
@@ -185,6 +185,14 @@ export async function reviewBlunder(
     input.bestPv = [best, ...await materialCheckLine(before.fen, best, rest, continuation, strict)];
   }
   input.replyPv = await materialCheckLine(before.fen, playedUci, input.replyPv, continuation, strict);
+  const plies = 1 + input.replyPv.length;
+  if (plies >= MATERIAL_HORIZON && plies < LOSS_CHECK_PLIES) {
+    // A recovery on ply 13 can itself be answered on ply 14. Decide whether
+    // to continue from the original deficit, even if we already have ply 13.
+    const initial = blunderNote({ ...input, replyPv: input.replyPv.slice(0, MATERIAL_HORIZON - 1) });
+    if (!initial?.materialLoss?.deficit) return initial;
+    input.replyPv = await materialCheckLine(before.fen, playedUci, input.replyPv, continuation, strict, LOSS_CHECK_PLIES);
+  }
   return blunderNote(input);
 }
 

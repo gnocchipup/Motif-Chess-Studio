@@ -22,8 +22,8 @@ The graph counts your blunders by local date. Motif uses Lichess judgments when 
 
 Play review, Lichess Stats and Game Analysis compare two Stockfish lines starting from the position before a blunder. One starts with the best move and the other with the move played. Each first move counts as ply 1. Motif asks Stockfish to continue short lines up to ply 12 (six moves per side) or the end of the game.
 
-- **M ? Missed win.** The best line gains at least a pawn and the played line finishes with less of a gain. Missing a forced mate within the same window also counts.
-- **L ? Material loss.** The played line ends down material or lets the opponent force mate within the window. Losing a rook and taking back a bishop costs two pawns. A recapture on ply 12 counts, while one on ply 13 falls outside the check.
+- **M (missed win)** means the best line gains at least a pawn and the played line finishes with less of a gain. Missing a forced mate within the same window also counts.
+- **L (material loss)** means the played line leaves the mover down material or allows forced mate within the window. If the mover is down material at ply 12, Motif checks one more move per side for recovery. Those two plies can reduce or clear the loss. They cannot trigger a new tag or increase the amount lost.
 
 If the best line can recover the opponent's last capture, Motif measures both lines against the balance before that capture. Skipping an available equal recapture can therefore earn **L**. A single blunder can earn both tags or neither, so the tag counts need not add up to the blunder total.
 

@@ -16,21 +16,22 @@
  * is that move followed by the PV of the position *after* it — the shape a MultiPV candidate has for the gate —
  * with short lines continued by the review before scoring.
  *
- * Limits, both shared with the gate: material that only comes due after `MATERIAL_HORIZON` (12 plies) is
- * invisible, and a line the walk could not read (`MaterialProfile.short`, an empty PV) is silence, not a
- * verdict.
+ * Only the first 12 plies can trigger a tag. Review checks one more move per side
+ * to see whether the mover recovers a deficit. The bot gate keeps its original horizon.
  *
  * The amount is always the parity at the **end** of the check, never the dip that first showed it — which is why
  * the check has to be long enough to have an end: see `materialCheckLine`.
  */
 import { Chess, type Color } from 'chess.js';
 import {
-  applyMaterialDebt, bandFor, materialProfile, MATERIAL_HORIZON, pawnsLabel, WIN_THRESHOLD,
+  applyMaterialDebt, bandFor, materialProfile, MATERIAL_HORIZON, parityOfFen, pawnsLabel, WIN_THRESHOLD,
   type MaterialBand,
 } from './modelV2/material';
 
 /** The two tags a blunder can carry. */
 export type BlunderTag = 'M' | 'L';
+
+export const LOSS_CHECK_PLIES = MATERIAL_HORIZON + 2;
 
 /** Highest mate distance inside the horizon: a mate in `n` is `2n − 1` plies out, so `n ≤ 6` for 12 plies. */
 export const MATE_HORIZON_MOVES = Math.floor((MATERIAL_HORIZON + 1) / 2);
@@ -109,19 +110,27 @@ function safeProfile(fen: string, pv: string[], color: Color) {
   }
 }
 
-/** The FEN after `moves`, or `null` when one of them does not apply (a malformed or illegal continuation). */
-function fenAfter(fen: string, moves: string[]): string | null {
+function boardAfter(fen: string, moves: string[]): Chess | null {
   try {
     const board = new Chess(fen);
     for (const uci of moves) {
       if (uci.length < 4) return null;
       board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
     }
-    // A finished game has nothing left to continue, so it is not worth a search (`…Qh4#`).
-    return board.isGameOver() ? null : board.fen();
+    return board;
   } catch {
     return null;
   }
+}
+
+/** A recovery can reduce the original loss, never introduce or enlarge one. */
+function verifiedDeficit(input: BlunderInput, base: number, deficit: number): number {
+  if (!deficit || input.replyPv.length < MATERIAL_HORIZON) return deficit;
+  const line = [input.playedUci, ...input.replyPv].slice(0, LOSS_CHECK_PLIES);
+  const board = boardAfter(input.beforeFen, line);
+  if (!board) return deficit;
+  const balance = parityOfFen(board.fen()) * (input.color === 'w' ? 1 : -1);
+  return Math.min(deficit, Math.max(0, base - balance));
 }
 
 /**
@@ -149,12 +158,14 @@ export async function materialCheckLine(
   afterPv: string[],
   search: (fen: string) => Promise<string[]>,
   strict = false,
+  targetPlies: number = MATERIAL_HORIZON,
 ): Promise<string[]> {
   const line = [...afterPv];
-  while (1 + line.length < MATERIAL_HORIZON) {
-    const stopped = fenAfter(beforeFen, [playedUci, ...line]);
-    if (!stopped) break;
-    const next = strict ? await search(stopped) : await search(stopped).catch(() => [] as string[]);
+  while (1 + line.length < targetPlies) {
+    const stopped = boardAfter(beforeFen, [playedUci, ...line]);
+    if (!stopped || stopped.isGameOver()) break;
+    const fen = stopped.fen();
+    const next = strict ? await search(fen) : await search(fen).catch(() => [] as string[]);
     if (strict && !next.length) throw new Error('Stockfish returned no continuation. Pull again to retry.');
     if (!next.length) break;
     line.push(...next);
@@ -225,7 +236,8 @@ export function blunderNote(input: BlunderInput): BlunderNote | null {
   const firstBelow = playedNow
     ? playedNow.at.find((point) => point.parity < playedNow.base)?.ply ?? 0
     : 0;
-  const materialPly = playedReadable && playedNow!.deficit > 0 ? firstBelow : 0;
+  const deficit = playedReadable ? verifiedDeficit(input, playedNow!.base, playedNow!.deficit) : 0;
+  const materialPly = deficit > 0 ? firstBelow : 0;
   // A forced mate against the mover is a loss even when the material walk has nothing to say (a mate needs no
   // capture). The after position always has the opponent to move, so its score is the only place this can come from.
   const matedIn = afterMate !== null && afterMate < 0 && -afterMate <= MATE_HORIZON_MOVES ? -afterMate : 0;
@@ -234,7 +246,7 @@ export function blunderNote(input: BlunderInput): BlunderNote | null {
     ? {
       ply: Math.min(...lossPlies),
       band: bandFor(Math.min(...lossPlies)),
-      deficit: materialPly > 0 ? playedNow!.deficit : 0,
+      deficit,
       ...(matedIn > 0 ? { matedIn } : {}),
     }
     : undefined;
