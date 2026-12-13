@@ -35,13 +35,13 @@ import { pickRandomMatch, pushRecentOpponent } from './lib/matchmaking';
 import { getPositionFeatures, MOTIFS, profilePositions } from './lib/motifs';
 import { bookMove, createBook, inspectBook } from './lib/polyglot';
 import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
-import { type BackupHandle, clearBackupHandle, defaultWorkspaceFromJson, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, markInitialized, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, saveUser, starterBots } from './lib/storage';
+import { type BackupHandle, clearBackupHandle, defaultWorkspaceFromJson, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, recordHumanGame, updateProfile, watchProfile, saveHistory, starterBots } from './lib/storage';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
 import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
 import { findPremoveMove, type Premove } from './lib/premove';
 import { playMoveSound, unlockMoveSound } from './lib/sound';
 import type { PendingHumanGame } from './hooks/useRunners';
-import { botUsername, rateFullGame, validUsername } from './lib/identity';
+import { botUsername, validUsername } from './lib/identity';
 import { applyBotImport, botPack, planBotImport, readBotPackFile, type BotImportBook, type BotImportItem } from './lib/botPack';
 import { buildSfFitSamples, fitSfSliders } from './lib/sfFit';
 import { QUALITY_BAND_LABEL, QUALITY_BANDS, summarizeQuality } from './lib/playerQuality';
@@ -120,25 +120,20 @@ function loadOrSeed() {
   if (!startup) startup = (async () => {
     const saved = await loadWorkspace();
     // `initialized` is the only gate: an existing library is never replaced by a later release.
-    if (saved.initialized) return { bots: saved.bots, books: saved.books, user: await loadUser() };
+    if (saved.initialized) return saved;
+    let library: { bots: BotProfile[]; books: BookRecord[] };
     try {
       const response = await fetch(DEFAULT_WORKSPACE_URL, { cache: 'force-cache' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const { bots, books } = defaultWorkspaceFromJson(await response.text());
-      // One transaction writes both stores *and* `initialized`, so a half-seeded library cannot survive a reload.
-      await replaceWorkspace(bots, books);
-      await saveUser(DEFAULT_USER);
-      return { bots, books, user: DEFAULT_USER };
+      library = defaultWorkspaceFromJson(await response.text());
     } catch {
-      // Offline, opened from file://, or a bad seed: the classic starter set keeps a first run usable.
       const { games } = await parsePgnCollection(STARTER_PGN);
       const book = createBook(games, 'The Classic Collection', 18);
-      const bots = starterBots(book.id);
-      await saveBook(book);
-      for (const bot of bots) await saveBot(bot);
-      await markInitialized();
-      return { bots, books: [book], user: null };
+      library = { bots: starterBots(book.id), books: [book] };
     }
+    // A failed write must reach the recovery screen, never trigger a second seed.
+    await replaceWorkspace(library.bots, library.books, DEFAULT_USER);
+    return { ...library, user: DEFAULT_USER };
   })().catch((error) => { startup = null; throw error; });
   return startup;
 }
@@ -459,21 +454,22 @@ export default function App() {
     ? (builderMode === 'create' || !savedDraftBot || botFingerprint(draft) !== botFingerprint(savedDraftBot))
     : false;
 
-  function applyRatingResult(whiteId: string, blackId: string, scoreWhite: number) {
-    if (whiteId === 'user' || blackId === 'user') {
-      const botId = whiteId === 'user' ? blackId : whiteId;
-      const bot = botsRef.current.find((item) => item.id === botId);
-      if (!bot) return;
-      const humanScore = whiteId === 'user' ? scoreWhite : 1 - scoreWhite;
-      const rated = rateFullGame(userRef.current, bot, humanScore);
+  async function recordResult(botId: string, score: number, announce = false) {
+    try {
+      const rated = await recordHumanGame(botId, score);
       userRef.current = rated.user;
       setUser(rated.user);
-      botsRef.current = botsRef.current.map((item) => (item.id === bot.id ? rated.bot : item));
+      botsRef.current = botsRef.current.map(item => item.id === botId ? rated.bot : item);
       setBots(botsRef.current);
-      setMatchBot((current) => (current && current.id === bot.id ? rated.bot : current));
-      setDraft((current) => (current && current.id === bot.id ? { ...current, rating: rated.bot.rating, games_played: rated.bot.games_played } : current));
-      saveUser(rated.user).catch(() => {});
-      saveBot(rated.bot).catch(() => {});
+      setMatchBot(current => current?.id === botId ? rated.bot : current);
+      setDraft(current => current?.id === botId ? { ...current, rating: rated.bot.rating, games_played: rated.bot.games_played } : current);
+      if (announce) showNotice(`Rated game: ${rated.user.username} ${Math.round(rated.before)} → ${Math.round(rated.user.rating)}, ${botUsername(rated.bot)} ${Math.round(rated.opponentBefore)} → ${Math.round(rated.bot.rating)}.`);
+    } catch { showNotice('The game finished but its ratings could not be saved.', true); }
+  }
+
+  function applyRatingResult(whiteId: string, blackId: string, scoreWhite: number) {
+    if (whiteId === 'user' || blackId === 'user') {
+      void recordResult(whiteId === 'user' ? blackId : whiteId, whiteId === 'user' ? scoreWhite : 1 - scoreWhite);
       return;
     }
     const list = botsRef.current;
@@ -616,20 +612,8 @@ export default function App() {
   /** Elo for full games against a bot. PGN/FEN practice and Stockfish study games are never rated. */
   function rateCompletedGame(result: string) {
     if (gameKindRef.current !== 'full' || recordsRef.current.length < 1 || !matchBotIdRef.current) return;
-    const bot = botsRef.current.find((item) => item.id === matchBotIdRef.current);
-    if (!bot) return;
-    const before = userRef.current.rating;
     const humanScore = result === '1/2-1/2' ? 0.5 : ((result === '1-0') === (humanColorRef.current === 'w') ? 1 : 0);
-    const rated = rateFullGame(userRef.current, bot, humanScore);
-    userRef.current = rated.user;
-    setUser(rated.user);
-    botsRef.current = botsRef.current.map((item) => (item.id === bot.id ? rated.bot : item));
-    setBots(botsRef.current);
-    setMatchBot((current) => (current && current.id === bot.id ? rated.bot : current));
-    setDraft((current) => (current && current.id === bot.id ? { ...current, rating: rated.bot.rating, games_played: rated.bot.games_played } : current));
-    saveUser(rated.user).catch(() => {});
-    saveBot(rated.bot).catch(() => {});
-    showNotice(`Rated game: ${rated.user.username} ${Math.round(before)} → ${Math.round(rated.user.rating)}, ${botUsername(bot)} ${Math.round(bot.rating)} → ${Math.round(rated.bot.rating)}.`);
+    void recordResult(matchBotIdRef.current, humanScore, true);
   }
 
   function buildCurrentPlayedGame(result: string, termination: string) {
@@ -1367,27 +1351,40 @@ export default function App() {
     } finally { setPuzzleBusy(false); }
   }
 
-  async function applyUserFromWorkspace(incoming: UserProfile | null) {
+  function applyUserFromWorkspace(incoming: UserProfile | null) {
     if (!incoming) return;
     userRef.current = incoming;
     setUser(incoming);
     setUsernameDraft(incoming.username);
-    await saveUser(incoming);
   }
 
-  function saveUsername() {
+  useEffect(() => watchProfile(() => {
+    loadUser().then(next => {
+      const previous = userRef.current.username;
+      userRef.current = next;
+      setUser(next);
+      setUsernameDraft(value => value === previous ? next.username : value);
+    }).catch(() => showNotice('Could not refresh the player profile.', true));
+  }), []);
+
+  async function saveUsername() {
     const problem = validUsername(usernameDraft);
     if (problem) return showNotice(problem, true);
-    const next = { ...userRef.current, username: usernameDraft.trim() };
-    userRef.current = next;
-    setUser(next);
-    saveUser(next).catch(() => {});
-    showNotice(`Username set to ${next.username}.`);
+    try {
+      const next = await updateProfile(current => ({ ...current, username: usernameDraft.trim() }));
+      applyUserFromWorkspace(next);
+      showNotice(`Username set to ${next.username}.`);
+    } catch { showNotice('Could not save the username.', true); }
   }
 
   async function autosaveNow(handle: BackupHandle) {
     try {
-      const wrote = await writeBackupHandle(handle, exportWorkspace(botsRef.current, booksRef.current, userRef.current));
+      const write = async () => {
+        const snapshot = await loadWorkspace();
+        if (!snapshot.initialized) throw new Error('Workspace unavailable.');
+        return writeBackupHandle(handle, exportWorkspace(snapshot.bots, snapshot.books, snapshot.user));
+      };
+      const wrote = navigator.locks ? await navigator.locks.request('motif-autosave', write) : await write();
       setAutosave({ status: wrote ? 'on' : 'needs-permission', name: handle.name, savedAt: wrote ? new Date().toISOString() : '' });
     } catch {
       setAutosave((current) => ({ ...current, status: 'error' }));
@@ -1421,8 +1418,8 @@ export default function App() {
         const file = await handle.getFile!();
         const workspace = importWorkspace(await file.text());
         if (!window.confirm(`Replace the library with ${workspace.bots.length} bots and ${workspace.books.length} books from ${file.name}, and autosave to it from now on?`)) return;
-        await replaceWorkspace(workspace.bots, workspace.books);
-        await applyUserFromWorkspace(workspace.user);
+        await replaceWorkspace(workspace.bots, workspace.books, workspace.user);
+        applyUserFromWorkspace(workspace.user);
         botsRef.current = workspace.bots;
         booksRef.current = workspace.books;
         setBots(workspace.bots);
@@ -1547,8 +1544,8 @@ export default function App() {
     try {
       const workspace = importWorkspace(await file.text());
       if (!window.confirm(`Replace the local library with ${workspace.bots.length} bots and ${workspace.books.length} books from this backup?`)) return;
-      await replaceWorkspace(workspace.bots, workspace.books);
-      await applyUserFromWorkspace(workspace.user);
+      await replaceWorkspace(workspace.bots, workspace.books, workspace.user);
+      applyUserFromWorkspace(workspace.user);
       analyzerRef.current?.stop();
       setGameAnalysis(null);
       setStudySession(null);
@@ -2294,11 +2291,9 @@ export default function App() {
 
             {view === 'lichess' && (
               <LichessStats key="lichess" busyElsewhere={engineBusy || bookBusy} histories={user.lichessStats ?? []} save={async history => {
-                const current = userRef.current;
-                const next = { ...current, lichessStats: [history, ...(current.lichessStats ?? []).filter(h => h.account !== history.account)] };
+                const next = await saveHistory(history);
                 userRef.current = next;
                 setUser(next);
-                await saveUser(next);
               }} />
             )}
 

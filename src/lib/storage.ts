@@ -4,7 +4,8 @@ import { MOTIFS } from './motifs';
 import { QUALITY_BANDS } from './playerQuality';
 import { inspectBook } from './polyglot';
 import { DEFAULT_TUNING, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type BotTuning, type QualityBand, type QualityProfile, type TournamentState, type UserProfile } from './types';
-import { normalizeUser } from './identity';
+import { normalizeUser, rateFullGame } from './identity';
+import type { History } from './lichessStats';
 
 interface StudioDB extends DBSchema {
   bots: { key: string; value: BotProfile };
@@ -53,14 +54,57 @@ export async function clearBackupHandle() {
   await db.delete('handles', 'backup');
 }
 
-export async function saveUser(user: UserProfile) {
+const profileChannel = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
+  ? new BroadcastChannel('motif-profile') : null;
+
+export function watchProfile(refresh: () => void) {
+  profileChannel?.addEventListener('message', refresh);
+  return () => profileChannel?.removeEventListener('message', refresh);
+}
+
+function readProfile(raw?: string) {
+  return normalizeUser(raw ? JSON.parse(raw) : null);
+}
+
+// IndexedDB serializes read/write transactions on these stores across tabs.
+// Always apply the specific change to the latest profile, never a stale React snapshot.
+export async function updateProfile(change: (user: UserProfile) => UserProfile) {
   const db = await database();
-  await db.put('meta', { key: 'user', value: JSON.stringify(user) });
+  const tx = db.transaction('meta', 'readwrite');
+  const user = change(readProfile((await tx.store.get('user'))?.value));
+  await Promise.all([tx.store.put({ key: 'user', value: JSON.stringify(user) }), tx.done]);
+  profileChannel?.postMessage('changed');
+  return user;
+}
+
+export function saveHistory(history: History) {
+  return updateProfile(user => {
+    const all = user.lichessStats ?? [];
+    const current = all.find(h => h.account === history.account);
+    const games = new Map(current?.games.map(g => [g.id, g]));
+    for (const game of history.games) if (!games.has(game.id)) games.set(game.id, game);
+    const merged = { ...history, games: [...games.values()] };
+    return { ...user, lichessStats: [merged, ...all.filter(h => h.account !== history.account)] };
+  });
+}
+
+export async function recordHumanGame(botId: string, score: number) {
+  const db = await database();
+  const tx = db.transaction(['meta', 'bots'], 'readwrite');
+  const meta = tx.objectStore('meta');
+  const bots = tx.objectStore('bots');
+  const user = readProfile((await meta.get('user'))?.value);
+  const bot = await bots.get(botId);
+  if (!bot) throw new Error('This opponent is no longer in the library.');
+  const rated = rateFullGame(user, normalizeBot(bot), score);
+  await Promise.all([bots.put(rated.bot), meta.put({ key: 'user', value: JSON.stringify(rated.user) }), tx.done]);
+  profileChannel?.postMessage('changed');
+  return { ...rated, before: user.rating, opponentBefore: bot.rating };
 }
 export async function loadUser(): Promise<UserProfile> {
   const db = await database();
   const raw = (await db.get('meta', 'user'))?.value;
-  return normalizeUser(raw ? JSON.parse(raw) : null);
+  return readProfile(raw);
 }
 
 // `-?` keeps optional tuning fields out of the union: their `?` modifier would otherwise leak `undefined`
@@ -186,16 +230,14 @@ export function normalizeQuality(input: QualityProfile | undefined): QualityProf
 
 export async function loadWorkspace() {
   const db = await database();
+  const tx = db.transaction(['bots', 'books', 'meta']);
+  const [bots, books, initialized, profile] = await Promise.all([
+    tx.objectStore('bots').getAll(), tx.objectStore('books').getAll(),
+    tx.objectStore('meta').get('initialized'), tx.objectStore('meta').get('user'),
+  ]);
   return {
-    bots: (await db.getAll('bots')).map(normalizeBot),
-    books: await db.getAll('books'),
-    initialized: !!(await db.get('meta', 'initialized')),
+    bots: bots.map(normalizeBot), books, initialized: !!initialized, user: readProfile(profile?.value),
   };
-}
-
-export async function markInitialized() {
-  const db = await database();
-  await db.put('meta', { key: 'initialized', value: 'true' });
 }
 
 export async function saveBot(bot: BotProfile) {
@@ -218,14 +260,22 @@ export async function removeBook(id: string) {
   await db.delete('books', id);
 }
 
-export async function replaceWorkspace(bots: BotProfile[], books: BookRecord[]) {
+export async function replaceWorkspace(bots: BotProfile[], books: BookRecord[], user: UserProfile | null) {
   const db = await database();
   const tx = db.transaction(['bots', 'books', 'meta'], 'readwrite');
-  await Promise.all([tx.objectStore('bots').clear(), tx.objectStore('books').clear()]);
-  for (const bot of bots) await tx.objectStore('bots').put(bot);
-  for (const book of books) await tx.objectStore('books').put(book);
-  await tx.objectStore('meta').put({ key: 'initialized', value: 'true' });
-  await tx.done;
+  try {
+    await Promise.all([tx.objectStore('bots').clear(), tx.objectStore('books').clear()]);
+    for (const bot of bots) await tx.objectStore('bots').put(bot);
+    for (const book of books) await tx.objectStore('books').put(book);
+    if (user) await tx.objectStore('meta').put({ key: 'user', value: JSON.stringify(user) });
+    await tx.objectStore('meta').put({ key: 'initialized', value: 'true' });
+    await tx.done;
+    if (user) profileChannel?.postMessage('changed');
+  } catch (error) {
+    try { tx.abort(); } catch { /* already aborted */ }
+    await tx.done.catch(() => {});
+    throw error;
+  }
 }
 
 function base64FromBuffer(buffer: ArrayBuffer): string {

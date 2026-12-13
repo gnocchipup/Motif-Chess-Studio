@@ -24,6 +24,9 @@ try {
   const context = await browser.newContext();
   const page = await openPage(context);
   const click = name => page.getByRole('button', {name, exact: true}).click();
+  const second = await openPage(context);
+  await second.getByRole('button', { name: 'Data & storage' }).click();
+  await second.getByLabel('USERNAME').fill('changedElsewhere');
 
   // A late bestmove from the stopped worker must not resolve the restarted search.
   await click('White');
@@ -38,6 +41,14 @@ try {
   await page.getByRole('gridcell', { name: /^e2, white pawn/ }).click();
   await page.getByRole('gridcell', { name: 'e4', exact: true }).click();
   await click('Resign');
+  await second.getByRole('button', {name: 'Save name'}).click();
+  await second.getByText(/Username set to/).waitFor();
+  await second.reload();
+  await boot(second);
+  await second.getByRole('button', { name: 'Data & storage' }).click();
+  assert.equal(await second.getByLabel('USERNAME').inputValue(), 'changedElsewhere');
+  assert.equal(await second.locator('.profile-rating strong').last().textContent(), '1');
+  await second.close();
   await page.evaluate(() => {
     window.engines = [];
     window.Worker = class {
@@ -61,6 +72,27 @@ try {
     return window.engines[0].dead;
   }), true);
   await click('Stop');
+
+  // Force a synchronous put failure after the existing library has been cleared in the transaction.
+  await click('Data & storage');
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (this.name === 'meta' && value.key === 'user') throw new Error('fixture restore failed');
+      return put.call(this, value, ...args);
+    };
+  });
+  await page.locator('input[accept=".json,application/json"]').setInputFiles({
+    name: 'empty.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      format: 'motif-chess-studio', version: 2, bots: [], books: [], user: {username: 'replacement'},
+    })),
+  });
+  await page.getByText('fixture restore failed').waitFor();
+  await page.reload();
+  await boot(page);
+  assert.ok(await page.locator('#opponent-select option').count() > 0);
+  await click('Data & storage');
+  assert.equal(await page.getByLabel('USERNAME').inputValue(), 'changedElsewhere');
 
   // A readable handle store must not enable autosave after a library read fails.
   await page.addInitScript(() => {

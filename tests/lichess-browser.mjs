@@ -58,6 +58,20 @@ try {
   page.once('dialog', dialog => dialog.accept());
   await click('Connect Lichess');
   await page.getByText('@alice', { exact: true }).waitFor();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (this.name === 'meta' && value.key === 'user') {
+        IDBObjectStore.prototype.put = put;
+        throw new Error('fixture profile write failed');
+      }
+      return put.call(this, value, ...args);
+    };
+  });
+  await click('Pull games');
+  await page.getByText('fixture profile write failed').waitFor();
+  assert.equal(await page.locator('.ls-metrics strong').first().textContent(), '0 / 0');
+  requests.length = 0;
   await click('Pull games');
   await page.getByText('Done. Added 3 games.').waitFor();
   assert.deepEqual(requests, ['blitz', 'rapid', 'classical']);
