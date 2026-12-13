@@ -1,5 +1,21 @@
 # Active Context
 
+## Audit repairs (2026-12-13)
+
+Six local commits cover the twelve audit findings. The numbers below follow the detailed findings.
+
+| Commit | Findings | What changed |
+| --- | --- | --- |
+| `251e1ce` | 1, 2, 3 | A failed boot leaves the backup detached. Stop retires the analysis worker. Failed material searches during harvest leave the game available for retry. |
+| `37d2e4e` | 4, 7, 11 | Human games must match the pending tournament, round and players. Play uses the selected event clock for validation. OAuth asks before leaving the page. |
+| `78a7285` | 5, 6, 9 | Restore the profile and library together. Commit stats before displaying them. Merge changes against the latest IndexedDB profile across tabs. |
+| `83a4742` | 8 | Both live and simulated timeouts check the opponent's mating material. |
+| `8b63862` | 10 | Incremental exports track the latest completed batch separately for each account, time control and rating selection. |
+| `ae9f119` | 12 | `useWorkspace` owns startup, profile state, backup and restore. The app supplies board and editor reset callbacks. |
+
+The test matrix and limitations are in `progress.md`. The implementation notes in `systemPatterns.md`
+supersede older entries here that describe startup in App.tsx or a separate profile write after seeding.
+
 ## Lichess Stats (2026-12-13)
 
 The player can connect Lichess and pull up to 100 recent standard games **per speed** for blitz, rapid

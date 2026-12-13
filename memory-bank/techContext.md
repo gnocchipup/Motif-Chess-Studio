@@ -97,10 +97,17 @@ Playwright output goes to `test-artifacts/` (gitignored).
 
 ## Test matrix
 
+- `tests/repairs.mjs` checks OAuth cancellation during play, a stale engine reply, two-tab profile
+  updates, a failed restore and failed startup with a readable handle store.
+- `tests/timeout.ts` checks asymmetric material, both colours, bishop complexes and an arena PGN draw.
+- The shared `routeBuild(page)` helper in `tests/boot.mjs` supports `TEST_BUILD` for the repairs,
+  defaults, Lichess, human tournament, post-game and arena browser suites. Run these with Node.
+
 - `node node_modules/tsx/dist/cli.mjs tests/lichess.ts` covers request filters, failed reviews,
   duplicate IDs, player-only M/L tagging and JSON round trips without credentials.
 - `node tests/lichess-browser.mjs` uses Playwright with mocked OAuth and NDJSON plus the real
-  Lite worker. It checks depth-only UCI commands, both analysis paths, repeat pulls, reload,
+  Lite worker. It checks depth-only UCI commands, both analysis paths, failed writes, independent
+  timestamps for rating selections, repeat pulls, reload,
   the chart filter and responsive widths. For a serverless run, build with
   `node node_modules/vite/bin/vite.js build --outDir test-artifacts/lichess-build` and set
   `$env:TEST_BUILD='test-artifacts/lichess-build'` in PowerShell. Leave `TEST_URL` unset.

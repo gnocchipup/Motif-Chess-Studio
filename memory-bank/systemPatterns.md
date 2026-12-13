@@ -6,7 +6,7 @@
 src/
   App.tsx                 # single-page shell: view switching + Play/Library/Builder/Books/Storage screens
   components/             # ChessBoard, GameCharts, ReviewPanel, StudyLab, TournamentView, PuzzleCheck, ui atoms
-  hooks/                  # usePersistentState, useMediaQuery (the phone breakpoint), useRunners (tournament + study runners)
+  hooks/                  # useWorkspace, usePersistentState, useMediaQuery, useRunners (tournament + study)
   lib/                    # all decision logic — no React imports, unit-testable
     bot.ts                # bot decision pipeline (book -> SF ranks -> tactical layer -> band sampling)
     tactical.ts           # dispatcher: option A (selective search) or B (material gate) by tuning
@@ -55,19 +55,30 @@ memory-bank/              # this documentation
 
 ## Key flows
 
-**First run / seeding** (`loadOrSeed`, `src/App.tsx`; `defaultWorkspaceFromJson`, `src/lib/storage.ts`)
+**First run / seeding** (`loadOrSeed`, `src/hooks/useWorkspace.ts`, `defaultWorkspaceFromJson` in `src/lib/storage.ts`)
 1. `loadWorkspace()` reads IndexedDB. If `meta.initialized` exists, the saved library is returned and **nothing is
    seeded** — an existing library is never replaced by a later release.
 2. Otherwise the shipped seed is fetched once: `${import.meta.env.BASE_URL}defaults/workspace.json`
    (`cache: 'force-cache'`) → `defaultWorkspaceFromJson` → `importWorkspace`, i.e. the same validation a user
    backup takes (`normalizeBot` tuning migration, `normalizeV2Model`, `inspectBook`), plus a guard that refuses a
    seed whose bot points at a book the file does not ship. The file's `user` is ignored.
-3. `replaceWorkspace(bots, books)` writes both stores **and** `initialized` in one transaction, then
-   `saveUser(DEFAULT_USER)`. The boot effect applies that user and sets `html[data-ready="true"]` — the only boot
-   signal the browser suites use.
-4. Any fetch/parse failure falls back to `STARTER_PGN` → `createBook` → `starterBots` (the classic trio), so a
-   first run is never empty; that path and `tests/fixtures/classic-backup.json` are the only remaining users of
-   `starterBots()`.
+3. A seed fetch or parse failure uses the classic trio from `STARTER_PGN`. Both paths call
+   `replaceWorkspace(bots, books, DEFAULT_USER)` once. The library, user and initialized flag share
+   one IndexedDB transaction. On restore, a missing user in a legacy backup preserves the local profile.
+4. A storage failure displays temporary starter data. Only a successful boot loads the linked file
+   handle. Both screens set `html[data-ready="true"]`, so that signal alone does not prove persistence.
+
+**Profile writes and backups.** `updateProfile` reads the current record inside a write transaction.
+Username edits replace only the name. `saveHistory` adds games by account and ID and merges timestamps
+monotonically. `recordHumanGame` reads and writes the opponent and player together. Publish changes
+to React after commit. A BroadcastChannel tells other tabs to reload the profile. The 900 ms linked
+autosave serializes writes with Web Locks when available and reads a fresh database snapshot.
+
+**Review, tournaments and clocks.** An interrupted review rejects the worker's pending job and
+invalidates its generation. A late UCI reply cannot complete the replacement worker's job.
+Human results require a matching event ID, round, White ID and Black ID before scoring or updating
+ratings. `timeoutResult` in `src/lib/timeout.ts` handles both the live clock and arena. It considers
+both sides' pieces and bishop square colours because the flagging side can block its own king's escape.
 
 **Browser suites** (`tests/boot.mjs`). `boot(page)` waits for `html[data-ready="true"]`; `seedClassic(page)` loads
 `tests/fixtures/classic-backup.json` through **Data & storage → Load backup JSON** for the suites that assert v1
@@ -109,13 +120,16 @@ The optional OAuth flow uses PKCE S256 and verifies state. Session storage holds
 then the connection. The callback promise is shared across StrictMode mounts. Never put credentials
 in the workspace. Disconnect clears the session and requests token revocation, keeping local history.
 
-Pull makes three sequential authenticated NDJSON requests with `max=100` each. Each pull fetches
-the latest window again. Deduplication uses saved IDs per account before any engine work, so changing
-filters or adding annotations never regrades a saved game. There is no historical backfill.
+Pull makes three sequential authenticated NDJSON requests with `max=100` each. Optional `History.since`
+stores a creation timestamp per speed and selection (rated, casual or both) for each account.
+Only advance after the entire newest-first batch succeeds. The next request includes the boundary
+timestamp and checks saved game IDs before running Stockfish. Older backups without timestamps get
+one regular pull per selection. No historical backfill or regrading of saved IDs.
 For annotated games, select only the player's `judgment.name === 'Blunder'` plies and use local
 before/after lines with `materialCheckLine` and `blunderNote`. Otherwise replay SAN through chess.js
 and use `PostGameAnalyzer.analyzeGame` and its side summary. Both paths use the selected engine
-with `maxPlyMs: null` for depth-only searches. The ordinary review keeps its existing time budget.
+with `maxPlyMs: null` for depth-only searches. During harvest a failed or empty continuation on a live
+position fails the review. The ordinary review retains its time budget and best-effort continuation.
 
 `UserProfile.lichessStats` holds per-account game IDs, dates, speed, rated and analysis flags, and
 blunder, M, L and untagged counts. `normalizeUser` calls `normalizeStats` to whitelist fields on

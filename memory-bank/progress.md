@@ -2,6 +2,10 @@
 
 ## Working (verified)
 
+- **Audit repairs (2026-12-13)** cover backup protection, atomic restore, profile updates across
+  tabs, analysis cancellation, incremental harvest, tournament pairing identity, clock validation,
+  timeout material checks and the workspace hook. See `activeContext.md` for the commit map.
+
 - **Lichess Stats (2026-12-13)** supports optional OAuth, rated/casual selection, three time
   controls, local depth-20 review of unannotated games, daily M/L charts and per-account history
   in the existing workspace backup. Repeat pulls skip saved IDs. See activeContext for test limits.
@@ -134,6 +138,8 @@
 | Check | Result |
 | --- | --- |
 | `tsc --noEmit` | clean |
+| Audit unit checks (2026-12-13) | Passed defaults, lichess, matchmaking-analysis, quality, timeout and smoke |
+| Audit Playwright checks (2026-12-13) | Passed defaults, repairs, lichess-browser, tournament-human, postgame-browser and arena against the production build |
 | `vite build` | pass — 2026-12-13 production build in `test-artifacts/lichess-build` |
 | Lichess Stats | 2026-12-13 passed `lichess.ts`, `lichess-browser.mjs` (mock API, real Lite), `matchmaking-analysis.ts` and `quality.ts` |
 | Playwright `tests/mobile-review.mjs` (390×844, touch) | pass — the finished game on a phone is the review shell: no page header, one scoresheet strip, `.mobile-review-bar` with four arrows at the board's lower right, the report panel and the charts; the page cannot scroll (`844/844`); `boardMustNotMove` around step back / first / forward / latest, a scoresheet chip, a chart bar and a panel scroll (board box identical, `scrollY` 0); the panel is the scroller (`overflow-y: auto`, `scrollHeight 534 > clientHeight 207`, ≥150 px); two `.remaining-line` polylines with ≥3 points, White's all above the axis and Black's all below, both at full clock, readout ending `left` |
@@ -194,6 +200,11 @@ Default tactical depth was raised 3 → 7 after this table was first written; al
 the production build were re-run afterwards and still pass.
 
 ## Known issues / rough edges
+
+- OAuth and game exports were mocked in browser tests. The real Lite worker ran. A live Lichess
+  account and Stockfish Full have not been exercised in this workflow.
+- Timeout adjudication detects material limitations. It cannot prove every position with locked pieces is dead.
+- Profile transactions merge concurrent changes. Editing the same bot in two tabs still has no conflict editor.
 
 - **The phone review's report pane is short.** It is ~207 px on a 390×844 phone, 193 px at 360×800 and 141 px
   at 360×640 (where the board itself shrinks to 210 px). Lichess buys the pane more room with a collapse

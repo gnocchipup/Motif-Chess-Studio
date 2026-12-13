@@ -40,6 +40,10 @@ named, checkable chess motifs, with human pacing and human weaknesses.
 
 ## UX invariants worth protecting
 
+- Warn before leaving the tab for Lichess sign-in. Cancelling leaves the current game intact.
+- A failed workspace load must leave linked backups untouched. Chart totals reflect committed games.
+- When a tournament game is already open, returning to that pairing resumes the same board.
+
 - A bot label is always `mbot_<name>`; the human username can never start with `mbot_`.
 - Ratings are zero-sum Elo (K 40 for the first 20 games, then 20). Study, puzzle and arena-practice
   games never change the *player's* rating.
