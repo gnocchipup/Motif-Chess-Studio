@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { boot } from './boot.mjs';
+import { boot, routeBuild } from './boot.mjs';
 
 const browser = await chromium.launch();
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -9,12 +9,7 @@ async function openPage(context) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.on('pageerror', e => errors.push(e.message));
-  if (process.env.TEST_BUILD) {
-    await page.route(url + '/**', route => {
-      const path = new URL(route.request().url()).pathname;
-      return route.fulfill({ path: process.env.TEST_BUILD + (path === '/' ? '/index.html' : path) });
-    });
-  }
+  await routeBuild(page);
   await page.goto(url);
   await boot(page);
   return page;

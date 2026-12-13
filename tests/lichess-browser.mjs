@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { boot } from './boot.mjs';
+import { boot, routeBuild } from './boot.mjs';
 import { createHash } from 'node:crypto';
 
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
-  if (process.env.TEST_BUILD) {
-    await page.route('http://127.0.0.1:5173/**', route => {
-      const path = new URL(route.request().url()).pathname;
-      return route.fulfill({ path: process.env.TEST_BUILD + (path === '/' ? '/index.html' : path) });
-    });
-  }
+  await routeBuild(page);
   page.setDefaultTimeout(180000);
   await page.addInitScript(() => {
     window.searches = [];

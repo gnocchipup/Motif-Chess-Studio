@@ -1,11 +1,12 @@
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
-import { seedClassic } from './boot.mjs';
+import { seedClassic, routeBuild } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 const page = await context.newPage();
+await routeBuild(page);
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('dialog', (d) => d.accept());

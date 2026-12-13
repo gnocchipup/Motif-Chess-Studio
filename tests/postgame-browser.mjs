@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { seedClassic } from './boot.mjs';
+import { seedClassic, routeBuild } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -11,6 +11,7 @@ const context = await browser.newContext({
   permissions: ['clipboard-read', 'clipboard-write'],
 });
 const page = await context.newPage();
+await routeBuild(page);
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('dialog', (d) => d.accept());

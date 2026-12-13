@@ -34,15 +34,16 @@ import { runCalibration } from './lib/calibrate';
 import { pickRandomMatch, pushRecentOpponent } from './lib/matchmaking';
 import { getPositionFeatures, MOTIFS, profilePositions } from './lib/motifs';
 import { bookMove, createBook, inspectBook } from './lib/polyglot';
-import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
-import { type BackupHandle, clearBackupHandle, defaultWorkspaceFromJson, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, recordHumanGame, updateProfile, watchProfile, saveHistory, starterBots } from './lib/storage';
+import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
+import { removeBook, removeBot, saveBook, saveBot, recordHumanGame } from './lib/storage';
+import { useWorkspace } from './hooks/useWorkspace';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
 import { timeoutResult } from './lib/timeout';
-import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
+import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type View } from './lib/types';
 import { findPremoveMove, type Premove } from './lib/premove';
 import { playMoveSound, unlockMoveSound } from './lib/sound';
 import type { PendingHumanGame } from './hooks/useRunners';
-import { botUsername, validUsername } from './lib/identity';
+import { botUsername } from './lib/identity';
 import { applyBotImport, botPack, planBotImport, readBotPackFile, type BotImportBook, type BotImportItem } from './lib/botPack';
 import { buildSfFitSamples, fitSfSliders } from './lib/sfFit';
 import { QUALITY_BAND_LABEL, QUALITY_BANDS, summarizeQuality } from './lib/playerQuality';
@@ -53,7 +54,6 @@ import { materialRootWidth, materialWidthAtPly } from './lib/materialGate';
 
 type GameState = 'setup' | 'playing' | 'paused' | 'finished';
 
-type AutosaveState = { status: 'off' | 'on' | 'needs-permission' | 'error'; name: string; savedAt: string };
 
 const THEME_LABEL: Record<string, string> = {
   mateIn1: 'Mate in 1', mateIn2: 'Mate in 2', fork: 'Forks', pin: 'Pins', skewer: 'Skewers',
@@ -111,32 +111,6 @@ const TIME_PRESETS: { label: string; control: TimeControl }[] = [
 function isSamePreset(a: TimeControl, b: TimeControl): boolean {
   if (a.primary.minutes !== b.primary.minutes || a.primary.increment !== b.primary.increment || a.primary.moves !== b.primary.moves) return false;
   return a.primary.moves === 'G' || (a.secondary.minutes === b.secondary.minutes && a.secondary.increment === b.secondary.increment);
-}
-
-/** The shipped library: 16 fitted v2 personalities and their Polyglot books (`public/defaults/workspace.json`). */
-const DEFAULT_WORKSPACE_URL = `${import.meta.env.BASE_URL}defaults/workspace.json`;
-
-let startup: Promise<{ bots: BotProfile[]; books: BookRecord[]; user: UserProfile | null }> | null = null;
-function loadOrSeed() {
-  if (!startup) startup = (async () => {
-    const saved = await loadWorkspace();
-    // `initialized` is the only gate: an existing library is never replaced by a later release.
-    if (saved.initialized) return saved;
-    let library: { bots: BotProfile[]; books: BookRecord[] };
-    try {
-      const response = await fetch(DEFAULT_WORKSPACE_URL, { cache: 'force-cache' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      library = defaultWorkspaceFromJson(await response.text());
-    } catch {
-      const { games } = await parsePgnCollection(STARTER_PGN);
-      const book = createBook(games, 'The Classic Collection', 18);
-      library = { bots: starterBots(book.id), books: [book] };
-    }
-    // A failed write must reach the recovery screen, never trigger a second seed.
-    await replaceWorkspace(library.bots, library.books, DEFAULT_USER);
-    return { ...library, user: DEFAULT_USER };
-  })().catch((error) => { startup = null; throw error; });
-  return startup;
 }
 
 function blankBot(): BotProfile {
@@ -233,8 +207,19 @@ export default function App() {
   const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
   /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
   const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
-  const [bots, setBots] = useState<BotProfile[]>([]);
-  const [books, setBooks] = useState<BookRecord[]>([]);
+  const {
+    bots, books, user, botsRef, booksRef, userRef, setBots, setBooks, publishProfile,
+    loading, usernameDraft, setUsernameDraft, saveUsername, saveStats,
+    autosave, linkedBackup, linkBackupFile, unlinkBackup, allowAutosave,
+    downloadBackup, backupToFolder, loadBackup,
+  } = useWorkspace({
+    showNotice,
+    onLibrary(first) {
+      setSelectedBotId(first?.id ?? '');
+      setDraft(first ? structuredClone(first) : blankBot());
+    },
+    onRestore: resetAfterRestore,
+  });
   const [selectedBotId, setSelectedBotId] = useState('');
   const [draft, setDraft] = useState<BotProfile | null>(null);
   /** 'create' opens a blank personality; 'edit' loads a saved one and updates it on save. */
@@ -246,7 +231,6 @@ export default function App() {
   const [botImport, setBotImport] = useState<{ plan: BotImportItem[]; fileName: string; warnings: string[] } | null>(null);
   /** The decoded books of the file being loaded — held here until the dialog is answered. */
   const pendingBooksRef = useRef<BotImportBook[]>([]);
-  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [engineStatus, setEngineStatus] = useState<BrowserEngine['status']>('idle');
   const [engineBuild, setEngineBuild] = usePersistentState<EngineBuild>('engine.build', 'lite');
@@ -311,7 +295,6 @@ export default function App() {
   const gameRef = useRef(new Chess());
   const clocksRef = useRef<Clocks>(initialClocks(DEFAULT_TIME_CONTROL));
   const recordsRef = useRef<MoveRecord[]>([]);
-  const booksRef = useRef<BookRecord[]>([]);
   const activeControlRef = useRef<TimeControl>(DEFAULT_TIME_CONTROL);
   const stateRef = useRef<GameState>('setup');
   const lastTickRef = useRef(Date.now());
@@ -322,16 +305,11 @@ export default function App() {
   const commitRef = useRef<(from: Square, to: Square, promotion: PieceSymbol | undefined, source: MoveRecord['source'], tacticalNote?: string, searchMs?: number, engineBuild?: 'lite' | 'full') => boolean>(() => false);
   const syncRef = useRef<() => boolean>(() => false);
   const flagRef = useRef<(side: Color) => void>(() => {});
-  const botsRef = useRef<BotProfile[]>([]);
   const lineRef = useRef<{ moves: PgnMove[] } | null>(null);
   const moveListRef = useRef<HTMLDivElement | null>(null);
   const mobileMoveStripRef = useRef<HTMLDivElement | null>(null);
   const [lineNote, setLineNote] = useState('');
   const [startFen, setStartFen] = useState<string | undefined>(undefined);
-  const [user, setUser] = useState<UserProfile>(DEFAULT_USER);
-  const [usernameDraft, setUsernameDraft] = useState(DEFAULT_USER.username);
-  const [linkedBackup, setLinkedBackup] = useState<BackupHandle | null>(null);
-  const [autosave, setAutosave] = useState<AutosaveState>({ status: 'off', name: '', savedAt: '' });
   const [puzzleBusy, setPuzzleBusy] = useState(false);
   const [puzzleProgress, setPuzzleProgress] = useState(0);
   const puzzleCancelRef = useRef(false);
@@ -347,7 +325,6 @@ export default function App() {
   const startFenRef = useRef<string | undefined>(undefined);
   const sessionKeyRef = useRef<string | null>(null);
   const tournamentRef = useRef<PendingHumanGame | null>(null);
-  const userRef = useRef<UserProfile>(DEFAULT_USER);
   const humanColorRef = useRef<Color>('w');
   const matchBotIdRef = useRef<string | null>(null);
   const gameKindRef = useRef<'full' | 'exercise' | 'tournament'>('full');
@@ -372,9 +349,6 @@ export default function App() {
   const [gameAnalysis, setGameAnalysis] = useState<GameAnalysisReport | null>(null);
   const [pgnCopied, setPgnCopied] = useState(false);
   const analyzerRef = useRef<PostGameAnalyzer | null>(null);
-  booksRef.current = books;
-  botsRef.current = bots;
-  userRef.current = user;
   recentOpponentsRef.current = recentOpponents;
   studyRecentRef.current = studyRecent;
   moveSoundRef.current = moveSound;
@@ -458,8 +432,7 @@ export default function App() {
   async function recordResult(botId: string, score: number, announce = false) {
     try {
       const rated = await recordHumanGame(botId, score);
-      userRef.current = rated.user;
-      setUser(rated.user);
+      publishProfile(rated.user);
       botsRef.current = botsRef.current.map(item => item.id === botId ? rated.bot : item);
       setBots(botsRef.current);
       setMatchBot(current => current?.id === botId ? rated.bot : current);
@@ -524,32 +497,6 @@ export default function App() {
   }, [notice]);
 
   useEffect(() => {
-    let active = true;
-    // `html[data-ready]` is the boot signal the browser suites wait on. It is deliberately name-agnostic: the
-    // first-run library is data (`public/defaults/workspace.json`), not a fixed set of starter personalities.
-    const ready = () => { document.documentElement.dataset.ready = 'true'; };
-    loadOrSeed().then((workspace) => {
-      if (!active) return;
-      setBots(workspace.bots); setBooks(workspace.books);
-      if (workspace.user) { userRef.current = workspace.user; setUser(workspace.user); setUsernameDraft(workspace.user.username); }
-      setSelectedBotId(workspace.bots[0]?.id || '');
-      setDraft(workspace.bots[0] ? structuredClone(workspace.bots[0]) : blankBot());
-      setLoading(false);
-      ready();
-    }).catch(async () => {
-      if (!active) return;
-      const { games } = await parsePgnCollection(STARTER_PGN);
-      const book = createBook(games, 'The Classic Collection', 18);
-      const defaults = starterBots(book.id);
-      setBooks([book]); setBots(defaults); setSelectedBotId(defaults[0].id); setDraft(structuredClone(defaults[0]));
-      setLoading(false);
-      ready();
-      showNotice('Could not load the workspace. Linked autosave is suspended. Restore a backup or reload before editing.', true);
-    });
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
     analyzerRef.current?.dispose();
     analyzerRef.current = null;
     const engine = new BrowserEngine(setEngineStatus);
@@ -588,27 +535,6 @@ export default function App() {
   }, [view, gameState, premove, gamePly, viewPly, humanColor]);
 
   function setState(next: GameState) { stateRef.current = next; setGameState(next); }
-
-  useEffect(() => {
-    let active = true;
-    // Never attach a writable backup to the temporary library shown after a failed boot.
-    loadOrSeed().then(() => loadBackupHandle()).then(async (saved) => {
-      if (!active || !saved) return;
-      const handle = saved as BackupHandle;
-      const granted = (await handle.queryPermission?.({ mode: 'readwrite' })) === 'granted';
-      if (active) {
-        setLinkedBackup(handle);
-        setAutosave({ status: granted ? 'on' : 'needs-permission', name: handle.name, savedAt: '' });
-      }
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    if (loading || !linkedBackup || autosave.status === 'needs-permission') return;
-    const timer = window.setTimeout(() => { void autosaveNow(linkedBackup); }, 900);
-    return () => window.clearTimeout(timer);
-  }, [bots, books, user, linkedBackup, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Elo for full games against a bot. PGN/FEN practice and Stockfish study games are never rated. */
   function rateCompletedGame(result: string) {
@@ -1354,98 +1280,6 @@ export default function App() {
     } finally { setPuzzleBusy(false); }
   }
 
-  function applyUserFromWorkspace(incoming: UserProfile | null) {
-    if (!incoming) return;
-    userRef.current = incoming;
-    setUser(incoming);
-    setUsernameDraft(incoming.username);
-  }
-
-  useEffect(() => watchProfile(() => {
-    loadUser().then(next => {
-      const previous = userRef.current.username;
-      userRef.current = next;
-      setUser(next);
-      setUsernameDraft(value => value === previous ? next.username : value);
-    }).catch(() => showNotice('Could not refresh the player profile.', true));
-  }), []);
-
-  async function saveUsername() {
-    const problem = validUsername(usernameDraft);
-    if (problem) return showNotice(problem, true);
-    try {
-      const next = await updateProfile(current => ({ ...current, username: usernameDraft.trim() }));
-      applyUserFromWorkspace(next);
-      showNotice(`Username set to ${next.username}.`);
-    } catch { showNotice('Could not save the username.', true); }
-  }
-
-  async function autosaveNow(handle: BackupHandle) {
-    try {
-      const write = async () => {
-        const snapshot = await loadWorkspace();
-        if (!snapshot.initialized) throw new Error('Workspace unavailable.');
-        return writeBackupHandle(handle, exportWorkspace(snapshot.bots, snapshot.books, snapshot.user));
-      };
-      const wrote = navigator.locks ? await navigator.locks.request('motif-autosave', write) : await write();
-      setAutosave({ status: wrote ? 'on' : 'needs-permission', name: handle.name, savedAt: wrote ? new Date().toISOString() : '' });
-    } catch {
-      setAutosave((current) => ({ ...current, status: 'error' }));
-    }
-  }
-
-  async function allowAutosave() {
-    if (!linkedBackup) return;
-    if ((await linkedBackup.requestPermission?.({ mode: 'readwrite' })) !== 'granted') return showNotice('Autosave still needs permission to write the file.', true);
-    setAutosave({ status: 'on', name: linkedBackup.name, savedAt: '' });
-    await autosaveNow(linkedBackup);
-  }
-
-  async function linkBackupFile(kind: 'new' | 'existing') {
-    const picker = window as unknown as {
-      showSaveFilePicker?: (options: unknown) => Promise<BackupHandle>;
-      showOpenFilePicker?: (options: unknown) => Promise<BackupHandle[]>;
-    };
-    const types = [{ description: 'Motif Studio backup', accept: { 'application/json': ['.json'] } }];
-    try {
-      let handle: BackupHandle;
-      if (kind === 'new') {
-        if (!picker.showSaveFilePicker) return showNotice('Autosave needs Chrome or Edge on a secure page. Use Download backup instead.', true);
-        handle = await picker.showSaveFilePicker({ suggestedName: 'motif-studio-backup.json', types });
-        if ((await handle.requestPermission?.({ mode: 'readwrite' })) !== 'granted') return showNotice('Permission to write that file was not granted.', true);
-        if (!(await writeBackupHandle(handle, exportWorkspace(botsRef.current, booksRef.current, userRef.current)))) return showNotice('The file could not be written.', true);
-      } else {
-        if (!picker.showOpenFilePicker) return showNotice('Autosave needs Chrome or Edge on a secure page.', true);
-        [handle] = await picker.showOpenFilePicker({ types, multiple: false });
-        if ((await handle.requestPermission?.({ mode: 'readwrite' })) !== 'granted') return showNotice('Permission to write that file was not granted.', true);
-        const file = await handle.getFile!();
-        const workspace = importWorkspace(await file.text());
-        if (!window.confirm(`Replace the library with ${workspace.bots.length} bots and ${workspace.books.length} books from ${file.name}, and autosave to it from now on?`)) return;
-        await replaceWorkspace(workspace.bots, workspace.books, workspace.user);
-        applyUserFromWorkspace(workspace.user);
-        botsRef.current = workspace.bots;
-        booksRef.current = workspace.books;
-        setBots(workspace.bots);
-        setBooks(workspace.books);
-        setSelectedBotId(workspace.bots[0]?.id || '');
-        setDraft(workspace.bots[0] ? structuredClone(workspace.bots[0]) : blankBot());
-      }
-      await saveBackupHandle(handle);
-      setLinkedBackup(handle);
-      setAutosave({ status: 'on', name: handle.name, savedAt: new Date().toISOString() });
-      showNotice(`Autosave is on: every bot and rating change is written to ${handle.name}.`);
-    } catch (error) {
-      if ((error as Error).name !== 'AbortError') showNotice(error instanceof Error ? error.message : 'Could not link the backup file.', true);
-    }
-  }
-
-  async function unlinkBackup() {
-    await clearBackupHandle();
-    setLinkedBackup(null);
-    setAutosave({ status: 'off', name: '', savedAt: '' });
-    showNotice('Autosave is off. The browser library is still saved.');
-  }
-
   async function importBinFiles(files: FileList | null, attach: boolean) {
     if (!files?.length) return;
     try {
@@ -1524,45 +1358,18 @@ export default function App() {
     } catch { showNotice('Could not delete the book.', true); }
   }
 
-  function downloadBackup() {
-    downloadFile(exportWorkspace(bots, books, user), `motif-studio-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
-    showNotice('Workspace backup downloaded. It includes bots and complete .bin books.');
-  }
-
-  async function backupToFolder() {
-    const picker = (window as PickerWindow).showDirectoryPicker;
-    if (!picker) return showNotice('Folder access requires Chrome or Edge on HTTPS. Download the JSON backup instead.', true);
-    try {
-      const folder = await picker();
-      const handle = await folder.getFileHandle('motif-studio-backup.json', { create: true });
-      const writable = await handle.createWritable();
-      await writable.write(exportWorkspace(bots, books, user)); await writable.close();
-      showNotice(`Backup saved in ${folder.name}/motif-studio-backup.json.`);
-    } catch (error) { if ((error as Error).name !== 'AbortError') showNotice('Could not write to that folder.', true); }
-  }
-
-  async function loadBackup(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]; event.target.value = '';
-    if (!file) return;
-    try {
-      const workspace = importWorkspace(await file.text());
-      if (!window.confirm(`Replace the local library with ${workspace.bots.length} bots and ${workspace.books.length} books from this backup?`)) return;
-      await replaceWorkspace(workspace.bots, workspace.books, workspace.user);
-      applyUserFromWorkspace(workspace.user);
-      analyzerRef.current?.stop();
-      setGameAnalysis(null);
-      setStudySession(null);
-      setSetupCollapsed(false);
-      gameTokenRef.current += 1; engineRef.current?.cancel(); setState('setup');
-      gameRef.current = new Chess();
-      recordsRef.current = []; setMoveRecords([]); setGamePly(0); setViewPly(null);
-      clocksRef.current = initialClocks(timeControl); setDisplayClocks(clocksRef.current);
-      setMatchBot(null); setThinking(''); setResultText('Set the clock and start a game.');
-      setBots(workspace.bots); setBooks(workspace.books);
-      setSelectedBotId(workspace.bots[0]?.id || '');
-      setDraft(workspace.bots[0] ? structuredClone(workspace.bots[0]) : blankBot());
-      showNotice('Workspace restored from backup.');
-    } catch (error) { showNotice(error instanceof Error ? error.message : 'Could not load backup.', true); }
+  function resetAfterRestore() {
+    analyzerRef.current?.stop();
+    setGameAnalysis(null);
+    setStudySession(null);
+    setSetupCollapsed(false);
+    gameTokenRef.current += 1; engineRef.current?.cancel(); setState('setup');
+    gameRef.current = new Chess();
+    recordsRef.current = []; setMoveRecords([]); setGamePly(0); setViewPly(null);
+    clocksRef.current = initialClocks(timeControl); setDisplayClocks(clocksRef.current);
+    setMatchBot(null); setThinking(''); setResultText('Set the clock and start a game.');
+    tournamentRef.current = null;
+    clearPremove();
   }
 
   const playedPly = moveRecords.length;
@@ -2293,11 +2100,7 @@ export default function App() {
             )}
 
             {view === 'lichess' && (
-              <LichessStats key="lichess" busyElsewhere={engineBusy || bookBusy} histories={user.lichessStats ?? []} save={async history => {
-                const next = await saveHistory(history);
-                userRef.current = next;
-                setUser(next);
-              }} />
+              <LichessStats key="lichess" busyElsewhere={engineBusy || bookBusy} histories={user.lichessStats ?? []} save={saveStats} />
             )}
 
             {view === 'storage' && (

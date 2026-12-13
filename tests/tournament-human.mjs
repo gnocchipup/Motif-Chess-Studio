@@ -1,19 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { seedClassic } from './boot.mjs';
+import { seedClassic, routeBuild } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 const page = await context.newPage();
-if (process.env.TEST_BUILD) {
-  await page.route(url + '/**', route => {
-    const path = new URL(route.request().url()).pathname;
-    return route.fulfill({ path: process.env.TEST_BUILD + (path === '/' ? '/index.html' : path) });
-  });
-}
+await routeBuild(page);
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.on('dialog', (dialog) => dialog.accept());

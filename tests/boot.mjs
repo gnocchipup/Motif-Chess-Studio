@@ -1,3 +1,13 @@
+/** Serve a built copy directly in Playwright when no local HTTP server is available. */
+export async function routeBuild(page) {
+  if (!process.env.TEST_BUILD) return;
+  const origin = new URL(process.env.TEST_URL || 'http://127.0.0.1:5173').origin;
+  await page.route(origin + '/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ path: process.env.TEST_BUILD + (path === '/' ? '/index.html' : path) });
+  });
+}
+
 /**
  * Boot helpers shared by the browser suites.
  *
