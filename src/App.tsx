@@ -37,6 +37,7 @@ import { bookMove, createBook, inspectBook } from './lib/polyglot';
 import { clockTag, downloadFile, fetchChessComGames, fetchLichessGames, formatClock, parsePgnCollection, samplePlayerPositions, sampleSelectorLabel, STARTER_PGN, timeControlTag, type SampleMode, type SampleSelector } from './lib/pgn';
 import { type BackupHandle, clearBackupHandle, defaultWorkspaceFromJson, exportWorkspace, writeBackupHandle, importWorkspace, loadBackupHandle, loadUser, loadWorkspace, removeBook, removeBot, replaceWorkspace, saveBackupHandle, saveBook, saveBot, recordHumanGame, updateProfile, watchProfile, saveHistory, starterBots } from './lib/storage';
 import { finishMove, initialClocks, movesUntilControl, thinkTimeMs, validateTimeControl, type Clocks } from './lib/timing';
+import { timeoutResult } from './lib/timeout';
 import { DEFAULT_TIME_CONTROL, DEFAULT_TUNING, DEFAULT_USER, MAX_MATERIAL_PLY, MAX_TACTICAL_DEPTH, type BookRecord, type BotProfile, type MoveRecord, type ParsedGame, type PgnMove, type TimeControl, type StudySession, type UserProfile, type View } from './lib/types';
 import { findPremoveMove, type Premove } from './lib/premove';
 import { playMoveSound, unlockMoveSound } from './lib/sound';
@@ -662,7 +663,9 @@ export default function App() {
 
   function flag(side: Color) {
     const loser = side === humanColor ? 'You' : (matchBot?.name || 'The bot');
-    finishGame(side === 'w' ? '0-1' : '1-0', `${loser} ran out of time.`, 'Time forfeit');
+    const { result, termination } = timeoutResult(gameRef.current, side);
+    const reason = result === '1/2-1/2' ? ' Draw by insufficient mating material.' : '';
+    finishGame(result, `${loser} ran out of time.${reason}`, termination);
   }
   flagRef.current = flag;
 

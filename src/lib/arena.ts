@@ -9,6 +9,7 @@ import { finishMove, initialClocks, movesUntilControl, thinkTimeMs } from './tim
 import { DEFAULT_TUNING, type BookRecord, type BotProfile, type GameMove, type PlayedGame, type TimeControl } from './types';
 import { botUsername } from './identity';
 import { computeMatchmakingWeights } from './matchmaking';
+import { timeoutResult } from './timeout';
 
 /* ------------------------------------------------------------------ Elo */
 
@@ -313,8 +314,7 @@ export async function playGame(o: PlayOptions): Promise<PlayedGame | null> {
     if (o.isStopped()) return null;
 
     if (used >= clocks[side]) {
-      result = side === 'w' ? '0-1' : '1-0';
-      termination = 'Time forfeit';
+      ({ result, termination } = timeoutResult(board, side));
       break;
     }
     board.move({ from: chosen.from, to: chosen.to, ...(chosen.promotion ? { promotion: chosen.promotion } : {}) });
