@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
-import { seedClassic, routeBuild } from './boot.mjs';
+import { seedClassic, routeBuild, navigate } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch();
@@ -10,7 +10,7 @@ await routeBuild(page);
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('dialog', (d) => d.accept());
-const nav = (name) => page.getByRole('button', { name, exact: true }).click();
+const nav = name => navigate(page, name);
 const readDownload = async (action) => { const p = page.waitForEvent('download'); await action(); return readFileSync(await (await p).path(), 'utf8'); };
 
 try {
@@ -117,7 +117,6 @@ try {
   if (!backup.bots.every((b) => typeof b.rating === 'number' && typeof b.games_played === 'number')) throw new Error('Backup missing Elo fields');
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await nav('Tournament');
   await page.screenshot({ path: 'test-artifacts/tournament-mobile.png', fullPage: true });
   console.log('Page errors:', errors);

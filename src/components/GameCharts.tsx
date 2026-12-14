@@ -6,7 +6,8 @@ import type { MoveRecord } from '../lib/types';
 type ChartTab = 'eval' | 'times';
 
 type Props = {
-  fitEvaluation?: boolean;
+  fitChart?: boolean;
+  showEmpty?: boolean;
   moveRecords?: MoveRecord[];
   prefix?: (ply: number) => string;
   analysis: GameAnalysisReport | null;
@@ -32,7 +33,7 @@ function defaultPrefix(ply: number): string {
   return ply % 2 === 1 ? `${num}.` : `${num}...`;
 }
 
-export default function GameCharts({ fitEvaluation, moveRecords = [], prefix: movePrefix = defaultPrefix, analysis, currentPly, onSelectPly }: Props) {
+export default function GameCharts({ fitChart, showEmpty, moveRecords = [], prefix: movePrefix = defaultPrefix, analysis, currentPly, onSelectPly }: Props) {
   const hasEval = Boolean(analysis && analysis.positions.length > 1);
   const [tab, setTab] = useState<ChartTab>(hasEval ? 'eval' : 'times');
   const [hoverPly, setHoverPly] = useState<number | null>(null);
@@ -57,11 +58,11 @@ export default function GameCharts({ fitEvaluation, moveRecords = [], prefix: mo
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const H = fitEvaluation && tab === 'eval' ? viewHeight : 84;
+  const H = fitChart ? viewHeight : 84;
   const MID_Y = H / 2;
 
   const totalPlies = moveRecords.length || analysis?.totalPlies || 0;
-  if (totalPlies === 0) return null;
+  if (!showEmpty && totalPlies === 0) return null;
 
   const inspectPly = hoverPly ?? currentPly;
   const innerW = W - PAD_X * 2;
@@ -171,7 +172,7 @@ export default function GameCharts({ fitEvaluation, moveRecords = [], prefix: mo
           >
             Advantage
           </button>
-          {moveRecords.length > 0 && <button
+          {(showEmpty || moveRecords.length > 0) && <button
             type="button"
             role="tab"
             aria-selected={tab === 'times'}
@@ -181,13 +182,13 @@ export default function GameCharts({ fitEvaluation, moveRecords = [], prefix: mo
             Move Times
           </button>}
         </div>
-        <span className="chart-readout" title={readout}>{readout}</span>
+        <span className="chart-readout" title={readout}>{totalPlies ? readout : ''}</span>
       </div>
 
       {tab === 'eval' ? (
         hasEval ? (
           <svg
-            ref={fitEvaluation ? measureChart : undefined}
+            ref={fitChart ? measureChart : undefined}
             className="chart-svg eval-chart-svg"
             viewBox={`0 0 ${W} ${H}`}
             role="img"
@@ -307,8 +308,11 @@ export default function GameCharts({ fitEvaluation, moveRecords = [], prefix: mo
             <span>Evaluation stays hidden during live play. Run <strong>Analyze Game (SF19 · d20)</strong> once the game finishes.</span>
           </div>
         )
+      ) : !totalPlies ? (
+        <div className="chart-placeholder">Move times will appear after the first move.</div>
       ) : (
         <svg
+          ref={fitChart ? measureChart : undefined}
           className="chart-svg times-chart-svg"
           viewBox={`0 0 ${W} ${H}`}
           role="img"

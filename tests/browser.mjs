@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { seedClassic } from './boot.mjs';
+import { seedClassic, navigate } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const browser = await chromium.launch({ headless: true });
@@ -39,7 +39,7 @@ try {
   await page.getByRole('button', { name: 'Resign' }).click();
   await page.getByText('You resigned.').first().waitFor();
   // The v1 builder left the sidebar; the library's "New bot" opens it in create mode.
-  await page.getByRole('button', { name: 'Bot library', exact: true }).click();
+  await navigate(page, 'Bot library');
   await page.getByRole('button', { name: 'New bot', exact: true }).click();
   await page.waitForTimeout(550);
   await page.screenshot({ path: 'test-artifacts/builder-desktop.png', fullPage: true });
@@ -59,11 +59,11 @@ try {
   await page.getByRole('button', { name: 'Save personality' }).click();
   await page.getByText(/the_archive/i).first().waitFor();
   console.log('Builder profile:', await page.locator('.motif-results .motif-results-header').innerText());
-  await page.getByRole('button', { name: 'Opening books' }).click();
+  await navigate(page, 'Opening books');
   await page.waitForTimeout(550);
   await page.getByText('Archive repertoire', { exact: true }).waitFor();
   await page.screenshot({ path: 'test-artifacts/books-desktop.png', fullPage: true });
-  await page.getByRole('button', { name: 'Data & storage' }).click();
+  await navigate(page, 'Data & storage');
   await page.waitForTimeout(550);
   await page.screenshot({ path: 'test-artifacts/storage-desktop.png', fullPage: true });
   const backupDownloadPromise = page.waitForEvent('download');
@@ -73,8 +73,7 @@ try {
   console.log('Backup:', backup.bots.length, 'bots /', backup.books.length, 'books');
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  await page.locator('.nav-item').first().click();
+  await navigate(page, 'Play a game');
   await page.waitForTimeout(550);
   await page.screenshot({ path: 'test-artifacts/play-mobile.png', fullPage: true });
   await page.reload({ waitUntil: 'domcontentloaded' });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { Chess } from 'chess.js';
-import { boot, routeBuild } from './boot.mjs';
+import { boot, routeBuild, navigate } from './boot.mjs';
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1366, height: 868 } });
@@ -13,7 +13,7 @@ try {
   await routeBuild(page);
   await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
   await boot(page);
-  await click('Position Motif DB');
+  await navigate(page, 'Position Motif DB');
   const pgn = '[Event "Missed mate"]\n\n1. f3 e5 2. g4 { [%eval #-1] } Nc6 { [%eval -1.5] } *';
   await page.getByLabel('Games to harvest').fill(pgn + '\n\n' + pgn);
   await page.getByRole('combobox', { name: 'Depth' }).selectOption('8');
@@ -30,18 +30,18 @@ try {
   const board = new Chess();
   board.loadPgn('1. f3 e5 2. g4 *');
   assert.equal(await page.getByLabel('FEN', { exact: true }).inputValue(), board.fen());
-  await click('Position Motif DB');
+  await navigate(page, 'Position Motif DB');
   assert.equal(await page.getByRole('combobox', { name: 'To move' }).inputValue(), 'b');
   await page.reload();
   await boot(page);
-  await click('Position Motif DB');
+  await navigate(page, 'Position Motif DB');
   await page.locator('.pd-game').waitFor();
   await click('Manage database');
   const download = page.waitForEvent('download');
   await click('Export SQLite');
   await page.getByLabel('Merge from SQLite').setInputFiles(await (await download).path());
   await page.getByText('1 position in database.').waitFor();
-  await click('Game analysis');
+  await navigate(page, 'Game analysis');
   await click('Use sample game');
   await page.getByRole('combobox', { name: 'Depth' }).selectOption('8');
   await click('Analyze game');
@@ -100,7 +100,7 @@ try {
     await page.getByText('Position removed.').waitFor();
     await page.reload();
     await boot(page);
-    await click('Position Motif DB');
+    await navigate(page, 'Position Motif DB');
     await page.getByText((count - 1) + ' matches', { exact: true }).waitFor({ timeout: 60000 });
     console.log(count, 'positions, snapshot and journal replay verified');
   }

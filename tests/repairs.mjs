@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { boot, routeBuild } from './boot.mjs';
+import { boot, routeBuild, navigate } from './boot.mjs';
 
 const browser = await chromium.launch();
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -20,18 +20,18 @@ try {
   const page = await openPage(context);
   const click = name => page.getByRole('button', {name, exact: true}).click();
   const second = await openPage(context);
-  await second.getByRole('button', { name: 'Data & storage' }).click();
+  await navigate(second, 'Data & storage');
   await second.getByLabel('USERNAME').fill('changedElsewhere');
 
   // A late bestmove from the stopped worker must not resolve the restarted search.
   await click('White');
   await click('Start game');
-  await click('Lichess Stats');
+  await navigate(page, 'Lichess Stats');
   let warning = '';
   page.once('dialog', dialog => { warning = dialog.message(); return dialog.dismiss(); });
   await click('Connect Lichess');
   assert.match(warning, /in progress/);
-  await click('Play a game');
+  await navigate(page, 'Play a game');
   page.on('dialog', d => d.accept());
   await page.getByRole('gridcell', { name: /^e2, white pawn/ }).click();
   await page.getByRole('gridcell', { name: 'e4', exact: true }).click();
@@ -40,7 +40,7 @@ try {
   await second.getByText(/Username set to/).waitFor();
   await second.reload();
   await boot(second);
-  await second.getByRole('button', { name: 'Data & storage' }).click();
+  await navigate(second, 'Data & storage');
   assert.equal(await second.getByLabel('USERNAME').inputValue(), 'changedElsewhere');
   assert.equal(await second.locator('.profile-rating strong').last().textContent(), '1');
   await second.close();
@@ -69,7 +69,7 @@ try {
   await click('Stop');
 
   // Force a synchronous put failure after the existing library has been cleared in the transaction.
-  await click('Data & storage');
+  await navigate(page, 'Data & storage');
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, ...args) {
@@ -86,7 +86,7 @@ try {
   await page.reload();
   await boot(page);
   assert.ok(await page.locator('#opponent-select option').count() > 0);
-  await click('Data & storage');
+  await navigate(page, 'Data & storage');
   assert.equal(await page.getByLabel('USERNAME').inputValue(), 'changedElsewhere');
 
   // A readable handle store must not enable autosave after a library read fails.

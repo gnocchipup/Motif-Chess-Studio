@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { routeBuild } from './boot.mjs';
+import { routeBuild, navigate } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const seed = JSON.parse(readFileSync('public/defaults/workspace.json', 'utf8'));
@@ -15,7 +15,7 @@ await routeBuild(page);
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.on('dialog', (dialog) => dialog.accept());
-const nav = (name) => page.getByRole('button', { name, exact: true }).click();
+const nav = name => navigate(page, name);
 
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });

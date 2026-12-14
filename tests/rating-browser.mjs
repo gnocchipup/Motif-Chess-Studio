@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { seedClassic } from './boot.mjs';
+import { seedClassic, navigate } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch();
@@ -8,7 +8,7 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.on('dialog', (dialog) => dialog.accept());
-const nav = (name) => page.getByRole('button', { name, exact: true }).click();
+const nav = name => navigate(page, name);
 const ratingOf = async (text) => Number((await page.locator('.profile-rating strong').first().innerText()).trim());
 
 try {

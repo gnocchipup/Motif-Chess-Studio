@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { boot } from './boot.mjs';
+import { boot, routeBuild } from './boot.mjs';
 
 /**
  * The phone game screen.
@@ -16,6 +16,7 @@ const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
 const page = await context.newPage();
+await routeBuild(page);
 /** A thrown sound or pointer handler would surface here rather than as a silent missing knock. */
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(error.message));

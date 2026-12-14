@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { seedClassic } from './boot.mjs';
+import { seedClassic, navigate } from './boot.mjs';
 
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch();
@@ -12,7 +12,7 @@ try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await seedClassic(page);
   // The v1 builder left the sidebar; a v1 bot's library card opens it.
-  await page.getByRole('button', { name: 'Bot library', exact: true }).click();
+  await navigate(page, 'Bot library');
   await page.locator('.bot-card', { hasText: /positionalist/i }).click();
   const positionalist = page.getByRole('button', { name: /positionalist/i });
   await positionalist.click();
@@ -39,7 +39,7 @@ try {
   await page.getByText(/saved to your local library/).waitFor();
 
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Bot library', exact: true }).click();
+  await navigate(page, 'Bot library');
   await page.locator('.bot-card', { hasText: /positionalist/i }).click();
   await positionalist.click();
   assert.equal(await tacticalDepth.inputValue(), maxDepth);

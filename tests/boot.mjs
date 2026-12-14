@@ -29,19 +29,34 @@ export async function boot(page) {
 export async function seedClassic(page, file = 'tests/fixtures/classic-backup.json') {
   await boot(page);
   // Load backup JSON confirms with window.confirm; a suite that has no dialog handler would otherwise cancel it.
-  const menu = page.getByRole('button', { name: 'Menu', exact: true });
   const accept = (dialog) => dialog.accept().catch(() => {});
   page.once('dialog', accept);
   try {
-    if (await menu.isVisible()) await menu.click();
-    await page.getByRole('button', { name: 'Data & storage', exact: true }).click();
+    await navigate(page, 'Data & storage');
     await page.locator('input[accept=".json,application/json"]').setInputFiles(file);
     await page.getByText('Workspace restored from backup.').waitFor();
   } finally {
     page.off('dialog', accept);
   }
-  if (await menu.isVisible()) await menu.click();
-  await page.getByRole('button', { name: 'Play a game', exact: true }).click();
+  await navigate(page, 'Play a game');
   // Return only once the restored library is rendered, so a suite can read the opponent list immediately.
   await page.locator('#opponent-select option').first().waitFor({ state: 'attached' });
+}
+
+export async function navigate(page, name) {
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  const button = label => nav.getByRole('button', { name: label, exact: true });
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  const activate = target => touch ? target.tap() : target.click();
+  if (await button('Menu').getAttribute('aria-expanded') === 'false') {
+    if (touch) await button('Menu').tap();
+    else await nav.hover({ position: { x: 130, y: 2 } });
+  }
+  const group = ['Tactics', 'Game analysis', 'Position Motif DB', 'PGN / FEN study'].includes(name) ? 'Train'
+    : ['Tournament', 'Bot library', 'Bot builder v2', 'Opening books'].includes(name) ? 'Bots' : null;
+  if (group) {
+    if (touch) await button(group).tap();
+    else await button(group).hover();
+  }
+  await activate(button(name));
 }

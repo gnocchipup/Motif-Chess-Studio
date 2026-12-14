@@ -3,9 +3,9 @@ import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'che
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  Database, Menu, Puzzle, ScanSearch, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
+  Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen,
   Info, Layers, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
-  NotebookPen, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
+  Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import BuilderV2 from './components/BuilderV2';
 import BotImportDialog from './components/BotImportDialog';
@@ -20,8 +20,8 @@ import AnalysisWorkspace from './components/analysis/AnalysisWorkspace';
 import { useReview } from './components/analysis/useReview';
 import GameCharts from './components/GameCharts';
 import PuzzleCheck from './components/PuzzleCheck';
-import { Header, SectionHeading, StageEditor } from './components/ui';
-import { ChartNoAxesCombined } from 'lucide-react';
+import { TitleSlot, Header, SectionHeading, StageEditor } from './components/ui';
+import Navigation from './components/Navigation';
 import { LichessStats } from './components/LichessStats';
 import { returning } from './lib/lichessAuth';
 import StudyLab, { useStudyPosition, type PracticeOptions } from './components/StudyLab';
@@ -91,26 +91,6 @@ type PickerWindow = Window & { showDirectoryPicker?: () => Promise<FileSystemDir
  * single-column breakpoint in `index.css`, so the JS layout switch and the CSS stack switch at the same width.
  */
 const COMPACT_PLAY_QUERY = '(max-width: 870px)';
-
-const NAV: { group?: string; items: { id: View; label: string; icon: typeof Swords }[] }[] = [
-  { items: [{ id: 'play', label: 'Play a game', icon: Swords }] },
-  { group: 'Train', items: [
-    { id: 'tactics', label: 'Tactics', icon: Puzzle },
-    { id: 'analysis', label: 'Game analysis', icon: ScanSearch },
-    { id: 'positions', label: 'Position Motif DB', icon: Database },
-    { id: 'study', label: 'PGN / FEN study', icon: NotebookPen },
-  ] },
-  { group: 'Bots', items: [
-    { id: 'tournament', label: 'Tournament', icon: Trophy },
-    { id: 'library', label: 'Bot library', icon: Library },
-    { id: 'builder2', label: 'Bot builder v2', icon: SlidersHorizontal },
-    { id: 'books', label: 'Opening books', icon: BookOpen },
-  ] },
-  { items: [
-    { id: 'lichess', label: 'Lichess Stats', icon: ChartNoAxesCombined },
-    { id: 'storage', label: 'Data & storage', icon: HardDrive },
-  ] },
-];
 
 const TIME_PRESETS: { label: string; control: TimeControl }[] = [
   { label: '3+2', control: { primary: { minutes: 3, increment: 2, moves: 'G' }, secondary: { minutes: 3, increment: 2, moves: 'G' } } },
@@ -216,17 +196,7 @@ function PlayerLine({ name, subtitle, clock, active, human, low, rating }: { nam
 }
 
 export default function App() {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const menuContainer = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !menuContainer.current?.contains(event.target)) setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', dismiss);
-    return () => document.removeEventListener('pointerdown', dismiss);
-  }, [menuOpen]);
+  const [titleSlot, setTitleSlot] = useState<HTMLHeadingElement | null>(null);
   const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
   const studyPosition = useStudyPosition();
   const positions = usePositions(view === 'positions');
@@ -381,7 +351,7 @@ export default function App() {
 
   useEffect(() => () => { analyzerRef.current?.dispose(); }, []);
 
-  useEffect(() => { window.scrollTo(0, 0); }, [view]);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [view]);
 
   // The setup panel was scrolled to when Start was pressed; with it gone the page must not stay half-scrolled.
   // A game that ends on a phone becomes the review screen from the top, too.
@@ -1433,58 +1403,110 @@ export default function App() {
 
   const bookName = books.find((book) => book.id === draft?.bookId)?.name;
 
+  const topPlayer = (
+    <PlayerLine
+      name={topIsHuman ? user.username : opponent ? botUsername(opponent) : 'Choose an opponent'}
+      rating={topIsHuman ? user.rating : opponent?.rating}
+      subtitle={topIsHuman ? 'Playing from the other side' : gameState === 'playing' && thinking ? thinking : `Playing ${topColor === 'w' ? 'white' : 'black'}`}
+      clock={viewedClocks[topColor]}
+      active={gameState === 'playing' && !isHistorical && turn === topColor}
+      human={topIsHuman}
+      low={viewedClocks[topColor] < 30000}
+    />
+  );
+  const bottomPlayer = (
+    <PlayerLine
+      name={topIsHuman ? (opponent ? botUsername(opponent) : 'Choose an opponent') : user.username}
+      rating={topIsHuman ? opponent?.rating : user.rating}
+      subtitle={topIsHuman ? `Playing ${orientation === 'w' ? 'white' : 'black'}` : gameState === 'playing' && turn === humanColor && !isHistorical ? 'Your move' : `Playing ${humanColor === 'w' ? 'white' : 'black'}`}
+      clock={viewedClocks[orientation]}
+      active={gameState === 'playing' && !isHistorical && turn === orientation}
+      human={!topIsHuman}
+      low={viewedClocks[orientation] < 30000}
+    />
+  );
+  const charts = (
+    <GameCharts
+      fitChart={!compactPlay}
+      showEmpty={!compactPlay}
+      moveRecords={moveRecords}
+      analysis={gameAnalysis}
+      currentPly={currentPly}
+      onSelectPly={(ply) => setViewPly(ply >= moveRecords.length ? null : ply)}
+    />
+  );
+  const scoresheet = (
+    <>
+      <div className="moves-heading"><div><h2>Moves & clocks</h2></div><span>{playedPly ? `${Math.ceil(playedPly / 2)} moves` : ''}</span></div>
+      <div className="move-list" ref={moveListRef} aria-label="Move history">
+        {!moveRecords.length ? <div className="move-empty"><FileText size={20} strokeWidth={1.2} /><span>Moves and time spent will appear here.</span></div> : (
+          Array.from({ length: Math.ceil(moveRecords.length / 2) }, (_, index) => (
+            <div className="move-pair" key={index}>
+              <span className="move-number">{index + 1}.</span>
+              {[moveRecords[index * 2], moveRecords[index * 2 + 1]].map((record, sideIndex) => {
+                if (!record) return <span key={sideIndex} className="move-placeholder" />;
+                const ply = index * 2 + sideIndex + 1;
+                const mv = gameAnalysis?.moves[ply - 1];
+                const evalNote = mv ? ` / eval ${mv.evalAfterLabel}${mv.bestSan && mv.bestSan !== mv.playedSan ? ` (best ${mv.bestSan})` : ''}` : '';
+                return (
+                  <button
+                    key={sideIndex}
+                    type="button"
+                    className={`move-cell ${currentPly === ply ? 'selected' : ''}`}
+                    onClick={() => setViewPly(ply === moveRecords.length ? null : ply)}
+                    title={`Clock ${formatClock(record.clockMs)} / spent ${(record.usedMs / 1000).toFixed(1)}s${record.searchMs !== undefined ? ` (${(record.searchMs / 1000).toFixed(1)}s search)` : ''} / ${record.source}${record.engineBuild ? ` on ${record.engineBuild}` : ''}${record.tacticalNote ? ` / ${record.tacticalNote}` : ''}${evalNote}`}
+                  >
+                    <span className="move-san-wrap">
+                      <strong>{record.san}</strong>
+                      {mv?.glyph && <em className={`move-glyph ${mv.classification}`}>{mv.glyph}</em>}
+                      <BlunderTags note={mv?.blunder} />
+                    </span>
+                    <small>{mv ? mv.evalAfterLabel : formatClock(record.clockMs)}</small>
+                  </button>
+                );
+              })}
+            </div>
+          ))
+        )}
+      </div>
+      <div className="history-controls">
+        <div className="history-arrows">
+          <button type="button" aria-label="First position" title="First position (Home)" onClick={() => setViewPly(0)} disabled={!playedPly}><ChevronLeft size={15} /><ChevronLeft size={15} /></button>
+          <button type="button" aria-label="Previous position" title="Previous move (←)" onClick={() => setViewPly(Math.max(0, currentPly - 1))} disabled={!playedPly || currentPly === 0}><ChevronLeft size={17} /></button>
+          <button type="button" aria-label="Next position" title="Next move (→)" onClick={() => setViewPly(currentPly + 1 >= playedPly ? null : currentPly + 1)} disabled={!playedPly || currentPly === playedPly}><ChevronRight size={17} /></button>
+          <button type="button" aria-label="Latest position" title="Live position (End)" onClick={() => setViewPly(null)} disabled={!playedPly || !isHistorical}><ChevronRight size={15} /><ChevronRight size={15} /></button>
+        </div>
+        <span className="stage-summary">{activeControl.primary.moves === 'G' ? 'GAME / 1 STAGE' : viewedClocks.stage[turn] === 2 ? 'STAGE 2 / G' : `STAGE 1 · ${Math.max(0, Number(activeControl.primary.moves) - viewedClocks.moves[turn])} TO CTL`}</span>
+        <div className="pgn-actions">
+          <button type="button" className="export-link" aria-label="Copy PGN" onClick={copyPgn}>
+            {pgnCopied ? <Check size={13} /> : <Copy size={13} />} {pgnCopied ? 'Copied' : 'Copy'}
+          </button>
+          <button type="button" className="export-link" onClick={exportPgn}><Download size={14} /> PGN</button>
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <div className={`app-shell ${phoneReview ? 'review-shell' : ''}`}>
-      <aside className="sidebar">
-        <div ref={menuContainer} className="sidebar-top" onKeyDown={(event) => {
-          if (menuOpen && event.key === 'Escape') {
-            setMenuOpen(false);
-            menuButton.current?.focus();
-          }
-        }} onBlur={(event) => {
-          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
-        }}>
-          <button type="button" className="brand" onClick={() => { setMenuOpen(false); setView('play'); }} aria-label="Motif Chess Studio home">
-            <span className="brand-symbol"><img src={`${import.meta.env.BASE_URL}pieces/wN.svg`} alt="" /></span>
-            <span className="brand-wordmark"><strong>Motif</strong><small>Chess Studio</small></span>
-          </button>
-          <button ref={menuButton} type="button" className="menu-toggle" aria-expanded={menuOpen} aria-controls="navigation" onClick={() => setMenuOpen(!menuOpen)}>
-            {menuOpen ? <X size={18} /> : <Menu size={18} />} Menu
-          </button>
-          <nav id="navigation" className={menuOpen ? 'nav-list open' : 'nav-list'} aria-label="Main navigation">
-            {NAV.map(({ group, items }) => (
-              <div key={items[0].id} role="group" aria-label={group} className="nav-group">
-                {group && <div className="sidebar-group-label">{group}</div>}
-                {items.map(({ id, label, icon: Icon }) => (
-                  <button type="button" key={id} className={view === id ? 'nav-item active' : 'nav-item'}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      if (menuOpen) menuButton.current?.focus();
-                      if (id === 'builder2') startNewModelBot();
-                      else setView(id);
-                    }}
-                    aria-current={view === id ? 'page' : undefined}>
-                    <Icon size={18} strokeWidth={1.7} />{label}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </nav>
-        </div>
-        <div className="sidebar-bottom">
-          <div className="status-block">
-            <div className="engine-line">
-              <span className={`engine-dot ${engineStatus}`} />
-              <div>
-                <strong>Stockfish 19 {engineBuild === 'full' ? 'Full' : 'Lite'}</strong>
-                <small>{engineStatus === 'ready' ? 'Engine ready' : engineStatus === 'loading' ? (engineBuild === 'full' ? 'Downloading full engine…' : 'Starting local engine…') : engineStatus === 'error' ? 'Engine unavailable' : (engineBuild === 'full' ? 'CDN engine selected' : 'Local engine')}</small>
-              </div>
-            </div>
+      <header className="studio-header">
+        <button type="button" className="brand" onClick={() => setView('play')} aria-label="Motif Chess Studio home">
+          <span className="brand-symbol"><img src={`${import.meta.env.BASE_URL}pieces/wN.svg`} alt="" /></span>
+          <span className="brand-wordmark"><strong>Motif</strong><small>Chess Studio</small></span>
+        </button>
+        <h1 ref={setTitleSlot} />
+        <Navigation view={view} navigate={id => id === 'builder2' ? startNewModelBot() : setView(id)} />
+        <div className="engine-line">
+          <span className={`engine-dot ${engineStatus}`} />
+          <div>
+            <strong>Stockfish 19 {engineBuild === 'full' ? 'Full' : 'Lite'}</strong>
+            <small>{engineStatus === 'ready' ? 'Engine ready' : engineStatus === 'loading' ? (engineBuild === 'full' ? 'Downloading full engine…' : 'Starting local engine…') : engineStatus === 'error' ? 'Engine unavailable' : (engineBuild === 'full' ? 'CDN engine selected' : 'Local engine')}</small>
           </div>
         </div>
-      </aside>
+      </header>
 
-      <div className={`main-shell view-${view} ${mobileFocus ? 'focus-play-shell' : ''} ${phoneReview ? 'review-play-shell' : ''}`}>
+      <TitleSlot.Provider value={titleSlot}>
+        <div className={`main-shell view-${view} ${mobileFocus ? 'focus-play-shell' : ''} ${phoneReview ? 'review-play-shell' : ''}`}>
         <main className="content">
           <AnimatePresence mode="wait">
             {view === 'tactics' && (
@@ -1520,37 +1542,22 @@ export default function App() {
             )}
             {view === 'play' && (
               <motion.div key="play" className={`view-content play-view ${mobileFocus ? 'focus-play' : ''} ${phoneReview ? 'review-play' : ''}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
-                {!mobileFocus && !phoneReview && <Header title="Play a game" />}
+                <Header title={gameState === 'finished' ? 'Game review' : 'Play a game'} />
                 <div className={`play-grid ${phoneReview ? 'review-grid' : ''}`}>
                   <section className="board-area" aria-label="Live chess game">
-                    <PlayerLine
-                      name={topIsHuman ? user.username : opponent ? botUsername(opponent) : 'Choose an opponent'}
-                      rating={topIsHuman ? user.rating : opponent?.rating}
-                      subtitle={topIsHuman ? 'Playing from the other side' : gameState === 'playing' && thinking ? thinking : `Playing ${topColor === 'w' ? 'white' : 'black'}`}
-                      clock={viewedClocks[topColor]}
-                      active={gameState === 'playing' && !isHistorical && turn === topColor}
-                      human={topIsHuman}
-                      low={viewedClocks[topColor] < 30000}
-                    />
+                    {compactPlay && topPlayer}
                     <motion.div className="board-motion" initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.48, ease: 'easeOut' }}>
                       <ChessBoard position={viewedPosition} humanColor={humanColor} orientation={orientation} canMove={gameState === 'playing' && !isHistorical && turn === humanColor} lastMove={lastMove} premove={premove} allowPremove={gameState === 'playing' && !isHistorical && turn !== humanColor} onPremove={queuePremove} onCancelPremove={clearPremove} onMove={(from, to, promotion) => commitMove(from, to, promotion, 'human')} />
                     </motion.div>
-                    <PlayerLine
-                      name={topIsHuman ? (opponent ? botUsername(opponent) : 'Choose an opponent') : user.username}
-                      rating={topIsHuman ? opponent?.rating : user.rating}
-                      subtitle={topIsHuman ? `Playing ${orientation === 'w' ? 'white' : 'black'}` : gameState === 'playing' && turn === humanColor && !isHistorical ? 'Your move' : `Playing ${humanColor === 'w' ? 'white' : 'black'}`}
-                      clock={viewedClocks[orientation]}
-                      active={gameState === 'playing' && !isHistorical && turn === orientation}
-                      human={!topIsHuman}
-                      low={viewedClocks[orientation] < 30000}
-                    />
-                    {lineNote && <div className="line-banner" role="status"><Info size={14} /> {lineNote}</div>}
+                    {compactPlay && bottomPlayer}
+                    {compactPlay && lineNote && <div className="line-banner" role="status"><Info size={14} /> {lineNote}</div>}
                     <div className="board-footer">
                       <div className="live-state"><span className={`live-dot ${gameState === 'playing' ? 'on' : ''}`} />{isHistorical ? `VIEWING PLY ${currentPly} OF ${playedPly}` : gameState === 'finished' ? resultText : gameState === 'paused' ? 'CLOCKS PAUSED' : gameState === 'setup' ? 'READY TO PLAY' : thinking || (turn === humanColor ? 'YOUR MOVE' : 'OPPONENT TO MOVE')}</div>
-                      {isHistorical && <button type="button" className="return-live" onClick={() => setViewPly(null)}>Return to live <ArrowRight size={14} /></button>}
+                      {isHistorical && <button type="button" className="return-live" onClick={() => setViewPly(null)}>{gameState === 'finished' ? 'Final position' : 'Return to live'} <ArrowRight size={14} /></button>}
                       <button type="button" className="board-tool" onClick={() => setMoveSound((current) => !current)} title={moveSound ? 'Move sound on' : 'Move sound muted'} aria-label={moveSound ? 'Mute move sound' : 'Unmute move sound'} aria-pressed={moveSound}>{moveSound ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
                       <button type="button" className="board-tool" onClick={() => setOrientation((current) => current === 'w' ? 'b' : 'w')} title="Flip board"><RotateCcw size={14} /> Flip board</button>
                     </div>
+                    {!compactPlay && charts}
                     {(mobileFocus || phoneReview) && (
                       <div className="mobile-play-bar">
                         <div className="mobile-move-strip" ref={mobileMoveStripRef} aria-label="Move history">
@@ -1590,7 +1597,7 @@ export default function App() {
                   </section>
 
                   {!mobileFocus && (
-                  <aside className="match-panel">
+                  <aside className="match-panel setup-panel">
                     <div className="match-panel-top">
                       <div className="match-panel-title-wrap">
                         <h2>{setupCollapsed && opponent ? `vs ${botUsername(opponent)}` : 'Game setup'}</h2>
@@ -1664,6 +1671,19 @@ export default function App() {
                       </div>
                     )}
 
+                    {!compactPlay && setupCollapsed && (
+                      <div className="match-details">
+                        <div><Clock3 size={16} />
+                          <strong>{activeControl.primary.moves !== 'G' && activeControl.primary.moves + '/'}{activeControl.primary.minutes}+{activeControl.primary.increment}</strong>
+                          {activeControl.primary.moves !== 'G' && <span>then {activeControl.secondary.minutes}+{activeControl.secondary.increment}</span>}
+                        </div>
+                        <div><span className={humanColor === 'w' ? 'color-piece white-piece' : 'color-piece black-piece'} />
+                          {user.username} · {humanColor === 'w' ? 'White' : 'Black'}
+                        </div>
+                        {gameState === 'finished' && <p>{resultText}</p>}
+                      </div>
+                    )}
+                    {!compactPlay && lineNote && <div className="line-banner" role="status"><Info size={14} /> {lineNote}</div>}
                     {gameActions}
 
                     {gameState === 'finished' && setupCollapsed && (
@@ -1797,64 +1817,19 @@ export default function App() {
                       </div>
                     )}
 
-                    {playedPly > 0 && (setupCollapsed || gameState === 'finished') && (
-                      <GameCharts
-                        moveRecords={moveRecords}
-                        analysis={gameAnalysis}
-                        currentPly={currentPly}
-                        onSelectPly={(ply) => setViewPly(ply >= moveRecords.length ? null : ply)}
-                      />
-                    )}
-
-                    <div className="panel-divider" />
-                    <div className="moves-heading"><div><h2>Moves & clocks</h2></div><span>{playedPly ? `${Math.ceil(playedPly / 2)} moves` : ''}</span></div>
-                    <div className="move-list" ref={moveListRef} aria-label="Move history">
-                      {!moveRecords.length ? <div className="move-empty"><FileText size={20} strokeWidth={1.2} /><span>Moves and time spent will appear here.</span></div> : (
-                        Array.from({ length: Math.ceil(moveRecords.length / 2) }, (_, index) => (
-                          <div className="move-pair" key={index}>
-                            <span className="move-number">{index + 1}.</span>
-                            {[moveRecords[index * 2], moveRecords[index * 2 + 1]].map((record, sideIndex) => {
-                              if (!record) return <span key={sideIndex} className="move-placeholder" />;
-                              const ply = index * 2 + sideIndex + 1;
-                              const mv = gameAnalysis?.moves[ply - 1];
-                              const evalNote = mv ? ` / eval ${mv.evalAfterLabel}${mv.bestSan && mv.bestSan !== mv.playedSan ? ` (best ${mv.bestSan})` : ''}` : '';
-                              return (
-                                <button
-                                  key={sideIndex}
-                                  type="button"
-                                  className={`move-cell ${currentPly === ply ? 'selected' : ''}`}
-                                  onClick={() => setViewPly(ply === moveRecords.length ? null : ply)}
-                                  title={`Clock ${formatClock(record.clockMs)} / spent ${(record.usedMs / 1000).toFixed(1)}s${record.searchMs !== undefined ? ` (${(record.searchMs / 1000).toFixed(1)}s search)` : ''} / ${record.source}${record.engineBuild ? ` on ${record.engineBuild}` : ''}${record.tacticalNote ? ` / ${record.tacticalNote}` : ''}${evalNote}`}
-                                >
-                                  <span className="move-san-wrap">
-                                    <strong>{record.san}</strong>
-                                    {mv?.glyph && <em className={`move-glyph ${mv.classification}`}>{mv.glyph}</em>}
-                                    <BlunderTags note={mv?.blunder} />
-                                  </span>
-                                  <small>{mv ? mv.evalAfterLabel : formatClock(record.clockMs)}</small>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                    <div className="history-controls">
-                      <div className="history-arrows">
-                        <button type="button" aria-label="First position" title="First position (Home)" onClick={() => setViewPly(0)} disabled={!playedPly}><ChevronLeft size={15} /><ChevronLeft size={15} /></button>
-                        <button type="button" aria-label="Previous position" title="Previous move (←)" onClick={() => setViewPly(Math.max(0, currentPly - 1))} disabled={!playedPly || currentPly === 0}><ChevronLeft size={17} /></button>
-                        <button type="button" aria-label="Next position" title="Next move (→)" onClick={() => setViewPly(currentPly + 1 >= playedPly ? null : currentPly + 1)} disabled={!playedPly || currentPly === playedPly}><ChevronRight size={17} /></button>
-                        <button type="button" aria-label="Latest position" title="Live position (End)" onClick={() => setViewPly(null)} disabled={!playedPly || !isHistorical}><ChevronRight size={15} /><ChevronRight size={15} /></button>
-                      </div>
-                      <span className="stage-summary">{activeControl.primary.moves === 'G' ? 'GAME / 1 STAGE' : viewedClocks.stage[turn] === 2 ? 'STAGE 2 / G' : `STAGE 1 · ${Math.max(0, Number(activeControl.primary.moves) - viewedClocks.moves[turn])} TO CTL`}</span>
-                      <div className="pgn-actions">
-                        <button type="button" className="export-link" aria-label="Copy PGN" onClick={copyPgn}>
-                          {pgnCopied ? <Check size={13} /> : <Copy size={13} />} {pgnCopied ? 'Copied' : 'Copy'}
-                        </button>
-                        <button type="button" className="export-link" onClick={exportPgn}><Download size={14} /> PGN</button>
-                      </div>
-                    </div>
+                    {compactPlay && <>
+                      {playedPly > 0 && (setupCollapsed || gameState === 'finished') && charts}
+                      <div className="panel-divider" />
+                      {scoresheet}
+                    </>}
                   </aside>
+                  )}
+                  {!compactPlay && (
+                    <aside className="match-panel scoresheet" aria-label="Moves and clocks">
+                      {topPlayer}
+                      {scoresheet}
+                      {bottomPlayer}
+                    </aside>
                   )}
                 </div>
               </motion.div>
@@ -2269,7 +2244,8 @@ export default function App() {
             )}
           </AnimatePresence>
         </main>
-      </div>
+        </div>
+      </TitleSlot.Provider>
       <AnimatePresence>{notice && <motion.div className={`toast ${notice.error ? 'error' : ''}`} role="status" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.2 }}><span>{notice.error ? <Info size={18} /> : <Check size={18} />}</span><p>{notice.message}</p><button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message"><X size={16} /></button></motion.div>}</AnimatePresence>
     </div>
   );

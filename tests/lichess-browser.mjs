@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { boot, routeBuild } from './boot.mjs';
+import { boot, routeBuild, navigate } from './boot.mjs';
 import { createHash } from 'node:crypto';
 
 const browser = await chromium.launch();
@@ -66,7 +66,7 @@ try {
   await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
   await boot(page);
   const click = name => page.getByRole('button', { name, exact: true }).click();
-  await click('Lichess Stats');
+  await navigate(page, 'Lichess Stats');
   page.once('dialog', dialog => dialog.accept());
   await click('Connect Lichess');
   await page.getByText('@alice', { exact: true }).waitFor();
@@ -97,7 +97,7 @@ try {
   assert.deepEqual(windows, [null, null, null, null, ...Array(3).fill('1700000000000')]);
   await page.reload();
   await boot(page);
-  await click('Lichess Stats');
+  await navigate(page, 'Lichess Stats');
   await page.getByText('3 / 3', { exact: true }).waitFor();
   await page.getByLabel('Casual').uncheck();
   await click('Pull games');
@@ -111,7 +111,7 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   page.setDefaultTimeout(8000);
-  await click('Tactics');
+  await navigate(page, 'Tactics');
   await page.getByText('@alice · Unrated on Lichess').waitFor();
   const move = async value => {
     await page.getByLabel('Your move').fill(value);
@@ -133,7 +133,7 @@ try {
   await page.evaluate(() => sessionStorage.setItem('motif.lichess.session', JSON.stringify({ id: 'alice', token: 'fixture' })));
   await page.reload();
   await boot(page);
-  await click('Tactics');
+  await navigate(page, 'Tactics');
   await page.getByText(/disconnect and reconnect/).waitFor();
   assert.ok(await page.getByRole('button', { name: 'New puzzle' }).isDisabled());
   console.log('Lichess browser checks passed');

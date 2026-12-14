@@ -1,14 +1,19 @@
-import { useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { createContext, useContext, useRef, type ReactNode } from 'react';
 import { Info } from 'lucide-react';
 import type { Stage, TimeControl } from '../lib/types';
 
+export const TitleSlot = createContext<HTMLHeadingElement | null>(null);
+
 export function Header({ title, description, action }: { title: ReactNode; description?: string; action?: ReactNode }) {
-  return (
-    <div className="page-header">
-      <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+  const slot = useContext(TitleSlot);
+  return <>
+    {slot && createPortal(title, slot)}
+    {(description || action) && <div className="page-header">
+      {description && <p>{description}</p>}
       {action && <div className="page-header-action">{action}</div>}
-    </div>
-  );
+    </div>}
+  </>;
 }
 
 export function SectionHeading({ number, title, detail }: { number: string; title: string; detail?: string }) {

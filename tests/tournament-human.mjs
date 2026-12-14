@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { seedClassic, routeBuild } from './boot.mjs';
+import { seedClassic, routeBuild, navigate } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -32,7 +32,7 @@ try {
   await seedClassic(page);
 
   // Human joins a single round robin; bot games use their own simulated clock.
-  await page.getByRole('button', { name: 'Tournament', exact: true }).click();
+  await navigate(page, 'Tournament');
   await page.locator('.chip', { hasText: 'improviser' }).locator('input').uncheck();
   await page.locator('.include-human input').check();
   await page.getByLabel('MOVE LIMIT').fill('8');

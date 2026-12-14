@@ -1,6 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { boot, routeBuild } from './boot.mjs';
+import { boot, routeBuild, navigate } from './boot.mjs';
 
 const browser = await chromium.launch();
 try {
@@ -22,7 +22,7 @@ try {
   async function open() {
     await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
     await boot(page);
-    await button('Tactics').click();
+    await navigate(page, 'Tactics');
     await panel.waitFor();
   }
   await open();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { boot } from './boot.mjs';
+import { boot, navigate } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -29,7 +29,7 @@ try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await boot(page);
 
-  await page.getByRole('button', { name: 'PGN / FEN study', exact: true }).click();
+  await navigate(page, 'PGN / FEN study');
   await page.getByRole('button', { name: /Use an example/ }).click();
   await page.getByText(/Loaded: 17 plies/).waitFor();
   await page.locator('.two-fields select').first().selectOption('__random__');

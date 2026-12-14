@@ -1,9 +1,9 @@
 import { chromium } from 'playwright';
-import { boot } from './boot.mjs';
+import { boot, navigate } from './boot.mjs';
 const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
 await p.goto(process.env.TEST_URL || 'http://127.0.0.1:5173', { waitUntil: 'domcontentloaded' });
 await boot(p);
-await p.getByRole('button', { name: 'PGN / FEN study', exact: true }).click();
+await navigate(p, 'PGN / FEN study');
 await p.getByRole('button', { name: /Use an example/ }).click();
 await p.waitForTimeout(700);
 await p.screenshot({ path: 'test-artifacts/study.png', fullPage: true });

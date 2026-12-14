@@ -75,7 +75,6 @@
 }
 @media (min-width: 900px) and (max-width: 1080px) and (min-height: 560px) {
   .app-shell:has(.view-positions .pd-grid) { display: flex; flex-direction: column; }
-  .app-shell:has(.view-positions .pd-grid) .sidebar { flex: none; }
 }
 @media (max-width: 899px), (max-height: 559px) {
   .pd .page-header { flex-wrap: wrap; gap: 0; }

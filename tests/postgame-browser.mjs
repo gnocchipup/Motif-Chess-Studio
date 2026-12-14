@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { seedClassic, routeBuild } from './boot.mjs';
+import { seedClassic, routeBuild, navigate } from './boot.mjs';
 
 mkdirSync('test-artifacts', { recursive: true });
 const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
@@ -20,6 +20,16 @@ try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await seedClassic(page);
   await page.getByRole('button', { name: 'Random Match', exact: true }).waitFor();
+  const board = page.locator('.board-frame');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.board-motion')).transform === 'none');
+  const initial = await board.boundingBox();
+  const setup = await page.locator('.setup-panel').boundingBox();
+  const scoresheet = await page.locator('.scoresheet').boundingBox();
+  const graph = await page.locator('.game-charts').boundingBox();
+  assert.ok(setup.x + setup.width < initial.x && initial.x + initial.width < scoresheet.x);
+  assert.ok(Math.abs(initial.x + initial.width / 2 - 720) < 1);
+  assert.ok(graph.y >= initial.y + initial.height && graph.width === initial.width);
+  assert.ok(Math.abs(initial.height / scoresheet.height - .6) < .01);
   await page.screenshot({ path: 'test-artifacts/play-setup-random.png' });
 
   // Start a deterministic White game first so we can make a sharp blunder and inspect SF19 d20 markers
@@ -64,6 +74,8 @@ try {
   // Check zero-scroll fit on post-game analyzed view at 1440x900 and 1366x768
   const fit1440 = await page.evaluate(() => ({ scrollH: document.documentElement.scrollHeight, innerH: window.innerHeight }));
   assert.ok(fit1440.scrollH <= fit1440.innerH, `Post-game 1440x900 overflow: ${fit1440.scrollH} > ${fit1440.innerH}`);
+  assert.deepEqual(await board.boundingBox(), initial, 'review must preserve board position and size');
+  await page.locator('.toast').waitFor({ state: 'hidden' });
   await page.screenshot({ path: 'test-artifacts/postgame-analyzed-1440.png' });
 
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -91,7 +103,7 @@ try {
   await page.locator('.ga-moves button, .ga [role=alert]').first().waitFor();
   assert.deepEqual(await page.locator('.ga [role=alert]').allTextContents(), []);
   assert.equal(await page.locator('.ga-moves button').count(), plyCount);
-  await page.getByRole('button', { name: 'Play a game', exact: true }).click();
+  await navigate(page, 'Play a game');
 
   // Click Next Random Opponent -> pairs against a different bot (no immediate rematch)
   await page.getByRole('button', { name: 'Next Random Opponent', exact: true }).click();

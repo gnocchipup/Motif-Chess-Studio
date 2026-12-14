@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import { chromium } from 'playwright';
-import { boot, routeBuild } from './boot.mjs';
+import { boot, routeBuild, navigate } from './boot.mjs';
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1366, height: 868 } });
@@ -15,7 +15,7 @@ try {
   await routeBuild(page);
   await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
   await boot(page);
-  await click('Game analysis');
+  await navigate(page, 'Game analysis');
   await pgn.fill('1. e4 e9');
   await click('Load for replay');
   await page.locator('.ga [role=alert]').waitFor();
@@ -62,7 +62,7 @@ try {
   const expected = new Chess();
   expected.loadPgn('1. e4 e5 2. Nf3 Nc6 3. Bc4');
   assert.equal(await page.getByLabel('FEN', { exact: true }).inputValue(), expected.fen());
-  await click('Game analysis');
+  await navigate(page, 'Game analysis');
   await page.locator('.ga-moves button').first().waitFor();
   await click('Last position');
   assert.equal(await page.locator('.ga-board .ga-row strong').innerText(), '0-1');

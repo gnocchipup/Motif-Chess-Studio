@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { boot } from './boot.mjs';
+import { boot, routeBuild } from './boot.mjs';
 
 /**
  * The phone game review.
@@ -21,6 +21,7 @@ const url = process.env.TEST_URL || 'http://127.0.0.1:5173';
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 const page = await context.newPage();
+await routeBuild(page);
 const pageErrors = [];
 page.on('pageerror', (error) => pageErrors.push(error.message));
 page.on('dialog', (dialog) => dialog.accept());

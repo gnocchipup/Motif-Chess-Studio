@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { boot } from './boot.mjs';
+import { boot, navigate } from './boot.mjs';
 
 /**
  * Mass builder: the table routes, and the background-tab note appears only while the page is hidden.
@@ -17,7 +17,7 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await boot(page);
-  await page.getByRole('button', { name: 'Bot library', exact: true }).click();
+  await navigate(page, 'Bot library');
   await page.locator('[aria-label="Mass create bots"]').click();
   await page.getByText('MASS BUILDER · HIDDEN').waitFor({ timeout: 10000 });
 
