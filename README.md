@@ -2,6 +2,18 @@
 
 A front-end-only chess application built with React, Vite, Tailwind CSS, chess.js, and Stockfish 19 Lite (single-threaded WASM). Run `npm install` and `npm run dev` for local development; `npm run build` produces a static site in `dist/`.
 
+## Position Motif DB
+
+Open **Train → Position Motif DB → Harvest PGN** and paste a game or choose a multi-game PGN with headers separating the games. Lichess `[%eval]` comments help shortlist mistakes. Stockfish checks the candidate moves and can scan positions with missing scores. By default the player must start at −1.00 pawns or better, lose at least one pawn of evaluation and give up at least five percentage points of winning chances. All three limits are adjustable.
+
+The database stores the position **before** the error. Each distinct board, side to move, castling rights and en passant target gets one record. Leaving the page stops a harvest. Reimport the file to skip completed positions. From **Game analysis**, save an explained move or all qualifying moves without another engine search. **Find similar** matches primary motifs and material balance, with extra weight for matching emergent motifs.
+
+Choose **Practice in Study** to open the full FEN in **PGN / FEN study** with the side to move selected. Return to the database to continue browsing the same results or reveal the suggested line. The database lives in this browser separately from Studio's JSON backup. Use **Manage database → Export SQLite** to back it up, merge collections or transfer it to another browser.
+
+The database worker reads 12 results per page and fetches the selected exercise separately. **Export .fen** includes every match across all pages. Harvesting saves batches of ten to IndexedDB and flushes the remainder on completion or Stop. Periodic SQLite snapshots consolidate these batches. Keep the tab open until saving finishes. SQLite runs in memory, so loading, replacing and exporting large collections still require enough browser memory and disk space.
+
+Run `node --import tsx tests/positions-scale.ts` to check pagination, filtering, stable shuffling and FEN export against 100,000 synthetic records. These records test storage and contain artificial chess annotations. To test a built app with a large import, supply a count and an unused output path to that script, then run `node tests/positions-browser.mjs` with `TEST_BUILD=dist`, `SCALE_DB` set to the generated file and `SCALE_COUNT` set to the same count.
+
 ## Visualization puzzles
 
 Choose **Train → Tactics** to solve puzzles from a frozen board. Each plies-back setting has a separate local rating starting at 1500. A wrong move or reveal counts as one local loss. You can retry without another rating change.

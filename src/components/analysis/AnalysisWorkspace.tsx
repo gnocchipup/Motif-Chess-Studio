@@ -11,7 +11,7 @@ import type { Review } from './useReview';
 import './analysis.css';
 import { StoryView } from './StoryView';
 
-type Props = { review: Review; busy: boolean; onStudy: (fen: string) => void; lastGame?: () => string };
+type Props = { saving: boolean; onPositions: (action: 'save'|'all'|'similar') => void; review: Review; busy: boolean; onStudy: (fen: string) => void; lastGame?: () => string };
 const sample = '[White "White"]\n[Black "Black"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1';
 
 function Controls({ review, busy, analyze }: Props & { analyze: () => void }) {
@@ -161,6 +161,9 @@ export default function AnalysisWorkspace(props: Props) {
     <section className="ga-panel">
       <div className="ga-row"><h2>{game.headers.Event && game.headers.Event !== '?' ? game.headers.Event : 'Game review'} <small>{game.headers.Result}</small></h2></div>
       <Controls {...props} analyze={() => { show(undefined); void review.run(game); }}/>
+      {count > 0 && !running && <div className="ga-line">
+        <button disabled={props.saving} onClick={() => props.onPositions('all')}>Save qualifying positions to DB</button>
+      </div>}
       {phase !== 'idle' && <div role="status" className="ga-status">
         {phase === 'scan' ? '1 / 2 · Evaluating ' + (report?.completedPlies ?? 0) + ' of ' + last + ' plies' :
           phase === 'explain' ? '2 / 2 · Explaining ' + count + ' of ' + flags.length + ' flagged moves' :
@@ -201,6 +204,10 @@ export default function AnalysisWorkspace(props: Props) {
       <div className="ga-row"><h3>Insights</h3>{grade && <strong className={grade.classification}>{prefix(current)} {current.san} · {grade.classification}</strong>}</div>
       {grade ? <>
         <p>White’s evaluation <b>{grade.evalBeforeLabel} → {grade.evalAfterLabel}</b> · Best {grade.bestSan}</p>
+        {insights[ply] && <div className="ga-line">
+          <button disabled={props.saving} onClick={() => props.onPositions('save')}>Save position</button>
+          <button disabled={props.saving || running} onClick={() => props.onPositions('similar')}>Find similar</button>
+        </div>}
         {insights[ply] ? <Insights data={insights[ply]} preview={preview}
           show={value => { show(value); revealBoard(); }} reply={moves[ply]} /> :
           flagged(grade) && <p>{running ? 'Comparing candidate lines…' : 'Run analysis again to complete the comparison.'}</p>}

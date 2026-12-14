@@ -20,6 +20,7 @@
     "lucide-react": "^1.84.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",
+    "sql.js": "^1.17.0",
     "stockfish": "^19.0.1",
     "tailwind-merge": "3.4.0"
   },
@@ -28,6 +29,7 @@
     "@types/node": "22.19.17",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
+    "@types/sql.js": "^1.16.1",
     "@vitejs/plugin-react": "5.1.1",
     "playwright": "^1.65.1",
     "tailwindcss": "4.1.17",

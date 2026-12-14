@@ -13,6 +13,7 @@ function cancel(job: Job | null) {
 
 export function useReview(active: boolean) {
   const [settings, configure] = useState(DEFAULT_SETTINGS);
+  const [usedSettings, setUsedSettings] = useState(DEFAULT_SETTINGS);
   const [game, setGame] = useState<Game>();
   const [ply, select] = useState(0);
   const [report, setReport] = useState<GameAnalysisReport>();
@@ -57,6 +58,7 @@ export function useReview(active: boolean) {
     job.current = { engine, controller };
     setInsights({});
     setError('');
+    setUsedSettings(settings);
     setPhase('scan');
     try {
       const scan = await engine.analyzeGame(source.start, source.moves, update => {
@@ -82,7 +84,7 @@ export function useReview(active: boolean) {
       }
     }
   }
-  return { settings, configure, game, ply, select, report, insights, phase, running, error, setError, load, run, stop };
+  return { usedSettings, settings, configure, game, ply, select, report, insights, phase, running, error, setError, load, run, stop };
 }
 
 export type Review = ReturnType<typeof useReview>;

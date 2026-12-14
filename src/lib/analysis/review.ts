@@ -41,7 +41,7 @@ function replyIdeas(fen: string, lines: Candidate[], settings: Settings) {
   return motifs.map(m => ({ ...m, evidence: { ...m.evidence, ply: m.evidence.ply + 1 } }));
 }
 
-function explain(fen: string, best: ReviewLine, played: ReviewLine,
+export function explain(fen: string, best: ReviewLine, played: ReviewLine,
   rivals: ReturnType<typeof rivalsFromEngineLines>, settings: Settings, replies: Candidate[]) {
   const scores = scoreMotifsWithPunishment(
     trajectory(fen, best.uci, settings.pvLength),

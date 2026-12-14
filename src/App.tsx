@@ -3,7 +3,7 @@ import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'che
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  Menu, Puzzle, ScanSearch, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
+  Database, Menu, Puzzle, ScanSearch, Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen, HardDrive,
   Info, Layers, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
   NotebookPen, Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
@@ -14,6 +14,8 @@ import MassEdit from './components/MassEdit';
 import RatingHistogram from './components/RatingHistogram';
 import ChessBoard from './components/ChessBoard';
 import BlunderTags from './components/BlunderTags';
+import PositionDb from './components/analysis/PositionDb';
+import { usePositions } from './components/analysis/usePositions';
 import AnalysisWorkspace from './components/analysis/AnalysisWorkspace';
 import { useReview } from './components/analysis/useReview';
 import GameCharts from './components/GameCharts';
@@ -95,6 +97,7 @@ const NAV: { group?: string; items: { id: View; label: string; icon: typeof Swor
   { group: 'Train', items: [
     { id: 'tactics', label: 'Tactics', icon: Puzzle },
     { id: 'analysis', label: 'Game analysis', icon: ScanSearch },
+    { id: 'positions', label: 'Position Motif DB', icon: Database },
     { id: 'study', label: 'PGN / FEN study', icon: NotebookPen },
   ] },
   { group: 'Bots', items: [
@@ -226,6 +229,7 @@ export default function App() {
   }, [menuOpen]);
   const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
   const studyPosition = useStudyPosition();
+  const positions = usePositions(view === 'positions');
   const review = useReview(view === 'analysis');
   /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
   const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
@@ -493,6 +497,17 @@ export default function App() {
 
   const tournamentRunner = useTournamentRunner({ botsRef, booksRef, userRef, notify: showNotice, applyResult: applyRatingResult });
   const studyRunner = useStudyRunner({ botsRef, booksRef, userRef, notify: showNotice });
+
+  function openStudy(fen: string) {
+    if (studyRunner.state.status === 'running') return showNotice('Finish the active study run first.', true);
+    if (studySession?.games.length && studySession.key && (studyPosition.mode !== 'fen' || studyPosition.fenText !== fen)
+      && !window.confirm('Start a new study session? This replaces the current study results.')) return;
+    studyPosition.setMode('fen');
+    studyPosition.setFenText(fen);
+    studyPosition.setYouSide('auto');
+    studyPosition.setSfSide('auto');
+    setView('study');
+  }
 
   function showNotice(message: string, error = false) { setNotice({ message, error }); }
   const engineBusy = gameState === 'playing' || gameState === 'paused' || puzzleBusy || calibBusy || Boolean(builderBusy)
@@ -1484,19 +1499,22 @@ export default function App() {
                 }} />
               </motion.div>
             )}
+            {view === 'positions' && (
+              <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                <Header title="Position Motif DB" />
+                <PositionDb state={positions} busy={engineBusy} study={openStudy}/>
+              </motion.div>
+            )}
             {view === 'analysis' && (
               <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                 <Header title="Game analysis" />
                 <AnalysisWorkspace review={review} busy={engineBusy}
-                  onStudy={fen => {
-                    if (studyRunner.state.status === 'running') return showNotice('Finish the active study run first.', true);
-                    if (studySession?.games.length && studySession.key && (studyPosition.mode !== 'fen' || studyPosition.fenText !== fen)
-                      && !window.confirm('Start a new study session? This replaces the current study results.')) return;
-                    studyPosition.setMode('fen');
-                    studyPosition.setFenText(fen);
-                    studyPosition.setYouSide('auto');
-                    studyPosition.setSfSide('auto');
-                    setView('study');
+                  onStudy={openStudy} saving={positions.busy} onPositions={async action => {
+                    try {
+                      const message = await positions.reviewAction(review, action);
+                      if (action === 'similar') setView('positions');
+                      else if (message) showNotice(message);
+                    } catch (e) { showNotice(String(e), true); }
                   }}
                   lastGame={gameState === 'finished' && playedPly ? () => gameRef.current.pgn() : undefined} />
               </motion.div>
