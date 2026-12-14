@@ -66,7 +66,8 @@ try {
     requests.push(speed);
     windows.push(searchParams.get('since'));
     return route.fulfill({ body: JSON.stringify({
-      id: (speed + '00000000').slice(0, 8), speed, rated: true, variant: 'standard', createdAt: 1700000000000,
+      id: (speed + '00000000').slice(0, 8), speed, rated: true, variant: 'standard',
+      createdAt: 1700000000000 + ['blitz', 'rapid', 'classical'].indexOf(speed) * 86400000,
       players: { white: { user: { id: 'alice' } }, black: {} },
       moves: 'f3 e5 g4 Qh4#', analysis: speed === 'rapid' ? [{}, {}, { judgment: { name: 'Blunder' } }] :
         speed === 'classical' ? [{}, {}, {}, {}] : undefined,
@@ -107,13 +108,27 @@ try {
   assert.deepEqual(requests, ['blitz', 'rapid', 'classical']);
   const metrics = () => page.locator('.ls-metrics strong').allTextContents();
   assert.deepEqual(await metrics(), ['3 / 3', '0.67', '0.00', '0.67']);
+  await click('Quarterly');
+  await page.getByText('Q4 2023').waitFor();
   assert.deepEqual(await page.locator('.ls-bars b').allTextContents(), ['0.00', '0.67']);
+  await click('1M');
+  assert.equal((await metrics())[0], '0 / 0');
+  await click('ALL');
+  await click('Daily');
+  assert.equal(await page.locator('.ls-volume circle').count(), 3);
+  await page.setViewportSize({ width: 320, height: 780 });
+  const inspect = page.getByLabel('Inspect period');
+  await inspect.waitFor({ state: 'attached' });
+  await inspect.press('Home');
+  assert.equal(await inspect.inputValue(), '0');
+  assert.ok(await page.locator('.ls-days').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1280, height: 800 });
   const searches = await page.evaluate(() => window.searches);
   assert.ok(searches.length >= 6 && searches.every(s => s === 'go depth 20'));
   await click('Pull games');
   await page.getByText('No new games found.').waitFor();
   assert.deepEqual(await page.evaluate(() => window.searches), searches);
-  assert.deepEqual(windows, [null, null, null, null, ...Array(3).fill('1700000000000')]);
+  assert.deepEqual(windows, [null, null, null, null, '1700000000000', '1700086400000', '1700172800000']);
   await page.reload();
   await boot(page);
   await navigate(page, 'Lichess Stats');

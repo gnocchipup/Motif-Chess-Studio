@@ -5,7 +5,7 @@ import { exportPath, processGame, mergeHistory, windowKey, type Result } from '.
 import { exportWorkspace, importWorkspace } from '../src/lib/storage';
 import { DEFAULT_USER } from '../src/lib/types';
 import { PostGameAnalyzer } from '../src/lib/gameAnalysis';
-import { trends } from '../src/lib/lichessTrends';
+import { trends, rangeStart } from '../src/lib/lichessTrends';
 
 {
   const dates = [[2024, 0, 1], [2024, 0, 2], [2024, 0, 8], [2024, 1, 1], [2025, 0, 1]];
@@ -13,7 +13,7 @@ import { trends } from '../src/lib/lichessTrends';
     id: String(i), date: new Date(year, month, day).getTime(), speed: 'rapid', rated: true,
     analyzed: true, M: i, L: 0, blunders: i, other: 0,
   }));
-  for (const [i, interval] of ['All time', 'Yearly', 'Monthly', 'Weekly', 'Daily'].entries()) {
+  for (const [i, interval] of ['All time', 'Quarterly', 'Monthly', 'Weekly', 'Daily'].entries()) {
     const chart = trends(games, (i + 1) * 110);
     assert.equal(chart.interval, interval);
     assert.equal(chart.points.length, i + 1);
@@ -21,6 +21,14 @@ import { trends } from '../src/lib/lichessTrends';
   }
   assert.equal(trends(games, 440).points[0].M, 0.5);
   assert.equal(trends(games, 220).points[0].M, 1.5);
+  assert.equal(trends(games, 110, 'Daily').points.length, 5);
+  assert.deepEqual(trends(games, 110, 'Quarterly').points.map(p => p.label), ['Q1 2024', 'Q1 2025']);
+  const march = new Date(2024, 2, 31);
+  assert.equal(rangeStart('1M', march), +new Date(2024, 1, 29));
+  assert.equal(rangeStart('3M', march), +new Date(2023, 11, 31));
+  assert.equal(rangeStart('6M', march), +new Date(2023, 8, 30));
+  assert.equal(rangeStart('YTD', march), +new Date(2024, 0, 1));
+  assert.equal(rangeStart('1Y', march), +new Date(2023, 2, 31));
 }
 
 for (const [rated, casual, expected] of [[true,true,null],[true,false,'true'],[false,true,'false']] as const) {

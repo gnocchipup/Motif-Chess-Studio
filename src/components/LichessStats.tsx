@@ -4,11 +4,14 @@ import { Header } from './ui';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { connect, watchConnection, forget, isRemembered, setRemembered, request, type Connection } from '../lib/lichessAuth';
 import { exportPath, processGame, speeds, windowKey, type History, type Result } from '../lib/lichessStats';
-import { trends } from '../lib/lichessTrends';
+import { intervals, ranges, rangeStart, trends, type DateRange, type Period } from '../lib/lichessTrends';
 import './lichess.css';
 
 function Trends({ games }: { games: Result[] }) {
   const [filter, setFilter] = useState('all');
+  const [range, setRange] = useState<DateRange>('ALL');
+  const [period, setPeriod] = useState<Period>('Auto');
+  const [cursor, setCursor] = useState<number>();
   const chart = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -16,9 +19,17 @@ function Trends({ games }: { games: Result[] }) {
     observer.observe(chart.current!);
     return () => observer.disconnect();
   }, []);
-  const selected = games.filter(g => filter === 'all' || g.speed === filter);
+  const since = rangeStart(range);
+  const selected = games.filter(g => g.date >= since && (filter === 'all' || g.speed === filter));
   const analyzed = selected.filter(g => g.analyzed);
-  const { interval, points } = trends(analyzed, width);
+  const { interval, points } = trends(analyzed, width, period);
+  const dense = points.length * 110 > width;
+  const maxGames = Math.max(1, ...points.map(p => p.count));
+  const x = (i: number) => (i + 0.5) * width / points.length;
+  const y = (count: number) => 160 - 152 * count / maxGames;
+  const index = Math.min(cursor ?? points.length - 1, points.length - 1);
+  const current = points[index];
+  useEffect(() => setCursor(undefined), [range, filter, period]);
   const peak = Math.max(0, ...points.flatMap(p => [p.M, p.L])) || 1;
   const average = (key: 'M' | 'L' | 'other' | 'blunders') => analyzed.length
     ? (analyzed.reduce((sum, g) => sum + g[key], 0) / analyzed.length).toFixed(2) : '—';
@@ -30,6 +41,13 @@ function Trends({ games }: { games: Result[] }) {
         {speeds.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
       </select>
     </div>
+    <div className="ls-row ls-controls">
+      <div role="group" aria-label="Date range">{ranges.map(r =>
+        <button key={r} aria-pressed={range === r} onClick={() => setRange(r)}>{r}</button>)}</div>
+      <div role="group" aria-label="Grouping">{intervals.map(p =>
+        <button key={p} title={p} aria-label={p} aria-pressed={period === p}
+          onClick={() => setPeriod(p)}>{p === 'Auto' ? p : p[0]}</button>)}</div>
+    </div>
     <div className="ls-metrics">
       <span><strong>{analyzed.length} / {selected.length}</strong>Games analyzed</span>
       <span><strong>{average('blunders')}</strong>Blunders (??)</span>
@@ -38,16 +56,38 @@ function Trends({ games }: { games: Result[] }) {
     </div>
     <div ref={chart}>
       {points.length ? <>
-        <p>{interval === 'Weekly' ? 'Weekly · weeks starting Monday' : interval}</p>
-        <div className="ls-days">{points.map(d =>
-          <div className="ls-day" key={d.start}>
+        <div className="ls-row ls-key">
+          <p>{interval === 'Weekly' ? 'Weekly · weeks starting Monday' : interval}</p>
+          <p>Analyzed games (0–{maxGames})</p>
+        </div>
+        <div className={dense ? 'ls-days ls-dense' : 'ls-days'}>
+          {points.map((d, i) =>
+          <div className="ls-day" key={d.start} data-active={dense && i === index}>
             <div className="ls-bars">{(['M', 'L'] as const).map(tag =>
               <span key={tag} className={'ls-' + tag} style={{ height: (100 * d[tag] / peak) + '%' }}>
-                <b aria-label={tag + ' ' + d[tag].toFixed(2)}>{d[tag].toFixed(2)}</b>
+                {!dense && <b aria-label={tag + ' ' + d[tag].toFixed(2)}>{d[tag].toFixed(2)}</b>}
               </span>)}</div>
-            <span>{d.label}</span><small>{d.count} {d.count === 1 ? 'game' : 'games'}</small>
-          </div>)}</div>
-      </> : <div className="ls-empty">{selected.length ? 'No analyzed games for this selection.' : 'Pull games to see your blunder history.'}</div>}
+            {!dense && <><span>{d.label}</span><small>{d.count} {d.count === 1 ? 'game' : 'games'}</small></>}
+          </div>)}
+          <svg className="ls-volume" aria-hidden="true">
+            <polyline points={points.map((d, i) => x(i) + ',' + y(d.count)).join(' ')} />
+            {points.map((d, i) => (!dense || i === index) &&
+              <circle key={d.start} cx={x(i)} cy={y(d.count)} r="3" />)}
+          </svg>
+          {dense && <input type="range" min={0} max={points.length - 1} value={index}
+            aria-label="Inspect period" aria-valuetext={current.label + ', ' + current.count + ' games, M ' + current.M.toFixed(2) + ', L ' + current.L.toFixed(2)}
+            onChange={e => setCursor(e.target.valueAsNumber)}
+            onPointerMove={e => {
+              const box = e.currentTarget.getBoundingClientRect();
+              setCursor(Math.max(0, Math.floor((e.clientX - box.left) * points.length / box.width)));
+            }} />}
+        </div>
+        {dense && <>
+          <p className="ls-axis"><span>{points[0].label}</span><span>{points[points.length - 1].label}</span></p>
+          <p className="ls-readout">{current.label} · {current.count} {current.count === 1 ? 'game' : 'games'}
+            <span className="ls-M">M {current.M.toFixed(2)}</span><span className="ls-L">L {current.L.toFixed(2)}</span></p>
+        </>}
+      </> : <div className="ls-empty">{games.length ? 'No analyzed games for this selection.' : 'Pull games to see your blunder history.'}</div>}
     </div>
     {!!analyzed.length && <p>A blunder can have both tags. On average, {average('other')} blunders per game had neither tag within the 12-ply check.</p>}
   </section>;

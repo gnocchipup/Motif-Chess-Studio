@@ -15,7 +15,25 @@
 .ls-metrics strong { display: block; font: 36px 'Instrument Serif', serif; }
 .ls-M { color: var(--gold-light); }
 .ls-L { color: #8ecfbd; }
-.ls-days { display: flex; padding: 30px 0 12px; background: var(--bg); }
+.ls-controls { gap: 8px; }
+.ls-controls [role=group] { display: flex; padding: 3px; background: var(--bg); border-radius: var(--control-radius); max-width: 100%; }
+.ls-controls button { font-size: 12px; min-width: 0; padding: 7px clamp(6px, 1vw, 12px); color: var(--muted); border-radius: var(--control-radius); }
+.ls-controls button:hover { color: var(--gold-light); }
+.ls-controls button[aria-pressed=true] { background: var(--gold); color: var(--bg); font-weight: 600; }
+.ls-key { gap: 4px; margin-bottom: 6px; }
+.ls-key p:last-child::before { content: ''; display: inline-block; width: 24px; border-top: 2px solid currentColor; vertical-align: middle; margin-right: 6px; }
+.ls-days { display: flex; position: relative; padding: 30px 0 12px; background: var(--bg); }
+.ls-volume { position: absolute; left: 0; top: 30px; width: 100%; height: 160px; pointer-events: none; color: #c1d2ee; opacity: .55; }
+.ls-volume polyline { stroke: currentColor; stroke-width: 1.6; fill: none; }
+.ls-volume circle { fill: currentColor; }
+.ls-dense { padding-bottom: 0; }
+.ls-dense .ls-bars { gap: 4%; margin-bottom: 0; }
+.ls-dense .ls-bars span { width: 40%; max-width: 22px; }
+.ls-dense .ls-day[data-active=true] { background: #ffffff18; outline: 1px solid #ffffff50; outline-offset: -1px; }
+.ls-dense input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: crosshair; margin: 0; }
+.ls-dense:focus-within { outline: 1px solid var(--gold); }
+.ls-axis, .ls-readout { display: flex; flex-wrap: wrap; justify-content: space-between; margin-top: 4px; }
+.ls-readout { justify-content: center; gap: 0 12px; font-variant-numeric: tabular-nums; }
 .ls-day { min-width: 0; flex: 1; text-align: center; font-size: 12px; overflow-wrap: anywhere; }
 .ls-day small { display: block; color: var(--muted); }
 .ls-bars { height: 160px; border-bottom: 1px solid var(--line); margin-bottom: 8px; display: flex; justify-content: center; align-items: end; gap: 24px; }
