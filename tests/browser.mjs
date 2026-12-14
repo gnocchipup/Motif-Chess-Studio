@@ -100,7 +100,7 @@ try {
   await flagPage.locator('.stage-editor input').first().fill('0.1');
   await flagPage.locator('.stage-editor input').nth(1).fill('0');
   await flagPage.getByRole('button', { name: 'Start game' }).click();
-  await flagPage.getByText('You ran out of time.').waitFor({ timeout: 11000 });
+  await flagPage.getByRole('region', { name: 'Live chess game' }).getByText('You ran out of time.').waitFor({ timeout: 11000 });
   const flagDownloadPromise = flagPage.waitForEvent('download');
   await flagPage.getByRole('button', { name: 'PGN', exact: true }).click();
   const flagPgn = readFileSync(await (await flagDownloadPromise).path(), 'utf8');

@@ -12,7 +12,7 @@ interface StudioDB extends DBSchema {
   books: { key: string; value: BookRecord };
   meta: { key: string; value: { key: string; value: string } };
   tournaments: { key: string; value: { id: string; data: TournamentState } };
-  handles: { key: string; value: { key: string; handle: unknown } };
+  handles: { key: string; value: { key: string; handle: BackupHandle } };
 }
 
 const database = () => openDB<StudioDB>('motif-chess-studio', 3, {
@@ -41,17 +41,32 @@ export async function clearTournament() {
 }
 
 /** Autosave target: a File System Access handle, kept in IndexedDB (handles are structured-cloneable). */
-export async function saveBackupHandle(handle: unknown) {
+const backupChannel = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
+  ? new BroadcastChannel('motif-backup') : null;
+
+export function watchBackup(refresh: () => void) {
+  backupChannel?.addEventListener('message', refresh);
+  return () => backupChannel?.removeEventListener('message', refresh);
+}
+
+export async function withBackupLock(task: () => Promise<void>) {
+  if (navigator.locks) await navigator.locks.request('motif-autosave', task);
+  else await task();
+}
+
+export async function saveBackupHandle(handle: BackupHandle) {
   const db = await database();
   await db.put('handles', { key: 'backup', handle });
+  backupChannel?.postMessage('changed');
 }
-export async function loadBackupHandle(): Promise<unknown | null> {
+export async function loadBackupHandle() {
   const db = await database();
   return (await db.get('handles', 'backup'))?.handle ?? null;
 }
 export async function clearBackupHandle() {
   const db = await database();
   await db.delete('handles', 'backup');
+  backupChannel?.postMessage('changed');
 }
 
 const profileChannel = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
@@ -258,10 +273,15 @@ export async function removeBook(id: string) {
   await db.delete('books', id);
 }
 
-export async function replaceWorkspace(bots: BotProfile[], books: BookRecord[], user: UserProfile | null) {
+export async function replaceWorkspace(bots: BotProfile[], books: BookRecord[], user: UserProfile | null, mode: 'replace' | 'seed' = 'replace') {
   const db = await database();
   const tx = db.transaction(['bots', 'books', 'meta'], 'readwrite');
   try {
+    // Another tab can finish setup or restore a backup while defaults download.
+    if (mode === 'seed' && await tx.objectStore('meta').get('initialized')) {
+      await tx.done;
+      return false;
+    }
     await Promise.all([tx.objectStore('bots').clear(), tx.objectStore('books').clear()]);
     for (const bot of bots) await tx.objectStore('bots').put(bot);
     for (const book of books) await tx.objectStore('books').put(book);
@@ -269,6 +289,7 @@ export async function replaceWorkspace(bots: BotProfile[], books: BookRecord[], 
     await tx.objectStore('meta').put({ key: 'initialized', value: 'true' });
     await tx.done;
     if (user) profileChannel?.postMessage('changed');
+    return true;
   } catch (error) {
     try { tx.abort(); } catch { /* already aborted */ }
     await tx.done.catch(() => {});
@@ -368,6 +389,7 @@ export function starterBots(bookId: string): BotProfile[] {
 /** A File System Access handle for the linked backup file (Chromium only). */
 export type BackupHandle = {
   name: string;
+  isSameEntry: (other: BackupHandle) => Promise<boolean>;
   queryPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>;
   requestPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>;
   getFile?: () => Promise<File>;

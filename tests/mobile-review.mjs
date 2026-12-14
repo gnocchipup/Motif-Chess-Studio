@@ -165,6 +165,8 @@ try {
   }, 'scrolling the report');
 
   // The move-time chart: bars are time spent, the two lines are the clock each side had left.
+  assert.ok(await page.locator('.game-charts').evaluate(el => el.clientHeight >= el.querySelector('svg').clientHeight && el.clientHeight > 0),
+    'The scrollable report must leave room for the move-time chart');
   await boardMustNotMove(async () => {
     await page.locator('.times-chart-svg .time-bar').first().click();
     await page.getByText(/VIEWING PLY 1 OF/).waitFor();

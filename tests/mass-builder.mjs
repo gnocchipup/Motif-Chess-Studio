@@ -19,7 +19,7 @@ try {
   await boot(page);
   await navigate(page, 'Bot library');
   await page.locator('[aria-label="Mass create bots"]').click();
-  await page.getByText('MASS BUILDER · HIDDEN').waitFor({ timeout: 10000 });
+  await page.getByText('Build multiple bots', { exact: true }).first().waitFor({ timeout: 10000 });
 
   const shell = await page.evaluate(() => ({
     note: document.querySelectorAll('.mass-note').length,

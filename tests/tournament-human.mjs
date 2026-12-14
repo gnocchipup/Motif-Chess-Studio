@@ -45,7 +45,7 @@ try {
   await page.getByRole('button', { name: 'Resign', exact: true }).click();
 
   await page.getByRole('button', { name: 'Back to tournament' }).click();
-  await page.getByText(/YOU/).waitFor();
+  await page.getByText('YOU', { exact: true }).waitFor();
   const statusText = await page.locator('.tourney-status').innerText();
   assert.match(statusText, /[12] of 3 games/, `human game recorded immediately: ${statusText}`);
   // The next round's human game is offered only after the first one finished.

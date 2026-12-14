@@ -129,7 +129,7 @@ try {
   await input.press('Enter');
   await check('1520');
   await page.setViewportSize({ width: 360, height: 800 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.offsetWidth), 0);
   console.log('Visualization and per-depth persistence passed');
 } finally {
   await browser.close();

@@ -27,7 +27,8 @@ try {
   const scoresheet = await page.locator('.scoresheet').boundingBox();
   const graph = await page.locator('.game-charts').boundingBox();
   assert.ok(setup.x + setup.width < initial.x && initial.x + initial.width < scoresheet.x);
-  assert.ok(Math.abs(initial.x + initial.width / 2 - 720) < 1);
+  const contentWidth = await page.evaluate(() => document.documentElement.offsetWidth);
+  assert.ok(Math.abs(initial.x + initial.width / 2 - contentWidth / 2) < 1);
   assert.ok(graph.y >= initial.y + initial.height && graph.width === initial.width);
   assert.ok(scoresheet.height <= initial.height * .81);
   assert.ok(Math.abs(scoresheet.y + scoresheet.height / 2 - initial.y - initial.height / 2) < 1);

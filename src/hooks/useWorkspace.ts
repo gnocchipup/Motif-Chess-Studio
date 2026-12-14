@@ -8,6 +8,7 @@ import {
   type BackupHandle, clearBackupHandle, defaultWorkspaceFromJson, exportWorkspace,
   importWorkspace, loadBackupHandle, loadUser, loadWorkspace, replaceWorkspace,
   saveBackupHandle, saveHistory, starterBots, updateProfile, watchProfile, writeBackupHandle,
+  watchBackup, withBackupLock,
 } from '../lib/storage';
 
 type AutosaveState = { status: 'off' | 'on' | 'needs-permission' | 'error'; name: string; savedAt: string };
@@ -34,7 +35,7 @@ function loadOrSeed() {
       library = { bots: starterBots(book.id), books: [book] };
     }
     // A failed write must reach the recovery screen, never trigger a second seed.
-    await replaceWorkspace(library.bots, library.books, DEFAULT_USER);
+    if (!await replaceWorkspace(library.bots, library.books, DEFAULT_USER, 'seed')) return loadWorkspace();
     return { ...library, user: DEFAULT_USER };
   })().catch((error) => { startup = null; throw error; });
   return startup;
@@ -116,16 +117,19 @@ export function useWorkspace({ showNotice, onLibrary, onRestore }: Options) {
   useEffect(() => {
     let active = true;
     // Never attach a writable backup to the temporary library shown after a failed boot.
-    loadOrSeed().then(() => loadBackupHandle()).then(async (saved) => {
-      if (!active || !saved) return;
-      const handle = saved as BackupHandle;
-      const granted = (await handle.queryPermission?.({ mode: 'readwrite' })) === 'granted';
-      if (active) {
+    function refresh() {
+      void loadOrSeed().then(() => withBackupLock(async () => {
+        if (!active) return;
+        const handle = await loadBackupHandle();
+        const granted = await handle?.queryPermission?.({ mode: 'readwrite' }) === 'granted';
+        if (!active) return;
         setLinkedBackup(handle);
-        setAutosave({ status: granted ? 'on' : 'needs-permission', name: handle.name, savedAt: '' });
-      }
-    }).catch(() => {});
-    return () => { active = false; };
+        setAutosave({ status: !handle ? 'off' : granted ? 'on' : 'needs-permission', name: handle?.name ?? '', savedAt: '' });
+      })).catch(() => {});
+    }
+    const unsubscribe = watchBackup(refresh);
+    refresh();
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   useEffect(() => {
@@ -155,13 +159,15 @@ export function useWorkspace({ showNotice, onLibrary, onRestore }: Options) {
 
   async function autosaveNow(handle: BackupHandle) {
     try {
-      const write = async () => {
+      await withBackupLock(async () => {
+        // Timers and permission prompts can outlive an unlink or a change of file.
+        const current = await loadBackupHandle();
+        if (!current || !await handle.isSameEntry(current)) return;
         const snapshot = await loadWorkspace();
         if (!snapshot.initialized) throw new Error('Workspace unavailable.');
-        return writeBackupHandle(handle, exportWorkspace(snapshot.bots, snapshot.books, snapshot.user));
-      };
-      const wrote = navigator.locks ? await navigator.locks.request('motif-autosave', write) : await write();
-      setAutosave({ status: wrote ? 'on' : 'needs-permission', name: handle.name, savedAt: wrote ? new Date().toISOString() : '' });
+        const wrote = await writeBackupHandle(handle, exportWorkspace(snapshot.bots, snapshot.books, snapshot.user));
+        setAutosave({ status: wrote ? 'on' : 'needs-permission', name: handle.name, savedAt: wrote ? new Date().toISOString() : '' });
+      });
     } catch {
       setAutosave((current) => ({ ...current, status: 'error' }));
     }
@@ -170,7 +176,6 @@ export function useWorkspace({ showNotice, onLibrary, onRestore }: Options) {
   async function allowAutosave() {
     if (!linkedBackup) return;
     if ((await linkedBackup.requestPermission?.({ mode: 'readwrite' })) !== 'granted') return showNotice('Autosave still needs permission to write the file.', true);
-    setAutosave({ status: 'on', name: linkedBackup.name, savedAt: '' });
     await autosaveNow(linkedBackup);
   }
 
@@ -182,11 +187,11 @@ export function useWorkspace({ showNotice, onLibrary, onRestore }: Options) {
     const types = [{ description: 'Motif Studio backup', accept: { 'application/json': ['.json'] } }];
     try {
       let handle: BackupHandle;
+      let imported: Workspace | undefined;
       if (kind === 'new') {
         if (!picker.showSaveFilePicker) return showNotice('Autosave needs Chrome or Edge on a secure page. Use Download backup instead.', true);
         handle = await picker.showSaveFilePicker({ suggestedName: 'motif-studio-backup.json', types });
         if ((await handle.requestPermission?.({ mode: 'readwrite' })) !== 'granted') return showNotice('Permission to write that file was not granted.', true);
-        if (!(await writeBackupHandle(handle, exportWorkspace(botsRef.current, booksRef.current, userRef.current)))) return showNotice('The file could not be written.', true);
       } else {
         if (!picker.showOpenFilePicker) return showNotice('Autosave needs Chrome or Edge on a secure page.', true);
         [handle] = await picker.showOpenFilePicker({ types, multiple: false });
@@ -194,22 +199,40 @@ export function useWorkspace({ showNotice, onLibrary, onRestore }: Options) {
         const file = await handle.getFile!();
         const workspace = importWorkspace(await file.text());
         if (!window.confirm(`Replace the library with ${workspace.bots.length} bots and ${workspace.books.length} books from ${file.name}, and autosave to it from now on?`)) return;
-        await restore(workspace);
+        imported = workspace;
       }
-      await saveBackupHandle(handle);
-      setLinkedBackup(handle);
-      setAutosave({ status: 'on', name: handle.name, savedAt: new Date().toISOString() });
-      showNotice(`Autosave is on: every bot and rating change is written to ${handle.name}.`);
+      await withBackupLock(async () => {
+        if (await loadBackupHandle()) return showNotice('A backup is already linked. Unlink it before choosing another file.', true);
+        if (imported) await restore(imported);
+        else {
+          const snapshot = await loadWorkspace();
+          if (!snapshot.initialized || !await writeBackupHandle(handle, exportWorkspace(snapshot.bots, snapshot.books, snapshot.user))) {
+            return showNotice('The file could not be written.', true);
+          }
+        }
+        await saveBackupHandle(handle);
+        setLinkedBackup(handle);
+        setAutosave({ status: 'on', name: handle.name, savedAt: new Date().toISOString() });
+        showNotice(`Autosave is on: every bot and rating change is written to ${handle.name}.`);
+      });
     } catch (error) {
       if ((error as Error).name !== 'AbortError') showNotice(error instanceof Error ? error.message : 'Could not link the backup file.', true);
     }
   }
 
   async function unlinkBackup() {
-    await clearBackupHandle();
-    setLinkedBackup(null);
-    setAutosave({ status: 'off', name: '', savedAt: '' });
-    showNotice('Autosave is off. The browser library is still saved.');
+    try {
+      await withBackupLock(async () => {
+        const current = await loadBackupHandle();
+        if (current && (!linkedBackup || !await linkedBackup.isSameEntry(current))) {
+          return showNotice('Another tab changed the backup file. Check the current link.', true);
+        }
+        await clearBackupHandle();
+        setLinkedBackup(null);
+        setAutosave({ status: 'off', name: '', savedAt: '' });
+        showNotice('Autosave is off. The browser library is still saved.');
+      });
+    } catch { showNotice('Could not unlink the backup file.', true); }
   }
 
   function downloadBackup() {

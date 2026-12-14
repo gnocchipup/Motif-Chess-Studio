@@ -117,7 +117,7 @@ try {
   }
   const geometry = await strip();
   console.log('Strip:', JSON.stringify(geometry), 'overflowed:', overflowed);
-  if (geometry.overflowX !== 'auto') throw new Error(`The strip must scroll horizontally, overflow-x is ${geometry.overflowX}`);
+  if (!['auto', 'scroll'].includes(geometry.overflowX)) throw new Error(`The strip must scroll horizontally, overflow-x is ${geometry.overflowX}`);
   if (geometry.scrollWidth < geometry.clientWidth) throw new Error('The strip is narrower than its box, which cannot happen');
   if (!overflowed) throw new Error(`The strip never overflowed (${geometry.scrollWidth} vs ${geometry.clientWidth}), so "scroll the earlier moves out" is untested`);
   if (Math.abs(geometry.scrollLeft + geometry.clientWidth - geometry.scrollWidth) > 2) {

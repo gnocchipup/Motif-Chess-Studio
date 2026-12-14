@@ -125,7 +125,7 @@ try {
   assert.deepEqual(await metrics(), ['1 / 1', '1', '0', '1']);
   for (const width of [1440, 1024, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 780 });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.offsetWidth), 0, 'Overflow at ' + width);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   page.setDefaultTimeout(8000);
