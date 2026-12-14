@@ -25,8 +25,8 @@
 .ga select { height: 36px; padding: 0 6px; font-size: 12px; }
 .ga-controls button { min-height: 36px; padding: 0 13px; }
 .ga-grid { display: grid; gap: 16px; }
-.ga-study { width: 100%; margin-top: 6px; }
-.ga-study span { color: var(--muted); font-weight: 400; }
+.ga-nav .ga-study { color: var(--gold-light); border-left: 1px solid var(--line); }
+.ga-grid .eval-chart-svg { height: 110px; }
 .ga-grid .ga-controls { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
 .ga-grid .ga-controls button { grid-column: 1 / -1; width: 100%; }
 .ga-grid .ga-controls button:last-child { grid-row: 2; }
@@ -71,7 +71,7 @@
   .ga-grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1.2fr) minmax(266px, .78fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; }
   .ga-grid .ga-board { position: static; max-width: calc(100dvh - 362px); margin: 0 auto; }
   .ga-grid .ga-player { height: 29px; }
-  .ga-grid .chart-svg { height: 68px; }
+
   .ga-panel { display: flex; flex-direction: column; padding: 12px; min-height: 0; }
   .ga-panel h2 { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ga-grid .ga-controls { margin: 10px 0; gap: 6px; }

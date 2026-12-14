@@ -30,6 +30,22 @@ try {
   await page.locator('.ga-evidence').first().click();
   await page.locator('.ga-board .board-square[aria-selected=true]').waitFor();
   await page.locator('.ga-return').click();
+  await page.locator('.ga-evidence').first().click();
+  await click('Game Story');
+  assert.equal(await page.locator('.ga-return').count(), 0);
+  await page.locator('.story-chapter.selected').waitFor();
+  await click('Story Graph');
+  await page.locator('.story-plot').waitFor();
+  assert.equal(await page.locator('.story-evaluation').count(), 0);
+  assert.equal(await page.locator('.ga-nav .ga-study').count(), 1);
+  await page.waitForFunction(() => {
+    const chart = document.querySelector('.ga-board .eval-chart-svg');
+    return chart.clientHeight >= 100 && Math.abs(chart.viewBox.baseVal.height * chart.clientWidth / 420 - chart.clientHeight) < 1;
+  });
+  await click('Expand graph');
+  assert.equal(await page.locator('.ga-moves').isVisible(), false);
+  await click('Collapse graph');
+  await click('Insights');
   for (const [width, height] of [[1100, 650], [1440, 900], [1366, 768]]) {
     await page.setViewportSize({ width, height });
     const fits = await page.evaluate(() => {
@@ -88,6 +104,47 @@ try {
   assert.match(await score.innerText(), /^-/);
   await click('Next move');
   assert.match(await score.innerText(), /^-/);
+  await click('Game Story');
+  await page.getByText(/needs at least six/).waitFor();
+  await click('New game');
+  await pgn.fill('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Nb8 10. d4 Nbd7 11. c4 c6 12. Nc3 Qc7 13. Be3 Bb7 14. Rc1 Rac8 15. a3 Qb8 *');
+  await click('Load for replay');
+  await click('Game Story');
+  await page.getByLabel('Detail', { exact: true }).selectOption('more');
+  await page.locator('.story-chapter').nth(1).click({ position: { x: 10, y: 10 } });
+  assert.equal(await page.locator('.story-chapter.selected .story-chapter-no').innerText(), '2');
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.locator('.ga-insights').screenshot({ path: 'test-artifacts/story.png' });
+  await click('Story Graph');
+  assert.equal(await page.locator('.story-evaluation').count(), 0);
+  assert.equal(await page.locator('#story-detail').inputValue(), 'more');
+  const plot = page.locator('.story-plot');
+  await plot.click({ position: { x: 2, y: 10 } });
+  assert.equal(await page.locator('.ga-nav span').innerText(), '1. e4');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await plot.getAttribute('aria-valuenow'), '2');
+  await page.locator('.story-track').first().waitFor();
+  await page.locator('.ga-insights').screenshot({ path: 'test-artifacts/story-graph.png' });
+  await click('Last position');
+  await click('Game Story');
+  await page.waitForFunction(() => document.querySelector('.ga-story')?.scrollTop > 0);
+  await click('Story Graph');
+  await page.waitForFunction(() => document.querySelector('.ga-story')?.scrollTop === 0);
+  for (const [width, height] of [[1100, 650], [390, 844], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      [...document.querySelectorAll('.ga-story, .ga-insights')].every(el => el.scrollWidth <= el.clientWidth)), 'Graph overflow at ' + width);
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await click('New game');
+  const long = new Chess();
+  for (let i = 0; i < 50; i++) for (const move of ['Nf3', 'Nf6', 'Ng1', 'Ng8']) long.move(move);
+  await pgn.fill(long.pgn());
+  await click('Load for replay');
+  await click('Story Graph');
+  await click('Last position');
+  await plot.waitFor();
+  assert.equal(await plot.getAttribute('aria-valuenow'), '200');
   assert.deepEqual(errors, []);
   console.log('Game analysis browser checks passed');
 } catch (e) {

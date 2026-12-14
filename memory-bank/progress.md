@@ -2,6 +2,13 @@
 
 ## Working (verified)
 
+- **Game Story and Story Graph (2026-12-14)** added chapter navigation, three detail
+  settings, motif timelines and active squares. Analysis adds turning points without
+  extra engine searches. Moving Study into the navigation row freed space for the
+  110px main chart. Nine story tests cover segmentation, replay, partial grades and
+  custom starts. The analysis browser suite checks board sync, graph expansion,
+  mobile widths, Study handoff and a 200-ply replay.
+
 - **Shared blunder tags (2026-12-14)** aligned Play review, Game Analysis and both
   Lichess Stats paths. Short best lines and played lines now continue to the same
   12-ply horizon when possible. Game Analysis defaults to depth 20.

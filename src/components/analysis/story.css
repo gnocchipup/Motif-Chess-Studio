@@ -1,0 +1,73 @@
+.ga-tabs {
+  display: flex; flex: none; gap: 3px; background: var(--bg); border-radius: 6px;
+  padding: 3px; margin-bottom: 12px;
+}
+.ga-tabs button {
+  flex: 1; border: 1px solid transparent; border-radius: 4px; font-size: 12px;
+  color: var(--muted); font-weight: 600; padding: 7px 0;
+}
+.ga-tabs button:hover, .ga-tabs button[aria-pressed=true], .story-open { color: var(--gold-light); }
+.ga-story { position: relative; overflow-y: auto; scrollbar-width: thin; font-size: 13px; }
+.ga-story > header { padding: 0 2px 10px; }
+.ga-story h3 { font-size: 14px; line-height: 1.4; }
+.ga-story .ga-row { margin-top: 10px; font-size: 12px; }
+.ga-story select { padding: 5px; min-width: 0; flex: 1; }
+.story-expand { display: none; }
+@media (min-width: 1081px) and (min-height: 580px) {
+  .story-expand { display: block; padding: 7px; color: var(--gold-light); }
+  .ga-wide > .ga-panel:not(.ga-insights) { display: none; }
+  .ga-wide .ga-insights { grid-column: 2 / 4; }
+}
+.story-chapter {
+  padding: 12px; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 7px; margin-bottom: 10px; cursor: pointer;
+}
+.story-chapter:hover { border-color: var(--muted); }
+.story-chapter.selected { border-color: var(--gold); }
+.story-chapter-head { display: grid; grid-template-columns: auto 1fr; column-gap: 9px; }
+.story-chapter-no {
+  grid-row: span 2; background: var(--surface-2); color: var(--gold-light); text-align: center;
+  border-radius: 50%; width: 26px; height: 26px; line-height: 26px;
+}
+.story-chapter-title span, .story-chapter-foot, .story-active-side { color: var(--muted); font-size: 12px; }
+.story-reason, .story-open, .story-active-motifs-head, .story-chapter-foot, .story-key {
+  display: flex; align-items: center; gap: 5px;
+}
+.story-reason { font-size: 11px; color: var(--gold-light); margin-top: 4px; }
+.ga .story-blurb { line-height: 1.6; color: #c4cebf; }
+.ga-story .white { --side: #e0e7d5; }
+.ga-story .black { --side: #81b6d7; }
+.story-chips, .story-active-motif-list { display: flex; gap: 5px; flex-wrap: wrap; }
+.story-chip, .story-active-motif {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 11px;
+  padding: 4px 7px; border-radius: 4px; background: var(--surface-2); color: var(--side);
+}
+.story-chip i, .story-key span::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--side);
+}
+.story-moments li { margin-top: 9px; display: flex; align-items: baseline; gap: 7px; font-size: 12px; }
+.story-moment-btn { background: var(--surface-2); padding: 3px 6px; border-radius: 4px; color: var(--gold-light); }
+.story-moment-btn.turning-point { color: #efab8e; }
+.story-chapter-foot, .story-active-motifs-head { justify-content: space-between; flex-wrap: wrap; margin-top: 12px; }
+.story-open { margin-left: auto; }
+.story-key { gap: 12px; font-size: 12px; margin-bottom: 8px; }
+.story-key span::before { margin-right: 5px; }
+.story-key strong { margin-left: auto; color: var(--gold-light); }
+.story-plot {
+  position: relative; background: var(--bg); cursor: crosshair; padding-top: 24px;
+  font-size: 11px; user-select: none; overflow: hidden; border-radius: 5px;
+}
+.story-plot:focus-visible { outline: 1px solid var(--gold); }
+.story-band {
+  position: absolute; top: 0; bottom: 0; text-align: center; color: var(--muted);
+  border-left: 1px solid var(--line); overflow: hidden; line-height: 22px;
+}
+.story-band.selected { color: var(--gold-light); background: #d0ae7c15; }
+.story-track { position: relative; padding: 1px 5px 8px; }
+.story-track span { color: var(--side); }
+.story-track i { position: absolute; bottom: 2px; height: 5px; background: var(--side); border-radius: 3px; }
+.story-axis { position: relative; height: 20px; color: var(--muted); }
+.story-axis span { position: absolute; transform: translateX(-50%); }
+.story-cursor { position: absolute; inset-block: 0; width: 1px; background: var(--gold); pointer-events: none; }
+.story-active-motifs-head { font-size: 11px; letter-spacing: .04em; margin-bottom: 7px; }
+.story-active-motif small { font-size: 11px; color: var(--muted); }

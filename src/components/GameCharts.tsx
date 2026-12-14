@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import type { GameAnalysisReport, MoveClassification } from '../lib/gameAnalysis';
 import { formatClock } from '../lib/pgn';
 import type { MoveRecord } from '../lib/types';
@@ -6,6 +6,7 @@ import type { MoveRecord } from '../lib/types';
 type ChartTab = 'eval' | 'times';
 
 type Props = {
+  fitEvaluation?: boolean;
   moveRecords?: MoveRecord[];
   prefix?: (ply: number) => string;
   analysis: GameAnalysisReport | null;
@@ -14,10 +15,8 @@ type Props = {
 };
 
 const W = 420;
-const H = 84;
 const PAD_X = 10;
 const PAD_Y = 6;
-const MID_Y = H / 2;
 
 const ERROR_COLOR: Record<MoveClassification, string> = {
   best: '#a9c891',
@@ -33,7 +32,7 @@ function defaultPrefix(ply: number): string {
   return ply % 2 === 1 ? `${num}.` : `${num}...`;
 }
 
-export default function GameCharts({ moveRecords = [], prefix: movePrefix = defaultPrefix, analysis, currentPly, onSelectPly }: Props) {
+export default function GameCharts({ fitEvaluation, moveRecords = [], prefix: movePrefix = defaultPrefix, analysis, currentPly, onSelectPly }: Props) {
   const hasEval = Boolean(analysis && analysis.positions.length > 1);
   const [tab, setTab] = useState<ChartTab>(hasEval ? 'eval' : 'times');
   const [hoverPly, setHoverPly] = useState<number | null>(null);
@@ -46,6 +45,20 @@ export default function GameCharts({ moveRecords = [], prefix: movePrefix = defa
       setTab('times');
     }
   }, [Boolean(analysis && analysis.positions.length > 1)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Match the SVG to the review panel so markers stay round and clicks use the full width.
+  const [viewHeight, setViewHeight] = useState(84);
+  const measureChart = useCallback((node: SVGSVGElement | null) => {
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setViewHeight(W * height / width);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const H = fitEvaluation && tab === 'eval' ? viewHeight : 84;
+  const MID_Y = H / 2;
 
   const totalPlies = moveRecords.length || analysis?.totalPlies || 0;
   if (totalPlies === 0) return null;
@@ -174,6 +187,7 @@ export default function GameCharts({ moveRecords = [], prefix: movePrefix = defa
       {tab === 'eval' ? (
         hasEval ? (
           <svg
+            ref={fitEvaluation ? measureChart : undefined}
             className="chart-svg eval-chart-svg"
             viewBox={`0 0 ${W} ${H}`}
             role="img"

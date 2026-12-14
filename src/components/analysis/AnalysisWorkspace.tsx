@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
-import { ArrowDownUp, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ScanSearch, Upload } from 'lucide-react';
+import { ArrowDownUp, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, NotebookPen, ScanSearch, Upload } from 'lucide-react';
 import ChessBoard from '../ChessBoard';
 import BlunderTags from '../BlunderTags';
 import GameCharts from '../GameCharts';
@@ -9,6 +9,7 @@ import type { BasisFilter } from '../../lib/analysis/types';
 import Insights, { prefix, type Preview } from './Insights';
 import type { Review } from './useReview';
 import './analysis.css';
+import { StoryView } from './StoryView';
 
 type Props = { review: Review; busy: boolean; onStudy: (fen: string) => void; lastGame?: () => string };
 const sample = '[White "White"]\n[Black "Black"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1';
@@ -68,6 +69,8 @@ function ImportGame(props: Props) {
 export default function AnalysisWorkspace(props: Props) {
   const { review } = props;
   const { game, ply, report, insights, select, phase, running } = review;
+  const [pane, setPane] = useState<'Insights' | 'Game Story' | 'Story Graph'>('Insights');
+  const [expanded, expand] = useState(false);
   const [flip, setFlip] = useState(false);
   const [preview, show] = useState<Preview>();
   const list = useRef<HTMLDivElement>(null);
@@ -87,7 +90,7 @@ export default function AnalysisWorkspace(props: Props) {
     if (index < 0) return show(undefined);
     if (index < preview.line.moves.length) show({ ...preview, step: index, square: undefined });
   }
-  useEffect(() => { show(undefined); }, [game]);
+  useEffect(() => { show(undefined); setPane('Insights'); expand(false); }, [game]);
   useEffect(() => {
     if (!game) return;
     function key(e: KeyboardEvent) {
@@ -113,7 +116,7 @@ export default function AnalysisWorkspace(props: Props) {
     if (!item) box.scrollTop = 0;
     else if (item.offsetTop < box.scrollTop || item.offsetTop + item.offsetHeight > box.scrollTop + box.clientHeight)
       box.scrollTop = item.offsetTop - box.clientHeight / 2;
-  }, [ply]);
+  }, [ply, expanded]);
 
   if (!game) return <ImportGame {...props} />;
   const current = moves[ply - 1];
@@ -132,7 +135,7 @@ export default function AnalysisWorkspace(props: Props) {
       {!!stats?.movesAnalyzed && <span>{stats.accuracy.toFixed(1)}% accuracy</span>}
     </div>;
   }
-  return <div className="ga ga-grid">
+  return <div className={expanded ? 'ga ga-grid ga-wide' : 'ga ga-grid'}>
     <section ref={board} className="ga-board">
       {player(flip ? 'w' : 'b')}
       <ChessBoard position={new Chess(fen)} lastMove={shown} markedSquare={preview?.square}
@@ -144,14 +147,15 @@ export default function AnalysisWorkspace(props: Props) {
         <span>{shown ? prefix(shown) + ' ' + shown.san : 'Start'}</span>
         <button aria-label="Next move" onClick={() => step(1)}><ChevronRight/></button>
         <button aria-label="Last position" onClick={() => go(last)}><ChevronLast/></button>
+        <button className="ga-study" aria-label="Open in PGN / FEN study" onClick={() => props.onStudy(fen)}
+          title={`Open in PGN / FEN study · ${fen.split(' ')[1] === 'w' ? 'White' : 'Black'} to move`}>
+          <NotebookPen/>
+        </button>
         <button aria-label="Flip board" onClick={() => setFlip(!flip)}><ArrowDownUp/></button>
       </div>
       {preview ? <button className="ga-return" onClick={() => show(undefined)}>← Back to game · {preview.title}</button> :
         <div className="ga-row"><span>White’s perspective</span><strong>{evaluation?.evalLabel ?? '—'}</strong></div>}
-      <button className="outline-button compact ga-study" onClick={() => props.onStudy(fen)}>
-        Open in PGN / FEN study <span>{fen.split(' ')[1] === 'w' ? 'White' : 'Black'} to move</span>
-      </button>
-      {report && report.positions.length > 1 && <GameCharts analysis={report} currentPly={ply}
+      {report && report.positions.length > 1 && <GameCharts fitEvaluation analysis={report} currentPly={ply}
         prefix={index => index ? prefix(moves[index - 1]) : 'Start'} onSelectPly={go}/>}
     </section>
     <section className="ga-panel">
@@ -178,6 +182,17 @@ export default function AnalysisWorkspace(props: Props) {
       </div>
     </section>
     <section className="ga-panel ga-insights">
+      <div className="ga-tabs" role="group" aria-label="Review view">
+        {(['Insights', 'Game Story', 'Story Graph'] as const).map(name =>
+          <button key={name} aria-pressed={pane === name} onClick={() => {
+            show(undefined);
+            setPane(name);
+            expand(false);
+          }}>{name}</button>)}
+      </div>
+      {pane !== 'Insights' ? <StoryView game={game} report={report} selectedPly={ply}
+        mode={pane === 'Game Story' ? 'story' : 'story-graph'} onJumpToPly={go}
+        expanded={expanded} toggleWidth={() => expand(!expanded)} /> : <>
       {!!flags.length && <div className="ga-flags">{flags.map(m =>
         <button key={m.ply} className={m.classification} aria-pressed={ply === m.ply} onClick={() => go(m.ply)}>
           {prefix(moves[m.ply - 1])} {m.playedSan}{m.glyph}
@@ -191,6 +206,7 @@ export default function AnalysisWorkspace(props: Props) {
           flagged(grade) && <p>{running ? 'Comparing candidate lines…' : 'Run analysis again to complete the comparison.'}</p>}
       </> : <p>{!report ? 'Analyze the game to see evaluations and missed motifs.' : !ply ? 'Select a move to inspect its evaluation.' : 'This move has not been evaluated yet.'}</p>}
       </div>
+      </>}
     </section>
   </div>;
 }

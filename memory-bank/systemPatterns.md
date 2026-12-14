@@ -1,5 +1,18 @@
 # System Patterns
 
+## Game Story
+
+`storyAdapter.ts` joins the played moves from `readGame` to optional report grades
+by one-based ply. Take move numbers from each pre-move FEN, including Black starts.
+Use mover-relative win drops to identify swings and White-relative scores to
+describe the evaluation. Leave unscored positions unknown during partial scans.
+
+`StoryView` computes frames in six-ply batches, yielding between batches. Each frame
+uses up to three played plies, including moves across batch boundaries. Cache frames
+by game identity so changing detail or receiving a new report only reassembles
+threads, themes and chapters in `src/lib/analysis/story.ts`. Route chapter, moment
+and timeline clicks through the workspace's `go` handler to clear previews.
+
 ## Shared blunder tags
 
 Use `reviewBlunder` in `gameAnalysis.ts` after a move is classified as a blunder.

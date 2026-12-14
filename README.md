@@ -278,6 +278,17 @@ Choose **Analyze game** to scan every position and calculate accuracy for both p
 - Use the arrow keys to step through moves, Home and End to jump to the start or finish, F to flip the board and Escape to leave a preview.
 - Leaving the workspace stops a running search. The current review stays available until you load another game, choose **New game** or refresh the page.
 
+Use the notebook button beside the move arrows to open the displayed position in **PGN / FEN study**. This also works while previewing a variation.
+
+### Game Story and Story Graph
+
+Load a game with at least six half-moves and switch from **Insights** to either story view. Both work during replay, before you run Stockfish.
+
+- **Game Story** groups recurring motifs into chapters. Select a chapter to jump to its first position or a highlighted move to see a specific moment. Use **Detail** to choose fewer, longer chapters or more, shorter ones.
+- **Story Graph** shows when up to 14 prominent themes appear and fade. Select a point on the timeline to move the board. The list below shows the active motifs and squares for that move. On desktop, use the expand button to give the graph the space normally used by notation.
+
+These views describe patterns in the moves played. Run **Analyze game** to see how those moves affected winning chances. Large swings can change chapter boundaries and add turning points to the narrative. The win-probability curve appears in the main chart below the board.
+
 ## PGN Profiling And Books
 
 The builder accepts multiple standard-chess PGNs or, on request, downloads public games. **Lichess** takes a username, a game limit, rated/casual/all and any combination of bullet/blitz/rapid/classical speed checkboxes. **Chess.com** takes a username and a month/year (the public API has no game-count limit; that month's archive is downloaded), with the same rated and speed filters applied to each game's time class. **Sample from** then decides which moves the profile learns: **One player** (the exact `White`/`Black` header), **All players** (every move in the collection, so several players can be blended into one personality), **Winners** (only the moves of the side that won each game) or **Losers** (only the losing side). Winners and losers come from the PGN's `Result` tag, so draws and unfinished games are skipped there. Choose a random position count and analyze. For each sampled decision it compares 3-ply motifs after the played move with motifs after up to eight legal alternatives. The resulting preference lift is stored in the bot profile.

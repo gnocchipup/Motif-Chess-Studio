@@ -2,7 +2,7 @@
 
 ## Standalone game analysis (2026-12-14)
 
-Phases 1 and 2 are live under Train → Game analysis. Import one PGN, including a custom
+Under Train → Game analysis, import one PGN, including a custom
 FEN start, or open a finished game from Play. Replay works without the engine. The
 two-pass review defaults to depth 20, eight plies per explanation and all motif families.
 The standalone workspace starts its own scan at the same default depth as Play.
@@ -15,8 +15,12 @@ boards. Keep the 121 review predicates separate from the 30 bot-personality pred
 Review explains which ideas appear, disappear or become stronger in competing lines.
 
 The current review lives in memory. Leaving stops the job and preserves partial results.
-Custom move comparisons, Story views, saved reviews and tournament/study shortcuts
-remain future work.
+Insights, Game Story and Story Graph share the board and mainline selection. Story
+views are available from six plies onward, including in replay. The graph expands
+over notation on desktop. Keep the win-probability curve in the main chart under
+the board. The notebook button beside the arrows opens the displayed FEN in Study,
+including variation previews. Custom move comparisons, saved reviews and tournament
+shortcuts remain future work.
 
 ## Visualization training (2026-12-13)
 
