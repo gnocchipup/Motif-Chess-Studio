@@ -142,7 +142,7 @@ try {
     await phone.getByRole('heading', { name, level: 1, exact: true }).waitFor();
     assert.deepEqual(await anchors(), start, name);
     assert.equal(await menu.getAttribute('aria-expanded'), 'false');
-    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 360, name);
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.offsetWidth), 0, name);
   }
   await phone.close();
 

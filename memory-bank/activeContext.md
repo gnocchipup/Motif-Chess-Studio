@@ -1,5 +1,23 @@
 # Active Context
 
+## Position browsing, imports and shared styles (2026-12-14)
+
+Train → Position Motif DB always opens the browser, even with an empty database.
+Keep filters on the left, matching games directly below the same-width board,
+and the solution on the right. The list scrolls within a 12-result page.
+Data & storage contains Harvest PGN and Manage database. Leaving storage stops
+the harvest, including a direct switch to the position browser. SQLite backups
+remain separate from the workspace JSON.
+
+Opening books groups individual and folder imports above the PGN creator on
+desktop. On narrow screens the import controls precede the library.
+
+Use the shared borderless styles in `src/index.css` with 8px panel corners,
+5px controls and boards, and the pill-shaped navigation. Preserve keyboard focus
+and move indicators. Reserve stable scrollbar gutters on vertical scrollers,
+including textareas. Check overflow against the available document width because
+the browser can reserve space even when the scrollbar is hidden.
+
 ## Navigation, Play and Lichess (2026-12-14)
 
 The top-center menu hides after idle time. Its handle fades completely after another

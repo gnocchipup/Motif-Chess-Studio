@@ -14,7 +14,7 @@ import MassEdit from './components/MassEdit';
 import RatingHistogram from './components/RatingHistogram';
 import ChessBoard from './components/ChessBoard';
 import BlunderTags from './components/BlunderTags';
-import PositionDb from './components/analysis/PositionDb';
+import PositionDb, { PositionStorage } from './components/analysis/PositionDb';
 import { usePositions } from './components/analysis/usePositions';
 import AnalysisWorkspace from './components/analysis/AnalysisWorkspace';
 import { useReview } from './components/analysis/useReview';
@@ -199,7 +199,7 @@ export default function App() {
   const [titleSlot, setTitleSlot] = useState<HTMLHeadingElement | null>(null);
   const [view, setView] = useState<View>(returning ? 'lichess' : 'play');
   const studyPosition = useStudyPosition();
-  const positions = usePositions(view === 'positions');
+  const positions = usePositions(view === 'positions' || view === 'storage' ? view : null);
   const review = useReview(view === 'analysis');
   /** The phone layout: the play screen drops to one column below 870 px, which is what "in play" means below. */
   const compactPlay = useMediaQuery(COMPACT_PLAY_QUERY);
@@ -1532,7 +1532,7 @@ export default function App() {
             )}
             {view === 'positions' && (
               <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                <PositionDb state={positions} busy={engineBusy} study={openStudy}/>
+                <PositionDb state={positions} study={openStudy}/>
               </motion.div>
             )}
             {view === 'analysis' && (
@@ -2156,8 +2156,30 @@ export default function App() {
 
             {view === 'books' && (
               <motion.div key="books" className="view-content library-view" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.14 }}>
-                <Header title="Opening books" action={<div className="header-actions"><label className="outline-button"><Upload size={16} /> Upload .bin<input type="file" accept=".bin" multiple hidden onChange={(event) => { void importBinFiles(event.target.files, false); event.target.value = ''; }} /></label><button type="button" className="outline-button" onClick={openBookFolder}><FolderOpen size={16} /> Open folder</button></div>} />
-                <div className="library-layout"><div className="library-main"><div className="list-header"><span>BOOK LIBRARY</span><span>{books.length} {books.length === 1 ? 'BOOK' : 'BOOKS'}</span></div><div className="book-list">{books.map((book, index) => <div className="book-row" key={book.id}><div className="book-art"><BookOpen size={24} strokeWidth={1.25} /><span>0{index + 1}</span></div><div className="book-details"><strong>{book.name}</strong><span>{book.source} <i /> {book.positionCount.toLocaleString()} positions <i /> {book.entryCount.toLocaleString()} moves</span><small>{new Date(book.createdAt).toLocaleDateString()} / {(book.data.byteLength / 1024).toFixed(1)} KB</small></div><div className="book-actions"><button type="button" title="Download Polyglot book" aria-label={`Download ${book.name}`} onClick={() => downloadFile(book.data, `${book.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bin`, 'application/octet-stream')}><Download size={18} /></button><button type="button" title="Delete book" aria-label={`Delete ${book.name}`} onClick={() => deleteBook(book)}><Trash2 size={17} /></button></div></div>)}{!books.length && <div className="empty-library"><BookOpen size={35} strokeWidth={1.2} /><h3>No books in the library</h3><p>Upload a Polyglot .bin or make one below from a PGN collection.</p></div>}</div><div className="library-explainer"><Info size={17} /><p>Books are copied into this browser's IndexedDB. A folder import is not a live link. Export a workspace backup to keep your books and bots together.</p></div></div><aside className="book-creator"><h2>Create a book</h2><p>Build a weighted Polyglot .bin from PGN games.</p><label className="source-box creator-upload"><FileText size={20} /><span><strong>{creatorLabel || 'Choose PGN files'}</strong><small>Multiple games supported</small></span><Upload size={16} /><input type="file" accept=".pgn,.txt" multiple hidden onChange={(event) => uploadPgn(event, true)} /></label><label className="form-field"><span>BOOK NAME</span><input value={creatorName} onChange={(event) => setCreatorName(event.target.value)} placeholder="My opening book" /></label><label className="form-field"><span>ONLY THIS PLAYER (OPTIONAL)</span><input value={creatorTarget} onChange={(event) => setCreatorTarget(event.target.value)} placeholder="Exact PGN player name" /></label><label className="form-field"><span>MAXIMUM PLY</span><input type="number" min="1" max="80" value={creatorPly} onChange={(event) => setCreatorPly(Number(event.target.value))} /></label><button type="button" className="primary-button" disabled={!creatorPgn || bookBusy} onClick={generateLibraryBook}>{bookBusy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} {bookBusy ? 'Building book...' : 'Create Polyglot book'} <ArrowRight size={17} /></button><div className="creator-footnote">Entries are weighted by how often each move appears. You can download the resulting .bin and attach it to any bot.</div></aside></div>
+                <Header title="Opening books" />
+                <div className="library-layout"><div className="library-main"><div className="list-header"><span>BOOK LIBRARY</span><span>{books.length} {books.length === 1 ? 'BOOK' : 'BOOKS'}</span></div><div className="book-list">{books.map((book, index) => <div className="book-row" key={book.id}><div className="book-art"><BookOpen size={24} strokeWidth={1.25} /><span>0{index + 1}</span></div><div className="book-details"><strong>{book.name}</strong><span>{book.source} <i /> {book.positionCount.toLocaleString()} positions <i /> {book.entryCount.toLocaleString()} moves</span><small>{new Date(book.createdAt).toLocaleDateString()} / {(book.data.byteLength / 1024).toFixed(1)} KB</small></div><div className="book-actions"><button type="button" title="Download Polyglot book" aria-label={`Download ${book.name}`} onClick={() => downloadFile(book.data, `${book.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.bin`, 'application/octet-stream')}><Download size={18} /></button><button type="button" title="Delete book" aria-label={`Delete ${book.name}`} onClick={() => deleteBook(book)}><Trash2 size={17} /></button></div></div>)}{!books.length && <div className="empty-library"><BookOpen size={35} strokeWidth={1.2} /><h3>No books in the library</h3><p>Upload a Polyglot .bin or create one from a PGN collection.</p></div>}</div><div className="library-explainer"><Info size={17} /><p>Books are copied into this browser's IndexedDB. A folder import is not a live link. Export a workspace backup to keep your books and bots together.</p></div></div>
+                  <aside className="book-creator">
+                    <section className="book-import">
+                      <h2>Import books</h2>
+                      <div className="book-import-actions">
+                        <label className="outline-button compact" title="Choose one or more Polyglot .bin files">
+                          <Upload size={16} /> Upload .bin
+                          <input type="file" accept=".bin" multiple className="sr-only" onChange={(event) => {
+                            void importBinFiles(event.target.files, false);
+                            event.target.value = '';
+                          }} />
+                        </label>
+                        <button type="button" className="outline-button compact" onClick={openBookFolder} title="Import all .bin files directly inside a folder">
+                          <FolderOpen size={16} /> Open folder
+                        </button>
+                      </div>
+                    </section>
+                    <section>
+                      <h2>Create a book</h2>
+                      <p>Build a weighted Polyglot .bin from PGN games.</p><label className="source-box creator-upload"><FileText size={20} /><span><strong>{creatorLabel || 'Choose PGN files'}</strong><small>Multiple games supported</small></span><Upload size={16} /><input type="file" accept=".pgn,.txt" multiple hidden onChange={(event) => uploadPgn(event, true)} /></label><label className="form-field"><span>BOOK NAME</span><input value={creatorName} onChange={(event) => setCreatorName(event.target.value)} placeholder="My opening book" /></label><label className="form-field"><span>ONLY THIS PLAYER (OPTIONAL)</span><input value={creatorTarget} onChange={(event) => setCreatorTarget(event.target.value)} placeholder="Exact PGN player name" /></label><label className="form-field"><span>MAXIMUM PLY</span><input type="number" min="1" max="80" value={creatorPly} onChange={(event) => setCreatorPly(Number(event.target.value))} /></label><button type="button" className="primary-button" disabled={!creatorPgn || bookBusy} onClick={generateLibraryBook}>{bookBusy ? <LoaderCircle size={16} className="spin" /> : <Plus size={17} />} {bookBusy ? 'Building book...' : 'Create Polyglot book'} <ArrowRight size={17} /></button><div className="creator-footnote">Entries are weighted by how often each move appears. You can download the resulting .bin and attach it to any bot.</div>
+                    </section>
+                  </aside>
+                </div>
               </motion.div>
             )}
 
@@ -2237,6 +2259,7 @@ export default function App() {
                         <button type="button" className="outline-button" onClick={backupToFolder}><FolderOpen size={15} /> Save to folder</button>
                       </div>
                     </div>
+                    <PositionStorage state={positions} busy={engineBusy}/>
                   </section>
                   <aside className="storage-side">
                     <span className="eyebrow">HOW IT WORKS</span>
@@ -2244,7 +2267,7 @@ export default function App() {
                     <div className="storage-step"><span>02</span><div><strong>What is saved, and where</strong><p>IndexedDB holds your bots, profile, ratings, books and latest tournament. Preferences and the active study use localStorage.</p></div></div>
                     <div className="storage-step"><span>03</span><div><strong>Train and build books locally</strong><p>PGN profiling uses {MOTIFS.length} BinProp patterns. Imported and generated opening books are copied to this browser.</p></div></div>
                     <div className="storage-step"><span>04</span><div><strong>When the app connects out</strong><p>Game imports contact Lichess or Chess.com. Opening a Lichess analysis link shares the position in its URL. PGNs and bot profiles stay on this device.</p></div></div>
-                    <div className="storage-step"><span>05</span><div><strong>Backup exclusions</strong><p>Backups exclude tournaments, study sessions and preferences. Individual games are not archived.</p></div></div>
+                    <div className="storage-step"><span>05</span><div><strong>Backup exclusions</strong><p>Backups exclude the position database, tournaments, study sessions and preferences. Individual games are not archived.</p></div></div>
                     <div className="storage-credit"><a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noreferrer">Stockfish.js / GPLv3 <ExternalLink size={12} /></a><a href="https://github.com/oripress/BinProp" target="_blank" rel="noreferrer">BinProp / MIT <ExternalLink size={12} /></a><a href="https://github.com/lichess-org/lila" target="_blank" rel="noreferrer">Lichess piece set <ExternalLink size={12} /></a></div>
                   </aside>
                 </div>

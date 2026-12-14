@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { Chess } from 'chess.js';
 import { boot, routeBuild, navigate } from './boot.mjs';
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 const page = await browser.newPage({ viewport: { width: 1366, height: 868 } });
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
@@ -14,14 +14,28 @@ try {
   await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
   await boot(page);
   await navigate(page, 'Position Motif DB');
+  await page.getByText(/Open Data & storage/).waitFor();
+  assert.equal(await page.getByLabel('Games to harvest').count(), 0);
+  await navigate(page, 'Data & storage');
+  await page.getByText('Harvest PGN', { exact: true }).click();
   const pgn = '[Event "Missed mate"]\n\n1. f3 e5 2. g4 { [%eval #-1] } Nc6 { [%eval -1.5] } *';
   await page.getByLabel('Games to harvest').fill(pgn + '\n\n' + pgn);
   await page.getByRole('combobox', { name: 'Depth' }).selectOption('8');
   await page.getByRole('checkbox', { name: /Scan missing/ }).uncheck();
   await click('Start harvest');
   await page.getByText(/1 added · 1 repeats/).waitFor({ timeout: 30000 });
-  await click('Browse · 1');
+  await navigate(page, 'Position Motif DB');
   await page.getByText('Black to move', { exact: true }).waitFor();
+  const checkLayout = async () => {
+    const board = await page.locator('.pd-board .board-frame').boundingBox();
+    const games = await page.locator('.pd-results').boundingBox();
+    const solution = await page.locator('.pd-details').boundingBox();
+    assert.equal(board.x, games.x);
+    assert.equal(board.width, games.width);
+    assert.ok(board.y + board.height <= games.y);
+    assert.ok(board.x + board.width <= solution.x);
+  };
+  await checkLayout();
   assert.equal(await page.getByText(/Qh4#/).count(), 0);
   await click('Reveal solution');
   await page.getByText(/Qh4#/).first().waitFor();
@@ -36,7 +50,8 @@ try {
   await boot(page);
   await navigate(page, 'Position Motif DB');
   await page.locator('.pd-game').waitFor();
-  await click('Manage database');
+  await navigate(page, 'Data & storage');
+  await page.getByText('Manage database', { exact: true }).click();
   const download = page.waitForEvent('download');
   await click('Export SQLite');
   await page.getByLabel('Merge from SQLite').setInputFiles(await (await download).path());
@@ -56,34 +71,44 @@ try {
   assert.ok(await page.locator('.pd').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   if (process.env.SCALE_DB) {
     await page.setViewportSize({ width: 1366, height: 868 });
-    await click('Manage database');
+    await navigate(page, 'Data & storage');
+    await page.getByText('Manage database', { exact: true }).click();
     page.once('dialog', dialog => dialog.accept());
     await page.getByLabel('Replace from SQLite').setInputFiles(process.env.SCALE_DB);
     const count = Number(process.env.SCALE_COUNT ?? 10000);
     await page.getByText(count + ' positions in database.', { exact: true }).waitFor({ timeout: 120000 });
-    await click('Browse · ' + count);
+    await navigate(page, 'Position Motif DB');
     await page.getByText(count + ' matches', { exact: true }).waitFor();
     assert.equal(await page.locator('.pd-game').count(), 12);
     await page.locator('.pd-board').waitFor();
     const checkViewport = async () => {
       const overflow = await page.evaluate(() => {
         const root = document.documentElement;
-        return [root.scrollHeight - innerHeight, root.scrollWidth - innerWidth];
+        return [root.scrollHeight - innerHeight, root.scrollWidth - root.offsetWidth];
       });
       assert.deepEqual(overflow, [0, 0], JSON.stringify(page.viewportSize()));
     };
     for (const [width, height] of [[1920,1080], [1366,768], [1280,720], [1081,640], [1024,768], [900,600]]) {
       await page.setViewportSize({ width, height });
       await checkViewport();
-      assert.ok(await page.locator('.pd-list').evaluate(el => el.scrollHeight <= el.clientHeight + 1), width + 'px results');
+      await checkLayout();
+      const visible = await page.locator('.pd-list').evaluate(list => {
+        const bottom = Math.min(list.getBoundingClientRect().bottom, list.parentElement.getBoundingClientRect().bottom);
+        return Array.from(list.children).filter(game => game.getBoundingClientRect().bottom <= bottom + 1).length;
+      });
+      console.log(width, height, visible, 'visible games');
+      if (height >= 720) assert.ok(visible >= 5, width + 'px visible games');
       assert.ok(await page.locator('.pd-board').evaluate(el => el.scrollHeight <= el.clientHeight + 1), width + 'px board');
       if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: 'test-artifacts/positions-' + width + '.png' });
     }
     await page.setViewportSize({ width: 1366, height: 768 });
     await click('Reveal solution');
+    const filterWidth = () => page.locator('.pd-grid > :first-child').evaluate(el => el.clientWidth);
+    const collapsedWidth = await filterWidth();
     await page.getByText('Piece counts', { exact: true }).click();
+    assert.equal(await filterWidth(), collapsedWidth, 'Expanding filters must not shift their contents');
     await checkViewport();
-    assert.ok(await page.locator('.pd-details').evaluate(el => el.scrollHeight > el.clientHeight));
+    await page.locator('.pd-details').getByText('Hide solution').waitFor();
     await click('Next page');
     await page.getByText('13 / ' + count, { exact: true }).waitFor();
     const jump = page.getByLabel('Go to page');

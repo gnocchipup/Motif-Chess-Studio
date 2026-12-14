@@ -158,7 +158,7 @@ function browserAnalyser(analyzer: PostGameAnalyzer, maxTimeMs = 10000): Analyse
 
 const th: CSSProperties = { textAlign: 'left', padding: '5px 6px', fontWeight: 500, whiteSpace: 'nowrap', borderBottom: '1px solid rgba(255,255,255,0.14)' };
 const td: CSSProperties = { padding: '3px 5px', verticalAlign: 'middle' };
-const cell: CSSProperties = { width: 46, padding: '2px 4px', background: 'rgba(0,0,0,0.22)', color: 'inherit', border: '1px solid rgba(255,255,255,0.16)', borderRadius: 4 };
+const cell: CSSProperties = { width: 46, padding: '2px 4px', background: 'rgba(0,0,0,0.22)', color: 'inherit', borderRadius: 'var(--control-radius)' };
 const bandWrap: CSSProperties = { display: 'inline-flex', gap: 2 };
 
 export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceChanged, onClose }: Props) {
@@ -303,7 +303,7 @@ export default function MassBuilder({ engineReady, notify, onBusy, onWorkspaceCh
         </p>
       )}
       {!engineReady && <p className="field-caption">Start Stockfish first.</p>}
-      <div style={{ overflowX: 'auto', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8 }}>
+      <div className="table-scroll">
         <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 1560 }}>
           <thead>
             <tr style={{ background: 'rgba(255,255,255,0.04)' }}>

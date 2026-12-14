@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, NotebookPen } from 'lucide-react';
 import { Header } from '../ui';
@@ -13,8 +13,7 @@ import './positions.css';
 const levels = ['inaccuracy', 'mistake', 'blunder'];
 function Miner({ state: s, busy }: { state: Positions; busy: boolean }) {
   const { options: o, configure } = s;
-  return <section className="ga-panel">
-    <h2>Harvest PGN</h2>
+  return <>
     <p>Paste games or choose a PGN file. Lichess eval tags speed up selection. Stockfish checks each candidate before saving.</p>
     <fieldset disabled={s.busy}>
       <input type="file" accept=".pgn,.txt" aria-label="Upload games" onChange={async e => {
@@ -37,6 +36,40 @@ function Miner({ state: s, busy }: { state: Positions; busy: boolean }) {
     {s.mining ? <button className="outline-button" onClick={s.stop}>Stop harvest</button> :
       <button className="primary-button" disabled={busy || s.busy || !s.raw.trim()} onClick={s.mine}>Start harvest</button>}
     {busy && <p>Finish the active game or engine job first.</p>}
+  </>;
+}
+
+export function PositionStorage({ state: s, busy }: { state: Positions; busy: boolean }) {
+  const { db, summary: { total }, report } = s;
+  return <section className="ga pd pd-storage">
+    <h2>Position Motif DB</h2>
+    {s.status && <p role="status">{s.status}</p>}
+    {s.ready ? <>
+      <details className="ga-panel">
+        <summary>Harvest PGN</summary>
+        <Miner state={s} busy={busy}/>
+      </details>
+      <details className="ga-panel">
+        <summary>Manage database</summary>
+        <h3>{total} {total === 1 ? 'position' : 'positions'}</h3>
+        <p>Saved in this browser, separately from Studio backups. Export a SQLite copy before clearing browser data.</p>
+        <button className="outline-button" disabled={s.busy} onClick={() => {
+          void db.call('exportSqliteBytes').then(bytes => downloadFile(bytes.buffer as ArrayBuffer, 'motif-positions.sqlite', 'application/x-sqlite3'))
+            .catch(e => report(String(e)));
+        }}>Export SQLite</button>
+        {['Merge','Replace'].map(action => <p key={action}><label>{action} from SQLite <input type="file" accept=".sqlite,.db,.sqlite3" disabled={s.busy} onChange={e => {
+          const file = e.target.files?.[0]; e.target.value = '';
+          if (!file || (action === 'Replace' && total && !confirm('Replace all saved positions with this database?'))) return;
+          s.report('Reading ' + file.name + '…');
+          void s.update(async () => {
+            const bytes = await file.arrayBuffer();
+            const result = action === 'Merge' ? await db.call('appendSqliteFile', bytes) : await db.call('loadSqliteFile', bytes, file.name);
+            s.change(DEFAULT_EXERCISE_FILTER);
+            return result.total + (result.total === 1 ? ' position' : ' positions') + ' in database.';
+          }).catch(() => {});
+        }}/></label></p>)}
+      </details>
+    </> : !s.status && <p>Opening position database…</p>}
   </section>;
 }
 
@@ -92,52 +125,55 @@ function Filters({ state: s }: { state: Positions }) {
 function Position({ row, study, state }: { row: ExerciseRecord; study: (fen: string) => void; state: Positions }) {
   const [shown, reveal] = useState(false);
   const setup = new Chess(row.fen);
-  return <section className="pd-board">
-    <div className="ga-row"><h3>{row.mover === 'w' ? 'White' : 'Black'} to move</h3><span>Move {row.moveNumber}</span></div>
-    <ChessBoard position={setup} orientation={row.mover} humanColor={row.mover} canMove={false} onMove={() => {}}/>
-    <div className="ga-line">
-      <button className="primary-button" onClick={() => study(row.fen)}><NotebookPen size={15}/> Practice in Study</button>
-      <button onClick={() => reveal(!shown)}>{shown ? 'Hide solution' : 'Reveal solution'}</button>
-    </div>
-    <div className="pd-details">
-      {shown && <div className="ga-panel">
-        <h3>{row.bestPvSan}</h3>
-        <p>Played {row.playedMoveSan} · {row.classification} · {row.evalMate ? (row.evalMate > 0 ? '+M' : '−M') + Math.abs(row.evalMate) : row.evalPawns.toFixed(2)} → {row.evalAfterPawns.toFixed(2)} · {row.winDrop.toFixed(1)}% win chance lost</p>
-        {([['Primary',row.motifs],['Emergent',row.emergentMotifs],['Punishment',row.punishmentMotifs]] as const).map(([label, motifs]) =>
-          motifs?.length ? <div key={label}><strong>{label}</strong>{motifs.map(m => <p key={m.id}><b>{m.label}</b> {m.evidence?.detail}</p>)}</div> : null)}
-        {row.materialLoss && <p>Material lost · {{ p: 'pawn', r: 'rook', b: 'bishop', n: 'knight', q: 'queen', k: 'king' }[row.materialLoss.piece]} on {row.materialLoss.square}</p>}
-        {row.analysis && <p>Depth {row.analysis.depth} · {row.analysis.pvLength} plies · {row.analysis.basis} motifs</p>}
-      </div>}
-      <p>{row.white} vs {row.black} · {row.opening || row.event}</p>
-      <p><code>{row.fen}</code></p>
-    </div>
-    <div className="ga-line">
-      <button onClick={async () => { try { await navigator.clipboard.writeText(row.fen); state.report('FEN copied.'); } catch { state.report(row.fen); } }}>Copy FEN</button>
-      <button onClick={() => downloadFile(setup.pgn(), 'position.pgn', 'application/x-chess-pgn')}>Setup PGN</button>
-      <button disabled={state.busy} onClick={() => {
-        if (row.id && confirm('Remove this position from the database?')) {
-          void state.update(async () => {
-            await state.db.call('deleteExercise', row.id!);
-            return 'Position removed.';
-          }).catch(() => {});
-        }
-      }}>Remove</button>
-    </div>
-  </section>;
+  return <>
+    <section className="pd-board">
+      <div className="ga-row"><h3>{row.mover === 'w' ? 'White' : 'Black'} to move</h3><span>Move {row.moveNumber}</span></div>
+      <ChessBoard position={setup} orientation={row.mover} humanColor={row.mover} canMove={false} onMove={() => {}}/>
+    </section>
+    <aside className="ga-panel pd-details">
+      <h3>Solution</h3>
+      <div className="ga-line">
+        <button className="primary-button" onClick={() => study(row.fen)}><NotebookPen size={15}/> Practice in Study</button>
+        <button onClick={() => reveal(!shown)}>{shown ? 'Hide solution' : 'Reveal solution'}</button>
+      </div>
+      <div>
+        {shown && <div>
+          <h3>{row.bestPvSan}</h3>
+          <p>Played {row.playedMoveSan} · {row.classification} · {row.evalMate ? (row.evalMate > 0 ? '+M' : '−M') + Math.abs(row.evalMate) : row.evalPawns.toFixed(2)} → {row.evalAfterPawns.toFixed(2)} · {row.winDrop.toFixed(1)}% win chance lost</p>
+          {([['Primary',row.motifs],['Emergent',row.emergentMotifs],['Punishment',row.punishmentMotifs]] as const).map(([label, motifs]) =>
+            motifs?.length ? <div key={label}><strong>{label}</strong>{motifs.map(m => <p key={m.id}><b>{m.label}</b> {m.evidence?.detail}</p>)}</div> : null)}
+          {row.materialLoss && <p>Material lost · {{ p: 'pawn', r: 'rook', b: 'bishop', n: 'knight', q: 'queen', k: 'king' }[row.materialLoss.piece]} on {row.materialLoss.square}</p>}
+          {row.analysis && <p>Depth {row.analysis.depth} · {row.analysis.pvLength} plies · {row.analysis.basis} motifs</p>}
+        </div>}
+        <p>{row.white} vs {row.black} · {row.opening || row.event}</p>
+        <p><code>{row.fen}</code></p>
+      </div>
+      <div className="ga-line">
+        <button onClick={async () => { try { await navigator.clipboard.writeText(row.fen); state.report('FEN copied.'); } catch { state.report(row.fen); } }}>Copy FEN</button>
+        <button onClick={() => downloadFile(setup.pgn(), 'position.pgn', 'application/x-chess-pgn')}>Setup PGN</button>
+        <button disabled={state.busy} onClick={() => {
+          if (row.id && confirm('Remove this position from the database?')) {
+            void state.update(async () => {
+              await state.db.call('deleteExercise', row.id!);
+              return 'Position removed.';
+            }).catch(() => {});
+          }
+        }}>Remove</button>
+      </div>
+    </aside>
+  </>;
 }
 
-export default function PositionDb({ state: s, busy, study }: { state: Positions; busy: boolean; study: (fen: string) => void }) {
+export default function PositionDb({ state: s, study }: { state: Positions; study: (fen: string) => void }) {
   const { ready, db, summary, filter, index, select, report } = s;
   const { total } = summary;
-  const [tab, switchTo] = useState<'browse'|'mine'|'manage'>();
-  const current = tab ?? (s.mining ? 'mine' : total || filter.selectedMotifs.length ? 'browse' : 'mine');
   const [page, setPage] = useState<ReturnType<ExerciseSqliteStore['page']>>();
   const [detail, setDetail] = useState<ExerciseRecord>();
   const offset = Math.floor(index / PAGE_SIZE) * PAGE_SIZE;
   useEffect(() => {
     let cancelled = false;
     setPage(undefined);
-    if (!ready || current !== 'browse') return;
+    if (!ready) return;
     const timer = setTimeout(() => {
       db.call('page', filter, offset).then(result => {
         if (cancelled) return;
@@ -146,11 +182,22 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
       }).catch(e => { if (!cancelled) report(String(e)); });
     }, filter.searchQuery ? 180 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [ready, current, db, summary, filter, offset, report, select]);
+  }, [ready, db, summary, filter, offset, report, select]);
 
   const { rows = [], count = 0, start = 0, hints = [] } = page?.start === offset ? page : {};
   const i = Math.min(index, Math.max(0, count - 1));
   const id = rows[i - start]?.id;
+  const selectedGame = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const game = selectedGame.current;
+    const list = game?.parentElement;
+    if (!game || !list) return;
+    const top = game.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + game.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top + game.offsetHeight - list.clientHeight;
+    }
+  }, [id]);
   useEffect(() => {
     let cancelled = false;
     setDetail(undefined);
@@ -162,33 +209,11 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
   const row = detail?.id === id ? detail : undefined;
   if (!ready) return <><Header title="Position Motif DB"/><p>{s.status || 'Opening position database…'}</p></>;
   return <div className="ga pd">
-    <Header title="Position Motif DB" action={<div className="ga-line">
-      <button aria-pressed={current === 'browse'} onClick={() => switchTo('browse')}>Browse · {total}</button>
-      <button aria-pressed={current === 'mine'} onClick={() => switchTo('mine')}>{s.mining ? 'Harvesting…' : 'Harvest PGN'}</button>
-      <button aria-pressed={current === 'manage'} onClick={() => switchTo('manage')}>Manage database</button>
-    </div>}/>
+    <Header title="Position Motif DB"/>
     {s.status && <p role="status">{s.status}</p>}
-    {current === 'mine' && <Miner state={s} busy={busy}/>}
-    {current === 'manage' && <section className="ga-panel"><h2>{total} positions</h2>
-      <p>Saved in this browser, separately from Studio backups. Export a SQLite copy before clearing browser data.</p>
-      <button className="outline-button" disabled={s.busy} onClick={() => {
-        void db.call('exportSqliteBytes').then(bytes => downloadFile(bytes.buffer as ArrayBuffer, 'motif-positions.sqlite', 'application/x-sqlite3'))
-          .catch(e => report(String(e)));
-      }}>Export SQLite</button>
-      {['Merge','Replace'].map(action => <p key={action}><label>{action} from SQLite <input type="file" accept=".sqlite,.db,.sqlite3" disabled={s.busy} onChange={e => {
-        const file = e.target.files?.[0]; e.target.value = '';
-        if (!file || (action === 'Replace' && total && !confirm('Replace all saved positions with this database?'))) return;
-        s.report('Reading ' + file.name + '…');
-        void s.update(async () => {
-          const bytes = await file.arrayBuffer();
-          const result = action === 'Merge' ? await db.call('appendSqliteFile', bytes) : await db.call('loadSqliteFile', bytes, file.name);
-          s.change(DEFAULT_EXERCISE_FILTER);
-          return result.total + (result.total === 1 ? ' position' : ' positions') + ' in database.';
-        }).catch(() => {});
-      }}/></label></p>)}
-    </section>}
-    {current === 'browse' && <div className="pd-grid">
+    <div className="pd-grid">
       <Filters state={s}/>
+      {row && <Position key={row.id} row={row} study={study} state={s}/>}
       <section className="ga-panel pd-results">
         <div className="ga-row"><h3>{page ? count : '…'} {count === 1 ? 'match' : 'matches'}</h3>
           <button disabled={!count} onClick={() => {
@@ -197,7 +222,7 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
         <div className="pd-sort"><select aria-label="Sort positions" value={filter.sort} onChange={e => s.change({ ...filter, sort: e.target.value as ExerciseFilter['sort'] })}>
           {Object.entries(SORT_LABELS).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select>
         {filter.sort === 'random' && <button onClick={() => s.change({ ...filter, shuffleSeed: filter.shuffleSeed + 1 })}>Shuffle</button>}</div>
-        {page && !count && <><p>{total ? 'No matches. Try fewer motifs or wider ranges.' : 'Harvest games or import a SQLite collection to begin.'}</p>
+        {page && !count && <><p>{total ? 'No matches. Try fewer motifs or wider ranges.' : 'Open Data & storage to harvest PGN games or import a SQLite database.'}</p>
           {hints.map(h => <button key={h.label} onClick={() => s.change({ ...filter, motifMatchMode: h.mode,
             selectedMotifs: filter.selectedMotifs.map(m => ({ ...m, active: m.role === 'emergent' || h.activeIds.includes(m.id) })) })}>{h.label} ({h.count})</button>)}</>}
         {!!count && <div className="ga-row">
@@ -206,7 +231,7 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
           <button aria-label="Next position" disabled={i+1 === count} onClick={() => select(i+1)}><ChevronRight/></button>
         </div>}
         <div className="pd-list">
-          {rows.map((r,n) => <button className="pd-game" key={r.id} aria-pressed={start+n === i} onClick={() => select(start+n)}>
+          {rows.map((r,n) => <button className="pd-game" key={r.id} ref={start+n === i ? selectedGame : null} aria-pressed={start+n === i} onClick={() => select(start+n)}>
             <span title={r.white + ' vs ' + r.black}>{r.white} vs {r.black}</span>
             <small>{r.moveNumber}{r.mover === 'w' ? '.' : '…'} · {r.classification}</small>
           </button>)}
@@ -225,7 +250,6 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
           <button type="button" aria-label="Next page" title="Next page" disabled={start+PAGE_SIZE >= count} onClick={() => select(start+PAGE_SIZE)}><ChevronsRight size={18}/></button>
         </form>}
       </section>
-      {row && <Position key={row.fen} row={row} study={study} state={s}/>}
-    </div>}
+    </div>
   </div>;
 }

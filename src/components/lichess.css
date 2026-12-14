@@ -1,21 +1,21 @@
 .ls-view { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
-.ls-panel { background: var(--surface); border: 1px solid var(--line); padding: clamp(16px, 3vw, 30px); display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.ls-panel { background: var(--surface); border-radius: var(--panel-radius); padding: clamp(16px, 3vw, 30px); display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 .ls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 .ls-connection { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
 .ls-row > :last-child { margin-left: auto; }
 .ls-panel h2 { font-size: 19px; font-weight: 600; }
 .ls-view label { font-size: 14px; }
 .ls-panel input { accent-color: var(--gold); vertical-align: middle; }
-.ls-view select { padding: 9px 14px; border: 1px solid var(--line); background: var(--bg); font-size: 13px; }
+.ls-view select { padding: 9px 14px; border-radius: var(--control-radius); background: var(--bg); font-size: 13px; }
 .ls-panel p, .ls-empty { font-size: 13px; line-height: 1.6; color: var(--muted); }
 .ls-panel p:empty { display: none; }
 .ls-panel [role=status] { color: var(--gold-light); }
-.ls-empty { padding: 48px 12px; text-align: center; background: var(--bg); }
+.ls-empty { border-radius: var(--control-radius); padding: 48px 12px; text-align: center; background: var(--bg); }
 .ls-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; font-size: 13px; }
 .ls-metrics strong { display: block; font: 36px 'Instrument Serif', serif; }
 .ls-M { color: var(--gold-light); }
 .ls-L { color: #8ecfbd; }
-.ls-scroll { overflow-x: auto; scrollbar-color: var(--line) var(--bg); }
+.ls-scroll { overflow-x: scroll; }
 .ls-days { display: flex; min-width: 100%; width: max-content; padding: 30px 0 12px; background: var(--bg); }
 .ls-day { width: 108px; flex: 1; text-align: center; font-size: 12px; }
 .ls-day small { display: block; color: var(--muted); }

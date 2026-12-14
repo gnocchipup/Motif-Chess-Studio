@@ -2,6 +2,13 @@
 
 ## Working (verified)
 
+- **Position browser and shared layout (2026-12-14)** The built app passed
+  `tests/positions-browser.mjs` with 100 synthetic records and visible scrollbars.
+  The list showed six full matches at 1366×768 and five at 1280×720. Expanding
+  piece filters preserved the available field width. Opening books imported a
+  downloaded Polyglot file through both file selection and a simulated folder
+  picker. The import controls fit desktop and mobile widths.
+
 - **Tactics and Game analysis layouts (2026-12-14)** The built app passed
   `tests/visualization.mjs` with identical Play and Tactics board bounds at five
   widths from 360 to 1440px. `tests/analysis-browser.mjs` checks the 45% minimum

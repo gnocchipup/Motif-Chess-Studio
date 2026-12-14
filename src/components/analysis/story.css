@@ -3,11 +3,11 @@
   padding: 3px; margin-bottom: 12px;
 }
 .ga-tabs button {
-  flex: 1; border: 1px solid transparent; border-radius: 4px; font-size: 12px;
+  flex: 1; border-radius: var(--control-radius); font-size: 12px;
   color: var(--muted); font-weight: 600; padding: 7px 0;
 }
 .ga-tabs button:hover, .ga-tabs button[aria-pressed=true], .story-open { color: var(--gold-light); }
-.ga-story { position: relative; overflow-y: auto; scrollbar-width: thin; font-size: 13px; }
+.ga-story { position: relative; overflow-y: auto; scrollbar-gutter: stable; font-size: 13px; }
 .ga-story > header { padding: 0 2px 10px; }
 .ga-story h3 { font-size: 14px; line-height: 1.4; }
 .ga-story .ga-row { margin-top: 10px; font-size: 12px; }
@@ -19,11 +19,11 @@
   .ga-wide .ga-insights { grid-column: 2 / 4; }
 }
 .story-chapter {
-  padding: 12px; background: var(--bg); border: 1px solid var(--line);
-  border-radius: 7px; margin-bottom: 10px; cursor: pointer;
+  padding: 12px; background: var(--bg);
+  border-radius: var(--panel-radius); margin-bottom: 10px; cursor: pointer;
 }
-.story-chapter:hover { border-color: var(--muted); }
-.story-chapter.selected { border-color: var(--gold); }
+.story-chapter:hover { background: var(--surface-2); }
+.story-chapter.selected { background: #38392b; }
 .story-chapter-head { display: grid; grid-template-columns: auto 1fr; column-gap: 9px; }
 .story-chapter-no {
   grid-row: span 2; background: var(--surface-2); color: var(--gold-light); text-align: center;

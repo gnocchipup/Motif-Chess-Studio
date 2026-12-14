@@ -23,15 +23,15 @@
 .viz-chip { position: fixed; top: 0; left: 0; aspect-ratio: 1; z-index: 20; }
 .viz-chip:not([hidden]) ~ .board-frame [aria-selected=true]::after { display: none; }
 .viz-chip:not([hidden]) ~ .board-frame .board-square { cursor: grabbing; }
-.viz-panel { background: var(--surface); padding: clamp(14px, 1.6vw, 24px); border: 1px solid var(--line); border-radius: 10px; }
+.viz-panel { background: var(--surface); padding: clamp(14px, 1.6vw, 24px); border-radius: var(--panel-radius); }
 .viz-settings { display: grid; grid-template-columns: 1fr 1.5fr; align-items: end; gap: 9px; margin-bottom: 10px; }
 .viz-settings label { min-width: 0; font-size: 12px; }
-.viz-panel input, .viz-panel select { width: 100%; min-width: 0; height: 42px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 0 9px; font-size: 14px; }
+.viz-panel input, .viz-panel select { width: 100%; min-width: 0; height: 42px; background: var(--bg); color: var(--text); border-radius: var(--panel-radius); padding: 0 9px; font-size: 14px; }
 .viz-settings label > * { margin-top: 5px; }
 .viz-exercise { padding: 18px 0; margin: 10px 0; border-block: 1px solid var(--line); display: grid; gap: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .viz-exercise [role=status]:empty, .viz-moves:empty { display: none; }
-.viz-moves { display: grid; grid-template-columns: 1fr 1fr; max-height: 165px; overflow: auto; color: var(--text); font-variant-numeric: tabular-nums; font-size: 16px; }
-.viz-moves span { padding: 4px 10px; background: var(--surface-2); }
+.viz-moves { display: grid; grid-template-columns: 1fr 1fr; max-height: 165px; overflow: auto; scrollbar-gutter: stable; color: var(--text); font-variant-numeric: tabular-nums; font-size: 16px; }
+.viz-moves span { border-radius: var(--control-radius); padding: 4px 10px; background: var(--surface-2); }
 .viz-strip { display: flex; gap: 3px; flex-wrap: wrap; }
 .viz-strip i { width: 10px; height: 10px; background: #ce7664; border-radius: 2px; }
 .viz-strip .win { background: #86b18a; }
@@ -41,7 +41,7 @@
 .viz-sheet .viz-exercise { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
 @media (min-width: 871px) {
   .viz-toolbar { order: 1; }
-  .viz-panel { grid-area: 1 / 1 / -1; align-self: start; max-height: 100%; overflow: auto; scrollbar-width: thin; }
+  .viz-panel { grid-area: 1 / 1 / -1; align-self: start; max-height: 100%; overflow: auto; scrollbar-gutter: stable; }
   .viz-sheet { grid-column: 3; }
   .viz-moves { max-height: var(--board); }
 }

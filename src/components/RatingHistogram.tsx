@@ -39,7 +39,7 @@ export default function RatingHistogram({ ratings }: { ratings: number[] }) {
 
   const tick: CSSProperties = { position: 'absolute', transform: 'translateX(-50%)', fontSize: 10, whiteSpace: 'nowrap' };
   return (
-    <div style={{ border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8, padding: '10px 12px 6px', marginBottom: 18 }}>
+    <div style={{ background: 'var(--surface)', borderRadius: 'var(--panel-radius)', padding: '10px 12px 6px', marginBottom: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
         <span className="eyebrow">RATING DISTRIBUTION</span>
         <span style={{ fontSize: 11, opacity: 0.6 }}>{ratings.length} bot{ratings.length === 1 ? '' : 's'} · {width}-point buckets</span>

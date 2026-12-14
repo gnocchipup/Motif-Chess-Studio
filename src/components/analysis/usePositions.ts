@@ -6,7 +6,7 @@ import type { ExerciseFilter } from '../../lib/analysis/exercises';
 import { PostGameAnalyzer } from '../../lib/gameAnalysis';
 import type { Review } from './useReview';
 
-export function usePositions(active: boolean) {
+export function usePositions(active: 'positions' | 'storage' | null) {
   const [db] = useState(() => new PositionClient());
   const [ready, setReady] = useState(false);
   const [summary, setSummary] = useState({ total: 0, choices: [] as { id: string; label: string }[] });

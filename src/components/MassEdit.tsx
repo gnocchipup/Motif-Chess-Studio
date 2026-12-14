@@ -43,7 +43,7 @@ function valuesOf(bot: BotProfile): Row {
 
 const th: CSSProperties = { textAlign: 'left', padding: '5px 6px', fontWeight: 500, whiteSpace: 'nowrap', borderBottom: '1px solid rgba(255,255,255,0.14)' };
 const td: CSSProperties = { padding: '3px 5px', verticalAlign: 'middle' };
-const cell: CSSProperties = { width: 46, padding: '2px 4px', background: 'rgba(0,0,0,0.22)', color: 'inherit', border: '1px solid rgba(255,255,255,0.16)', borderRadius: 4 };
+const cell: CSSProperties = { width: 46, padding: '2px 4px', background: 'rgba(0,0,0,0.22)', color: 'inherit', borderRadius: 'var(--control-radius)' };
 const bandWrap: CSSProperties = { display: 'inline-flex', gap: 2 };
 
 export default function MassEdit({ bots, notify, onBusy, onChanged, onClose }: Props) {
@@ -111,7 +111,7 @@ export default function MassEdit({ bots, notify, onBusy, onChanged, onClose }: P
         <span style={{ marginLeft: 'auto', fontSize: 12, opacity: 0.7 }}>{bots.length} bot{bots.length === 1 ? '' : 's'}</span>
       </div>
       {!bots.length && <p className="field-caption">No saved bots yet — build some first.</p>}
-      <div style={{ overflowX: 'auto', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8 }}>
+      <div className="table-scroll">
         <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 940 }}>
           <thead>
             <tr style={{ background: 'rgba(255,255,255,0.04)' }}>

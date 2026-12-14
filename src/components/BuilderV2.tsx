@@ -947,7 +947,7 @@ export default function BuilderV2({ bots, books, engineReady, notify, onBusy, on
               {heldOut.length > 0 && (
                 <div className="sf-fit-card">
                   <div className="motif-results-header"><span>HELD-OUT DRAW</span><span>{heldOut.length} positions the model never trained on · click a row to load it into the inspector</span></div>
-                  <div style={{ maxHeight: 360, overflow: 'auto' }}>
+                  <div className="held-out-scroll">
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
                         <tr style={{ opacity: 0.6 }}>

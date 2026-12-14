@@ -10,11 +10,13 @@ With a keyboard, Tab to **Menu**, press Enter, then Tab through the icons. Press
 
 ## Position Motif DB
 
-Open **Train → Position Motif DB → Harvest PGN** and paste a game or choose a multi-game PGN with headers separating the games. Lichess `[%eval]` comments help shortlist mistakes. Stockfish checks the candidate moves and can scan positions with missing scores. By default the player must start at −1.00 pawns or better, lose at least one pawn of evaluation and give up at least five percentage points of winning chances. All three limits are adjustable.
+Open **Train → Position Motif DB** to browse saved positions. On desktop, use the filters on the left and select a match below the board. **Reveal solution** shows the suggested line and motif explanations on the right. **Practice in Study** opens the position in **PGN / FEN study** with the side to move selected. Return to the database to continue browsing the same results.
+
+Open **Data & storage → Position Motif DB → Harvest PGN** and paste a game or choose a multi-game PGN with headers separating the games. Lichess `[%eval]` comments help shortlist mistakes. Stockfish checks the candidate moves and can scan positions with missing scores. By default the player must start at −1.00 pawns or better, lose at least one pawn of evaluation and give up at least five percentage points of winning chances. All three limits are adjustable.
 
 The database stores the position **before** the error. Each distinct board, side to move, castling rights and en passant target gets one record. Leaving the page stops a harvest. Reimport the file to skip completed positions. From **Game analysis**, save an explained move or all qualifying moves without another engine search. **Find similar** matches primary motifs and material balance, with extra weight for matching emergent motifs.
 
-Choose **Practice in Study** to open the full FEN in **PGN / FEN study** with the side to move selected. Return to the database to continue browsing the same results or reveal the suggested line. The database lives in this browser separately from Studio's JSON backup. Use **Manage database → Export SQLite** to back it up, merge collections or transfer it to another browser.
+Studio's JSON backup excludes the position database. Under **Data & storage → Position Motif DB → Manage database**, use **Export SQLite** to save a copy. **Merge from SQLite** adds positions to the current collection. **Replace from SQLite** replaces the collection.
 
 The database worker reads 12 results per page and fetches the selected exercise separately. **Export .fen** includes every match across all pages. Harvesting saves batches of ten to IndexedDB and flushes the remainder on completion or Stop. Periodic SQLite snapshots consolidate these batches. Keep the tab open until saving finishes. SQLite runs in memory, so loading, replacing and exporting large collections still require enough browser memory and disk space.
 
@@ -418,7 +420,9 @@ imported: the library only gains repertoires something actually opens with.
 
 
 
-On browsers supporting the File System Access API (typically Chrome/Edge in a secure context), **Save to folder** writes `motif-studio-backup.json` to a chosen directory; **Opening books > Open folder** copies its `.bin` files into IndexedDB. This is a copy, not a watched/live folder connection. Linked autosave writes the same workspace backup format, and the browser may ask for file permission again after a reload. Use a downloaded backup before clearing site data or switching browsers. Other browsers can use ordinary file downloads/uploads.
+In **Bots → Opening books**, the **Import books** controls sit above **Create a book** on desktop. **Upload .bin** lets you select one or more Polyglot files. **Open folder** copies every `.bin` file directly inside the selected folder, skipping subfolders. Both options save copies in the browser. Later changes to the original files do not sync.
+
+**Open folder** and **Save to folder** require the File System Access API, typically available in Chrome or Edge in a secure context. **Save to folder** writes `motif-studio-backup.json` to a chosen directory. Linked autosave writes the same workspace backup format, and the browser may ask for file permission again after a reload. Use a downloaded backup before clearing site data or switching browsers. Other browsers can use ordinary file downloads and uploads.
 
 ## Deploying To GitHub Pages
 
