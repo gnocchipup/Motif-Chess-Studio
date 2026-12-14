@@ -15,13 +15,12 @@
 .ls-metrics strong { display: block; font: 36px 'Instrument Serif', serif; }
 .ls-M { color: var(--gold-light); }
 .ls-L { color: #8ecfbd; }
-.ls-scroll { overflow-x: scroll; }
-.ls-days { display: flex; min-width: 100%; width: max-content; padding: 30px 0 12px; background: var(--bg); }
-.ls-day { width: 108px; flex: 1; text-align: center; font-size: 12px; }
+.ls-days { display: flex; padding: 30px 0 12px; background: var(--bg); }
+.ls-day { min-width: 0; flex: 1; text-align: center; font-size: 12px; overflow-wrap: anywhere; }
 .ls-day small { display: block; color: var(--muted); }
-.ls-bars { height: 160px; border-bottom: 1px solid var(--line); margin-bottom: 8px; display: flex; justify-content: center; align-items: end; gap: 5px; }
+.ls-bars { height: 160px; border-bottom: 1px solid var(--line); margin-bottom: 8px; display: flex; justify-content: center; align-items: end; gap: 24px; }
 .ls-bars span { background: currentColor; width: 22px; position: relative; }
-.ls-bars b { position: absolute; inset: -21px 0 auto; }
+.ls-bars b { position: absolute; inset: -21px -11px auto; font-variant-numeric: tabular-nums; }
 @media (max-width: 650px) {
   .ls-metrics { grid-template-columns: 1fr 1fr; }
 }

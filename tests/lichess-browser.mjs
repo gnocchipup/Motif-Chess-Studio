@@ -106,7 +106,8 @@ try {
   await page.getByText('Done. Added 3 games.').waitFor();
   assert.deepEqual(requests, ['blitz', 'rapid', 'classical']);
   const metrics = () => page.locator('.ls-metrics strong').allTextContents();
-  assert.deepEqual(await metrics(), ['3 / 3', '2', '0', '2']);
+  assert.deepEqual(await metrics(), ['3 / 3', '0.67', '0.00', '0.67']);
+  assert.deepEqual(await page.locator('.ls-bars b').allTextContents(), ['0.00', '0.67']);
   const searches = await page.evaluate(() => window.searches);
   assert.ok(searches.length >= 6 && searches.every(s => s === 'go depth 20'));
   await click('Pull games');
@@ -122,7 +123,7 @@ try {
   await page.getByText('No new games found.').waitFor();
   assert.deepEqual(windows.slice(-3), [null, null, null]);
   await page.getByLabel('Time control', { exact: true }).selectOption('rapid');
-  assert.deepEqual(await metrics(), ['1 / 1', '1', '0', '1']);
+  assert.deepEqual(await metrics(), ['1 / 1', '1.00', '0.00', '1.00']);
   for (const width of [1440, 1024, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 780 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.offsetWidth), 0, 'Overflow at ' + width);

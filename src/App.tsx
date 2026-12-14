@@ -232,6 +232,14 @@ export default function App() {
   const [engineBuild, setEngineBuild] = usePersistentState<EngineBuild>('engine.build', 'lite');
 
   const [timeControl, setTimeControl] = useState<TimeControl>(DEFAULT_TIME_CONTROL);
+  const [autoPause, setAutoPause] = useState(() => {
+    try { return localStorage.getItem('motif.autoPause') === 'true'; }
+    catch { return false; }
+  });
+  const [keepAwake, setKeepAwake] = useState(() => {
+    try { return localStorage.getItem('motif.keepAwake') === 'true'; }
+    catch { return false; }
+  });
   const [setupColor, setSetupColor] = useState<Color>('w');
   const [humanColor, setHumanColor] = useState<Color>('w');
   const [orientation, setOrientation] = useState<Color>('w');
@@ -480,6 +488,44 @@ export default function App() {
   }
 
   function showNotice(message: string, error = false) { setNotice({ message, error }); }
+
+  useEffect(() => {
+    if (!keepAwake || gameState !== 'playing' || !navigator.wakeLock) return;
+    let lock: WakeLockSentinel | undefined;
+    let generation = 0;
+    function release() {
+      generation++;
+      const previous = lock;
+      lock = undefined;
+      void previous?.release();
+    }
+    async function syncWakeLock() {
+      if (document.hidden) return release();
+      if (lock && !lock.released) return;
+      const request = ++generation;
+      try {
+        const acquired = await navigator.wakeLock.request('screen');
+        if (request !== generation || document.hidden) {
+          void acquired.release();
+          return;
+        }
+        lock = acquired;
+        acquired.addEventListener('release', () => {
+          if (lock !== acquired) return;
+          lock = undefined;
+          if (!document.hidden) showNotice('The device released the screen lock. Your screen may turn off.');
+        }, { once: true });
+      } catch {
+        if (request === generation && !document.hidden) showNotice('Could not keep the screen awake. Check your power settings.');
+      }
+    }
+    void syncWakeLock();
+    document.addEventListener('visibilitychange', syncWakeLock);
+    return () => {
+      document.removeEventListener('visibilitychange', syncWakeLock);
+      release();
+    };
+  }, [keepAwake, gameState]);
   const engineBusy = gameState === 'playing' || gameState === 'paused' || puzzleBusy || calibBusy || Boolean(builderBusy)
     || tournamentRunner.tournament?.status === 'running' || tournamentRunner.tournament?.status === 'paused'
     || studyRunner.state.status === 'running' || gameAnalysis?.status === 'running';
@@ -606,19 +652,33 @@ export default function App() {
     if (stateRef.current !== 'playing') return false;
     const now = Date.now();
     const elapsed = Math.max(0, now - lastTickRef.current);
+    // Sleep can suspend the timer without a visibility event. Keep the last confirmed clock.
+    if (autoPause && elapsed >= 5000) {
+      pauseGame(lastTickRef.current);
+      return false;
+    }
     lastTickRef.current = now;
-    if (elapsed === 0) return true;
+    if (elapsed === 0 && !(autoPause && document.hidden)) return true;
     const side = gameRef.current.turn();
     const updated = { ...clocksRef.current, [side]: Math.max(0, clocksRef.current[side] - elapsed) };
     clocksRef.current = updated; setDisplayClocks(updated);
     if (updated[side] <= 0) { flagRef.current(side); return false; }
+    if (autoPause && document.hidden) {
+      pauseGame(now);
+      return false;
+    }
     return true;
   }
   syncRef.current = syncClock;
 
   useEffect(() => {
     const timer = window.setInterval(() => { syncRef.current(); }, 100);
-    return () => window.clearInterval(timer);
+    const syncVisibility = () => syncRef.current();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncVisibility);
+    };
   }, []);
 
   function commitMove(from: Square, to: Square, promotion: PieceSymbol | undefined, source: MoveRecord['source'], tacticalNote?: string, searchMs?: number, engineBuild?: 'lite' | 'full'): boolean {
@@ -945,12 +1005,14 @@ export default function App() {
     setGameAnalysis((current) => (current && current.status === 'running' ? { ...current, status: 'stopped' } : current));
   }
 
+  function pauseGame(at: number) {
+    gameTokenRef.current += 1; engineRef.current?.cancel();
+    pausedAtRef.current = at; setThinking(''); clearPremove(); setState('paused');
+  }
+
   function togglePause() {
     if (gameState === 'playing') {
-      syncClock();
-      if (stateRef.current !== 'playing') return;
-      gameTokenRef.current += 1; engineRef.current?.cancel();
-      pausedAtRef.current = Date.now(); setThinking(''); clearPremove(); setState('paused');
+      if (syncClock()) pauseGame(lastTickRef.current);
     } else if (gameState === 'paused') {
       const now = Date.now();
       turnStartedRef.current += now - pausedAtRef.current;
@@ -1657,6 +1719,24 @@ export default function App() {
                         <StageEditor stage={timeControl.primary} onChange={(primary) => setTimeControl((current) => ({ ...current, primary }))} />
                         {timeControl.primary.moves === 'G' ? <div className="no-second-stage"><Info size={14} /> Stage 1 is G. No second stage will be used.</div> : <StageEditor stage={timeControl.secondary} secondary onChange={(secondary) => setTimeControl((current) => ({ ...current, secondary }))} />}
 
+                        <label className="checkbox-field">
+                          <input type="checkbox" checked={autoPause} onChange={event => {
+                            const enabled = event.target.checked;
+                            setAutoPause(enabled);
+                            try { localStorage.setItem('motif.autoPause', String(enabled)); }
+                            catch { showNotice('Auto-pause preference applies to this session only.'); }
+                          }} />
+                          Auto-pause when tab is hidden or device sleeps
+                        </label>
+                        <label className="checkbox-field">
+                          <input type="checkbox" disabled={!navigator.wakeLock} checked={!!navigator.wakeLock && keepAwake} onChange={event => {
+                            const enabled = event.target.checked;
+                            setKeepAwake(enabled);
+                            try { localStorage.setItem('motif.keepAwake', String(enabled)); }
+                            catch { showNotice('Keep-awake preference applies to this session only.'); }
+                          }} />
+                          Keep screen awake during play {navigator.wakeLock ? '(visible tab only)' : '(unavailable here)'}
+                        </label>
                         <div className="setup-actions-row">
                           <button
                             type="button"

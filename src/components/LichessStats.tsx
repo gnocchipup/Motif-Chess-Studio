@@ -4,34 +4,27 @@ import { Header } from './ui';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
 import { connect, watchConnection, forget, isRemembered, setRemembered, request, type Connection } from '../lib/lichessAuth';
 import { exportPath, processGame, speeds, windowKey, type History, type Result } from '../lib/lichessStats';
+import { trends } from '../lib/lichessTrends';
 import './lichess.css';
 
 function Trends({ games }: { games: Result[] }) {
   const [filter, setFilter] = useState('all');
-  const scroll = useRef<HTMLDivElement>(null);
-  const selected = games.filter(g => filter === 'all' || g.speed === filter);
-  const analyzed = selected.filter(g => g.analyzed).sort((a, b) => a.date - b.date);
-  const days = new Map<string, { M: number; L: number; count: number }>();
-  let M = 0, L = 0, other = 0, total = 0, peak = 1;
-  for (const g of analyzed) {
-    const key = new Date(g.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-    const day = days.get(key) ?? { M: 0, L: 0, count: 0 };
-    day.M += g.M;
-    day.L += g.L;
-    day.count++;
-    days.set(key, day);
-    peak = Math.max(peak, day.M, day.L);
-    M += g.M;
-    L += g.L;
-    other += g.other;
-    total += g.blunders;
-  }
+  const chart = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
   useEffect(() => {
-    if (scroll.current) scroll.current.scrollLeft = scroll.current.scrollWidth;
-  }, [filter, days.size]);
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(chart.current!);
+    return () => observer.disconnect();
+  }, []);
+  const selected = games.filter(g => filter === 'all' || g.speed === filter);
+  const analyzed = selected.filter(g => g.analyzed);
+  const { interval, points } = trends(analyzed, width);
+  const peak = Math.max(0, ...points.flatMap(p => [p.M, p.L])) || 1;
+  const average = (key: 'M' | 'L' | 'other' | 'blunders') => analyzed.length
+    ? (analyzed.reduce((sum, g) => sum + g[key], 0) / analyzed.length).toFixed(2) : '—';
   return <section className="ls-panel">
     <div className="ls-row">
-      <h2>Blunders by day</h2>
+      <h2>Blunders per analyzed game</h2>
       <select aria-label="Time control" value={filter} onChange={e => setFilter(e.target.value)}>
         <option value="all">All time controls</option>
         {speeds.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
@@ -39,21 +32,24 @@ function Trends({ games }: { games: Result[] }) {
     </div>
     <div className="ls-metrics">
       <span><strong>{analyzed.length} / {selected.length}</strong>Games analyzed</span>
-      <span><strong>{total}</strong>Blunders (??)</span>
-      <span className="ls-M"><strong>{M}</strong>M · Missed win</span>
-      <span className="ls-L"><strong>{L}</strong>L · Material loss or mate</span>
+      <span><strong>{average('blunders')}</strong>Blunders (??)</span>
+      <span className="ls-M"><strong>{average('M')}</strong>M · Missed win</span>
+      <span className="ls-L"><strong>{average('L')}</strong>L · Material loss or mate</span>
     </div>
-    {days.size ? <div className="ls-scroll" ref={scroll} tabIndex={0} aria-label="Daily blunders, oldest to newest">
-      <div className="ls-days">{[...days].map(([date, d]) =>
-        <div className="ls-day" key={date}>
-          <div className="ls-bars">{(['M', 'L'] as const).map(tag =>
-            <span key={tag} className={'ls-' + tag} style={{ height: (100 * d[tag] / peak) + '%' }}>
-              <b aria-label={tag + ' ' + d[tag]}>{d[tag]}</b>
-            </span>)}</div>
-          <span>{date}</span><small>{d.count} {d.count === 1 ? 'game' : 'games'}</small>
-        </div>)}</div>
-    </div> : <div className="ls-empty">{selected.length ? 'No Lichess computer analysis found for these games.' : 'Pull games to see your daily blunder history.'}</div>}
-    <p>Only analyzed games count toward daily totals. A blunder can have both tags. {other} had neither within the 12-ply check.</p>
+    <div ref={chart}>
+      {points.length ? <>
+        <p>{interval === 'Weekly' ? 'Weekly · weeks starting Monday' : interval}</p>
+        <div className="ls-days">{points.map(d =>
+          <div className="ls-day" key={d.start}>
+            <div className="ls-bars">{(['M', 'L'] as const).map(tag =>
+              <span key={tag} className={'ls-' + tag} style={{ height: (100 * d[tag] / peak) + '%' }}>
+                <b aria-label={tag + ' ' + d[tag].toFixed(2)}>{d[tag].toFixed(2)}</b>
+              </span>)}</div>
+            <span>{d.label}</span><small>{d.count} {d.count === 1 ? 'game' : 'games'}</small>
+          </div>)}</div>
+      </> : <div className="ls-empty">{selected.length ? 'No analyzed games for this selection.' : 'Pull games to see your blunder history.'}</div>}
+    </div>
+    {!!analyzed.length && <p>A blunder can have both tags. On average, {average('other')} blunders per game had neither tag within the 12-ply check.</p>}
   </section>;
 }
 
@@ -141,8 +137,7 @@ export function LichessStats({ histories, save, busyElsewhere }: {
   }
 
   return <div className="view-content ls-view">
-    <Header title="Lichess Stats"
-      description="Track your own Lichess blunders across blitz, rapid and classical games." />
+    <Header title="Lichess Stats" />
     <section className="ls-panel">
       <div className="ls-row">
         <h2>{auth ? '@' + auth.id : 'Lichess account'}</h2>

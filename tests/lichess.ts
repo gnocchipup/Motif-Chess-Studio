@@ -5,6 +5,23 @@ import { exportPath, processGame, mergeHistory, windowKey, type Result } from '.
 import { exportWorkspace, importWorkspace } from '../src/lib/storage';
 import { DEFAULT_USER } from '../src/lib/types';
 import { PostGameAnalyzer } from '../src/lib/gameAnalysis';
+import { trends } from '../src/lib/lichessTrends';
+
+{
+  const dates = [[2024, 0, 1], [2024, 0, 2], [2024, 0, 8], [2024, 1, 1], [2025, 0, 1]];
+  const games: Result[] = dates.map(([year, month, day], i) => ({
+    id: String(i), date: new Date(year, month, day).getTime(), speed: 'rapid', rated: true,
+    analyzed: true, M: i, L: 0, blunders: i, other: 0,
+  }));
+  for (const [i, interval] of ['All time', 'Yearly', 'Monthly', 'Weekly', 'Daily'].entries()) {
+    const chart = trends(games, (i + 1) * 110);
+    assert.equal(chart.interval, interval);
+    assert.equal(chart.points.length, i + 1);
+    assert.equal(chart.points.reduce((sum, p) => sum + p.count, 0), 5);
+  }
+  assert.equal(trends(games, 440).points[0].M, 0.5);
+  assert.equal(trends(games, 220).points[0].M, 1.5);
+}
 
 for (const [rated, casual, expected] of [[true,true,null],[true,false,'true'],[false,true,'false']] as const) {
   const params = new URL(exportPath('alice', 'rapid', rated, casual), 'https://lichess.org').searchParams;
