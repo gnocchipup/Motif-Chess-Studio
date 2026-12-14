@@ -13,7 +13,7 @@ try {
   };
   await page.route('https://lichess.org/api/puzzle/next**', route => route.fulfill({ json: fixture }));
   const button = name => page.getByRole('button', { name, exact: true });
-  const panel = page.locator('.viz-panel');
+  const panel = page.locator('.visualization');
   const check = async text => panel.getByText(text, { exact: true }).first().waitFor();
   const load = async () => {
     await button('New puzzle').click();
@@ -25,7 +25,27 @@ try {
     await navigate(page, 'Tactics');
     await panel.waitFor();
   }
-  await open();
+  await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
+  await boot(page);
+  for (const width of [360, 870, 871, 1440, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const board = page.locator('.view-play .board-frame');
+    await board.waitFor();
+    const play = await board.boundingBox();
+    await navigate(page, 'Tactics');
+    await panel.waitFor();
+    const tactics = await panel.locator('.board-frame').boundingBox();
+    assert.deepEqual(tactics, play, `Board bounds at ${width}px`);
+    if (width > 870) {
+      const setup = await panel.locator('.viz-settings').boundingBox();
+      const sheet = await panel.locator('.viz-sheet').boundingBox();
+      assert.ok(setup.x + setup.width < tactics.x && sheet.x > tactics.x + tactics.width);
+    }
+    await navigate(page, 'Play a game');
+    await panel.waitFor({ state: 'detached' });
+    await board.waitFor();
+  }
+  await navigate(page, 'Tactics');
   await load();
   await check('3. Qh5');
   assert.equal(await panel.getByText(/mateIn1/).count(), 0);

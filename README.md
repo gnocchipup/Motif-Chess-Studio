@@ -22,6 +22,8 @@ Run `node --import tsx tests/positions-scale.ts` to check pagination, filtering,
 
 ## Visualization puzzles
 
+On desktop, switching between **Play a game** and **Tactics** keeps the board centered at the same size and position. Puzzle settings, instructions and ratings are on the left. The move list, answer field and hints are on the right.
+
 Choose **Train → Tactics** to solve puzzles from a frozen board. Each plies-back setting has a separate local rating starting at 1500. A wrong move or reveal counts as one local loss. You can retry without another rating change.
 
 Guests receive anonymous Lichess puzzles. Connect through **Lichess Stats** to use your personal queue. If you connected before puzzle permissions were added, disconnect and reconnect once. Completed lines are submitted as **unrated** wins or losses on Lichess. Reveals and skips are never submitted, so Lichess may serve the same puzzle again.
@@ -297,7 +299,9 @@ Open **Train → Game analysis** and paste or upload one PGN, or choose **Use sa
 
 Choose **Analyze game** to scan every position and calculate accuracy for both players. Stockfish then compares up to five candidate lines at inaccuracies, mistakes and blunders. Select a flagged move to compare the best line with the played move and the engine’s suggested reply. Click a motif to see the position and highlighted square that support it.
 
-- **Positive scores favor White.** Negative scores favor Black. The side to move and board orientation never change the signs.
+On desktop, **Insights**, **Game Story** and **Story Graph** share the right panel, which takes up at least 45% of the workspace. The board and **Advantage** graph are on the left, with notation in the middle.
+
+- Read the evaluation in the **Advantage** graph header. **Positive scores favor White.** Negative scores favor Black. The side to move and board orientation never change the signs.
 - The default target is depth 20, matching Play review, with eight plies per explanation and all motifs enabled. The explanation length does not change the 12-ply blunder check. Searches are time-limited, so the engine may stop short of the target. Change the settings and choose **Reanalyze** to apply them.
 - Use the arrow keys to step through moves, Home and End to jump to the start or finish, F to flip the board and Escape to leave a preview.
 - Leaving the workspace stops a running search. The current review stays available until you load another game, choose **New game** or refresh the page.

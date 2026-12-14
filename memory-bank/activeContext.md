@@ -11,11 +11,19 @@ the compact scoresheet centered vertically beside the board. The large clocks si
 against the board-facing edge. Move history scrolls between the player rows.
 Review keeps the board fixed and shows the score after the last move.
 
+Tactics shares Play’s board size and position. Keep puzzle setup, instructions and
+ratings on the left and move entry, history and hints on the right. Avoid scaling
+the board when switching views.
+
 Lichess connections default to the current tab. Remember this device is opt-in
 before or after sign-in. Turning it off retains the current tab's access. Disconnect
 removes the connection and requests revocation. Saved game history survives.
 
 ## Standalone game analysis (2026-12-14)
+
+Reserve at least 45% of the desktop grid for Insights and the two story views.
+Show the White-relative score in the Advantage header. The graph is 130px tall,
+or 110px during previews to leave room for Back to game.
 
 Under Train → Game analysis, import one PGN, including a custom
 FEN start, or open a finished game from Play. Replay works without the engine. The

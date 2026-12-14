@@ -1555,9 +1555,9 @@ export default function App() {
                 <div className={`play-grid ${phoneReview ? 'review-grid' : ''}`}>
                   <section className="board-area" aria-label="Live chess game">
                     {compactPlay && topPlayer}
-                    <motion.div className="board-motion" initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.48, ease: 'easeOut' }}>
+                    <div className="board-motion">
                       <ChessBoard position={viewedPosition} humanColor={humanColor} orientation={orientation} canMove={gameState === 'playing' && !isHistorical && turn === humanColor} lastMove={lastMove} premove={premove} allowPremove={gameState === 'playing' && !isHistorical && turn !== humanColor} onPremove={queuePremove} onCancelPremove={clearPremove} onMove={(from, to, promotion) => commitMove(from, to, promotion, 'human')} />
-                    </motion.div>
+                    </div>
                     {compactPlay && bottomPlayer}
                     {compactPlay && lineNote && <div className="line-banner" role="status"><Info size={14} /> {lineNote}</div>}
                     <div className="board-footer">

@@ -219,9 +219,9 @@ export default function Visualization({ ratings, onResult }: Props) {
 
   const visible = exercise ? [...exercise.context, ...exercise.line.slice(0, index)] : [];
   return (
-    <section className="visualization" aria-label="Chess visualization">
-      <div>
-        <div className="viz-row">
+    <section className="visualization play-grid" aria-label="Chess visualization">
+      <div className="board-area">
+        <div className="viz-row viz-toolbar">
           <h2>Visualization</h2>
           <button className="board-tool viz-flip" aria-label="Flip board" aria-pressed={flip}
             title="Flip board (F)" onClick={() => setFlip(!flip)}>
@@ -283,6 +283,23 @@ export default function Visualization({ ratings, onResult }: Props) {
             <h3>{done ? 'Completed line' : (color === 'w' ? 'White' : 'Black') + ' to play'}</h3>
             {exercise.back < exercise.depth && <p>Only {exercise.back} plies available. Rated at your selected setting of {exercise.depth}.</p>}
             {!done && <p>{visible.length ? 'Play these moves in your head, then find the best continuation.' : 'Find the best move from the diagram.'}</p>}
+          </>}
+        </div>
+        <div className="viz-row">
+          <span>{solved} solved · {session.length - solved} failed</span>
+          <button className="board-tool" onClick={() => setSession([])}>Reset session</button>
+        </div>
+        <div className="viz-strip">{session.slice(-40).map((win, i) => <i key={i} className={win ? 'win' : ''} />)}</div>
+        {ratings && <details><summary>Ratings by plies back</summary>
+          {Object.entries(ratings).map(([back, entry]) => <div key={back} className="viz-row">
+            <span>{back} plies back</span><span>{Math.round(entry.rating)} · {entry.games_played} rated</span>
+          </div>)}
+        </details>}
+      </div>
+      <div className="viz-panel viz-sheet">
+        <h2>Move list</h2>
+        <div className="viz-exercise">
+          {!exercise ? <p>Start a puzzle to see the moves here.</p> : <>
             <div className="viz-moves" ref={moves}>
               {visible.map((move, i) => {
                 const number = move.before.split(' ')[5];
@@ -315,16 +332,6 @@ export default function Visualization({ ratings, onResult }: Props) {
           </>}
           <div role="status">{valid ? message : 'Enter a whole number of plies, starting at 0.'}</div>
         </div>
-        <div className="viz-row">
-          <span>{solved} solved · {session.length - solved} failed</span>
-          <button className="board-tool" onClick={() => setSession([])}>Reset session</button>
-        </div>
-        <div className="viz-strip">{session.slice(-40).map((win, i) => <i key={i} className={win ? 'win' : ''} />)}</div>
-        {ratings && <details><summary>Ratings by plies back</summary>
-          {Object.entries(ratings).map(([back, entry]) => <div key={back} className="viz-row">
-            <span>{back} plies back</span><span>{Math.round(entry.rating)} · {entry.games_played} rated</span>
-          </div>)}
-        </details>}
       </div>
     </section>
   );

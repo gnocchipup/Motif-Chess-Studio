@@ -1,8 +1,4 @@
 .visualization {
-  display: grid;
-  grid-template-columns: minmax(0, min(72dvh, 720px)) minmax(335px, 430px);
-  gap: clamp(18px, 3vw, 48px);
-  align-items: start;
   color: var(--muted);
   font-size: 13px;
 }
@@ -28,7 +24,7 @@
 .viz-chip:not([hidden]) ~ .board-frame [aria-selected=true]::after { display: none; }
 .viz-chip:not([hidden]) ~ .board-frame .board-square { cursor: grabbing; }
 .viz-panel { background: var(--surface); padding: clamp(14px, 1.6vw, 24px); border: 1px solid var(--line); border-radius: 10px; }
-.viz-settings { display: grid; grid-template-columns: 1fr 1.4fr auto; align-items: end; gap: 9px; margin-bottom: 10px; }
+.viz-settings { display: grid; grid-template-columns: 1fr 1.5fr; align-items: end; gap: 9px; margin-bottom: 10px; }
 .viz-settings label { min-width: 0; font-size: 12px; }
 .viz-panel input, .viz-panel select { width: 100%; min-width: 0; height: 42px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 0 9px; font-size: 14px; }
 .viz-settings label > * { margin-top: 5px; }
@@ -40,18 +36,17 @@
 .viz-strip i { width: 10px; height: 10px; background: #ce7664; border-radius: 2px; }
 .viz-strip .win { background: #86b18a; }
 .viz-panel summary { cursor: pointer; margin-top: 14px; color: var(--text); }
-@media (max-width: 1150px) {
-  .viz-settings { grid-template-columns: 1fr 1.5fr; }
-  .viz-settings button { grid-column: 1 / -1; }
+
+.viz-settings button { grid-column: 1 / -1; }
+.viz-sheet .viz-exercise { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+@media (min-width: 871px) {
+  .viz-toolbar { order: 1; }
+  .viz-panel { grid-area: 1 / 1 / -1; align-self: start; max-height: 100%; overflow: auto; scrollbar-width: thin; }
+  .viz-sheet { grid-column: 3; }
+  .viz-moves { max-height: var(--board); }
 }
-@media (max-width: 960px) {
-  .visualization { grid-template-columns: minmax(0, 560px); justify-content: center; gap: 8px; }
-  .viz-board { max-width: 52dvh; margin: auto; }
-  .viz-settings { grid-template-columns: 1fr 1.5fr auto; }
-  .viz-settings button { grid-column: auto; padding: 0 10px; }
-  .viz-settings svg { display: none; }
-}
-@media (max-width: 390px) {
-  .viz-settings { grid-template-columns: 1fr 1.5fr; }
-  .viz-settings button { grid-column: 1 / -1; }
+@media (max-width: 870px) {
+  .visualization { gap: 10px; max-width: 620px; }
+  .viz-toolbar { min-height: 41px; margin-bottom: 7px; }
+  .viz-toolbar h2 { font-size: 15px; }
 }

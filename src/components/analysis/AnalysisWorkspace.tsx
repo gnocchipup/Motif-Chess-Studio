@@ -125,7 +125,6 @@ export default function AnalysisWorkspace(props: Props) {
   const grade = report?.moves[ply - 1];
   const flags = report?.moves.filter(flagged) ?? [];
   const count = Object.keys(insights).length;
-  const evaluation = report?.positions[ply];
   const progress = phase === 'scan' ? (report?.completedPlies ?? 0) / last : count / Math.max(1, flags.length);
   function player(color: 'w' | 'b') {
     const side = color === 'w' ? 'White' : 'Black';
@@ -153,8 +152,7 @@ export default function AnalysisWorkspace(props: Props) {
         </button>
         <button aria-label="Flip board" onClick={() => setFlip(!flip)}><ArrowDownUp/></button>
       </div>
-      {preview ? <button className="ga-return" onClick={() => show(undefined)}>← Back to game · {preview.title}</button> :
-        <div className="ga-row"><span>White’s perspective</span><strong>{evaluation?.evalLabel ?? '—'}</strong></div>}
+      {preview && <button className="ga-return" onClick={() => show(undefined)}>← Back to game · {preview.title}</button>}
       {report && report.positions.length > 1 && <GameCharts fitChart analysis={report} currentPly={ply}
         prefix={index => index ? prefix(moves[index - 1]) : 'Start'} onSelectPly={go}/>}
     </section>

@@ -40,14 +40,17 @@ try {
   assert.equal(await page.locator('.ga-nav .ga-study').count(), 1);
   await page.waitForFunction(() => {
     const chart = document.querySelector('.ga-board .eval-chart-svg');
-    return chart.clientHeight >= 100 && Math.abs(chart.viewBox.baseVal.height * chart.clientWidth / 420 - chart.clientHeight) < 1;
+    return chart.clientHeight >= 130 && Math.abs(chart.viewBox.baseVal.height * chart.clientWidth / 420 - chart.clientHeight) < 1;
   });
   await click('Expand graph');
   assert.equal(await page.locator('.ga-moves').isVisible(), false);
   await click('Collapse graph');
   await click('Insights');
-  for (const [width, height] of [[1100, 650], [1440, 900], [1366, 768]]) {
+  for (const [width, height] of [[1081, 800], [1100, 650], [1440, 900], [1366, 768]]) {
     await page.setViewportSize({ width, height });
+    const grid = await page.locator('.ga-grid').boundingBox();
+    const insights = await page.locator('.ga-insights').boundingBox();
+    assert.ok(insights.width >= grid.width * 0.45 - 0.02, 'Insights width at ' + width);
     const fits = await page.evaluate(() => {
       const root = document.documentElement;
       return root.scrollHeight <= innerHeight && root.scrollWidth <= innerWidth &&
@@ -65,7 +68,8 @@ try {
   await navigate(page, 'Game analysis');
   await page.locator('.ga-moves button').first().waitFor();
   await click('Last position');
-  assert.equal(await page.locator('.ga-board .ga-row strong').innerText(), '0-1');
+  const score = page.locator('.ga-board .chart-readout');
+  assert.match(await score.innerText(), /· 0-1/);
   await click('New game');
   await pgn.fill('1. f3 e5 2. g4 Qh4# 0-1');
   await click('Analyze game');
@@ -82,11 +86,10 @@ try {
   await click('Analyze game');
   await page.getByText(/Review complete/).waitFor({ timeout: 30000 });
   await click('First position');
-  const score = page.locator('.ga-board .ga-row strong');
-  assert.match(await score.innerText(), /^(\+|#)/);
+  assert.match(await score.innerText(), /^Start · (\+|#)/);
   await click('Flip board');
   await page.keyboard.press('ArrowRight');
-  assert.match(await score.innerText(), /^(\+|#)/);
+  assert.match(await score.innerText(), /^27\.\.\. Kd7.* · (\+|#)/);
   assert.match(await page.locator('.ga-nav span').innerText(), /^27\.\.\. Kd7/);
   await page.setViewportSize({ width: 360, height: 780 });
   await page.screenshot({ path: 'test-artifacts/analysis-mobile.png', fullPage: true });
@@ -101,9 +104,9 @@ try {
   await click('Analyze game');
   await page.getByText(/Review complete/).waitFor();
   await click('First position');
-  assert.match(await score.innerText(), /^-/);
+  assert.match(await score.innerText(), /· -/);
   await click('Next move');
-  assert.match(await score.innerText(), /^-/);
+  assert.match(await score.innerText(), /· -/);
   await click('Game Story');
   await page.getByText(/needs at least six/).waitFor();
   await click('New game');

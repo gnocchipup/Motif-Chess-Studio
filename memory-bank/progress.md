@@ -2,6 +2,11 @@
 
 ## Working (verified)
 
+- **Tactics and Game analysis layouts (2026-12-14)** The built app passed
+  `tests/visualization.mjs` with identical Play and Tactics board bounds at five
+  widths from 360 to 1440px. `tests/analysis-browser.mjs` checks the 45% minimum
+  for Insights, the taller Advantage graph and White-relative scores in its header.
+
 - **Play, navigation and remembered Lichess access (2026-12-14)** The desktop
   scoresheet centers beside the board with large clocks along the board edge.
   Navigation arrows sit above the scrolling moves, and the final score follows
@@ -15,7 +20,7 @@
 - **Game Story and Story Graph (2026-12-14)** added chapter navigation, three detail
   settings, motif timelines and active squares. Analysis adds turning points without
   extra engine searches. Moving Study into the navigation row freed space for the
-  110px main chart. Nine story tests cover segmentation, replay, partial grades and
+  main chart. Nine story tests cover segmentation, replay, partial grades and
   custom starts. The analysis browser suite checks board sync, graph expansion,
   mobile widths, Study handoff and a 200-ply replay.
 

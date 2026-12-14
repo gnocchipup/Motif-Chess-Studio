@@ -1,5 +1,17 @@
 # System Patterns
 
+## Board layouts
+
+Play and Tactics share the content padding, query container and `.play-grid` rules
+in `src/index.css`. From 871px up, both use `.board-area` in the center column.
+Below that breakpoint, the Tactics toolbar occupies the same space above the board
+as the top player row in Play setup.
+
+Game analysis uses a separate `.ga-grid` from 1081px wide and 580px high.
+The board column is capped by both width and height so extra space flows to
+`.ga-insights`. Keep the evaluation in `GameCharts`. The preview return button
+immediately precedes `.game-charts`, which lets CSS shorten the graph during previews.
+
 ## Game Story
 
 `storyAdapter.ts` joins the played moves from `readGame` to optional report grades

@@ -26,7 +26,8 @@
 .ga-controls button { min-height: 36px; padding: 0 13px; }
 .ga-grid { display: grid; gap: 16px; }
 .ga-nav .ga-study { color: var(--gold-light); border-left: 1px solid var(--line); }
-.ga-grid .eval-chart-svg { height: 110px; }
+.ga-grid .eval-chart-svg { height: 130px; }
+.ga-grid .ga-return + .game-charts .eval-chart-svg { height: 110px; }
 .ga-grid .ga-controls { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
 .ga-grid .ga-controls button { grid-column: 1 / -1; width: 100%; }
 .ga-grid .ga-controls button:last-child { grid-row: 2; }
@@ -67,8 +68,14 @@
 @media (min-width: 1081px) and (min-height: 580px) {
   .view-analysis .content:has(.ga-grid) { padding: 16px 22px; }
   .view-analysis .view-content:has(.ga-grid) { display: flex; flex-direction: column; height: calc(100dvh - var(--header-height) - 32px); }
-  .ga-grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1.2fr) minmax(266px, .78fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; }
-  .ga-grid .ga-board { position: static; max-width: calc(100dvh - 362px); margin: 0 auto; }
+  .ga-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: minmax(0, min(32%, 100dvh - 382px)) clamp(244px, 20%, 294px) minmax(45%, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .ga-grid .ga-board { position: static; max-width: none; margin: 0 auto; }
   .ga-grid .ga-player { height: 29px; }
 
   .ga-panel { display: flex; flex-direction: column; padding: 12px; min-height: 0; }
