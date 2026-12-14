@@ -64,6 +64,26 @@ try {
     await click('Browse · ' + count);
     await page.getByText(count + ' matches', { exact: true }).waitFor();
     assert.equal(await page.locator('.pd-game').count(), 12);
+    await page.locator('.pd-board').waitFor();
+    const checkViewport = async () => {
+      const overflow = await page.evaluate(() => {
+        const root = document.documentElement;
+        return [root.scrollHeight - innerHeight, root.scrollWidth - innerWidth];
+      });
+      assert.deepEqual(overflow, [0, 0], JSON.stringify(page.viewportSize()));
+    };
+    for (const [width, height] of [[1920,1080], [1366,768], [1280,720], [1081,640], [1024,768], [900,600]]) {
+      await page.setViewportSize({ width, height });
+      await checkViewport();
+      assert.ok(await page.locator('.pd-list').evaluate(el => el.scrollHeight <= el.clientHeight + 1), width + 'px results');
+      assert.ok(await page.locator('.pd-board').evaluate(el => el.scrollHeight <= el.clientHeight + 1), width + 'px board');
+      if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: 'test-artifacts/positions-' + width + '.png' });
+    }
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await click('Reveal solution');
+    await page.getByText('Piece counts', { exact: true }).click();
+    await checkViewport();
+    assert.ok(await page.locator('.pd-details').evaluate(el => el.scrollHeight > el.clientHeight));
     await click('Next page');
     await page.getByText('13 / ' + count, { exact: true }).waitFor();
     const jump = page.getByLabel('Go to page');

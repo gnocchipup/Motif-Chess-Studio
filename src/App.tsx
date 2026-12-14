@@ -1501,7 +1501,6 @@ export default function App() {
             )}
             {view === 'positions' && (
               <motion.div key={view} className="view-content" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                <Header title="Position Motif DB" />
                 <PositionDb state={positions} busy={engineBusy} study={openStudy}/>
               </motion.div>
             )}

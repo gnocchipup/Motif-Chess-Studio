@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Chess } from 'chess.js';
-import { ChevronLeft, ChevronRight, NotebookPen } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, NotebookPen } from 'lucide-react';
+import { Header } from '../ui';
 import ChessBoard from '../ChessBoard';
 import type { ExerciseSqliteStore } from '../../lib/analysis/exerciseDb';
 import { PAGE_SIZE, DEFAULT_EXERCISE_FILTER, MAIN_MOTIF_COUNT_TICKS, EMERGENT_MOTIF_COUNT_TICKS, PIECE_KEYS, SORT_LABELS } from '../../lib/analysis/positionFilters';
@@ -98,16 +99,18 @@ function Position({ row, study, state }: { row: ExerciseRecord; study: (fen: str
       <button className="primary-button" onClick={() => study(row.fen)}><NotebookPen size={15}/> Practice in Study</button>
       <button onClick={() => reveal(!shown)}>{shown ? 'Hide solution' : 'Reveal solution'}</button>
     </div>
-    {shown && <div className="ga-panel">
-      <h3>{row.bestPvSan}</h3>
-      <p>Played {row.playedMoveSan} · {row.classification} · {row.evalMate ? (row.evalMate > 0 ? '+M' : '−M') + Math.abs(row.evalMate) : row.evalPawns.toFixed(2)} → {row.evalAfterPawns.toFixed(2)} · {row.winDrop.toFixed(1)}% win chance lost</p>
-      {([['Primary',row.motifs],['Emergent',row.emergentMotifs],['Punishment',row.punishmentMotifs]] as const).map(([label, motifs]) =>
-        motifs?.length ? <div key={label}><strong>{label}</strong>{motifs.map(m => <p key={m.id}><b>{m.label}</b> {m.evidence?.detail}</p>)}</div> : null)}
-      {row.materialLoss && <p>Material lost · {{ p: 'pawn', r: 'rook', b: 'bishop', n: 'knight', q: 'queen', k: 'king' }[row.materialLoss.piece]} on {row.materialLoss.square}</p>}
-      {row.analysis && <p>Depth {row.analysis.depth} · {row.analysis.pvLength} plies · {row.analysis.basis} motifs</p>}
-    </div>}
-    <p>{row.white} vs {row.black} · {row.opening || row.event}</p>
-    <p><code>{row.fen}</code></p>
+    <div className="pd-details">
+      {shown && <div className="ga-panel">
+        <h3>{row.bestPvSan}</h3>
+        <p>Played {row.playedMoveSan} · {row.classification} · {row.evalMate ? (row.evalMate > 0 ? '+M' : '−M') + Math.abs(row.evalMate) : row.evalPawns.toFixed(2)} → {row.evalAfterPawns.toFixed(2)} · {row.winDrop.toFixed(1)}% win chance lost</p>
+        {([['Primary',row.motifs],['Emergent',row.emergentMotifs],['Punishment',row.punishmentMotifs]] as const).map(([label, motifs]) =>
+          motifs?.length ? <div key={label}><strong>{label}</strong>{motifs.map(m => <p key={m.id}><b>{m.label}</b> {m.evidence?.detail}</p>)}</div> : null)}
+        {row.materialLoss && <p>Material lost · {{ p: 'pawn', r: 'rook', b: 'bishop', n: 'knight', q: 'queen', k: 'king' }[row.materialLoss.piece]} on {row.materialLoss.square}</p>}
+        {row.analysis && <p>Depth {row.analysis.depth} · {row.analysis.pvLength} plies · {row.analysis.basis} motifs</p>}
+      </div>}
+      <p>{row.white} vs {row.black} · {row.opening || row.event}</p>
+      <p><code>{row.fen}</code></p>
+    </div>
     <div className="ga-line">
       <button onClick={async () => { try { await navigator.clipboard.writeText(row.fen); state.report('FEN copied.'); } catch { state.report(row.fen); } }}>Copy FEN</button>
       <button onClick={() => downloadFile(setup.pgn(), 'position.pgn', 'application/x-chess-pgn')}>Setup PGN</button>
@@ -157,13 +160,13 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
     return () => { cancelled = true; };
   }, [db, id, summary, report]);
   const row = detail?.id === id ? detail : undefined;
-  if (!ready) return <p>{s.status || 'Opening position database…'}</p>;
+  if (!ready) return <><Header title="Position Motif DB"/><p>{s.status || 'Opening position database…'}</p></>;
   return <div className="ga pd">
-    <div className="ga-line">
+    <Header title="Position Motif DB" action={<div className="ga-line">
       <button aria-pressed={current === 'browse'} onClick={() => switchTo('browse')}>Browse · {total}</button>
       <button aria-pressed={current === 'mine'} onClick={() => switchTo('mine')}>{s.mining ? 'Harvesting…' : 'Harvest PGN'}</button>
       <button aria-pressed={current === 'manage'} onClick={() => switchTo('manage')}>Manage database</button>
-    </div>
+    </div>}/>
     {s.status && <p role="status">{s.status}</p>}
     {current === 'mine' && <Miner state={s} busy={busy}/>}
     {current === 'manage' && <section className="ga-panel"><h2>{total} positions</h2>
@@ -186,14 +189,14 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
     </section>}
     {current === 'browse' && <div className="pd-grid">
       <Filters state={s}/>
-      <section className="ga-panel">
+      <section className="ga-panel pd-results">
         <div className="ga-row"><h3>{page ? count : '…'} {count === 1 ? 'match' : 'matches'}</h3>
           <button disabled={!count} onClick={() => {
             void db.call('exportFens', filter).then(blob => downloadFile(blob, 'positions.fen', 'text/plain')).catch(e => report(String(e)));
           }}>Export .fen</button></div>
-        <select aria-label="Sort positions" value={filter.sort} onChange={e => s.change({ ...filter, sort: e.target.value as ExerciseFilter['sort'] })}>
+        <div className="pd-sort"><select aria-label="Sort positions" value={filter.sort} onChange={e => s.change({ ...filter, sort: e.target.value as ExerciseFilter['sort'] })}>
           {Object.entries(SORT_LABELS).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select>
-        {filter.sort === 'random' && <button onClick={() => s.change({ ...filter, shuffleSeed: filter.shuffleSeed + 1 })}>Shuffle</button>}
+        {filter.sort === 'random' && <button onClick={() => s.change({ ...filter, shuffleSeed: filter.shuffleSeed + 1 })}>Shuffle</button>}</div>
         {page && !count && <><p>{total ? 'No matches. Try fewer motifs or wider ranges.' : 'Harvest games or import a SQLite collection to begin.'}</p>
           {hints.map(h => <button key={h.label} onClick={() => s.change({ ...filter, motifMatchMode: h.mode,
             selectedMotifs: filter.selectedMotifs.map(m => ({ ...m, active: m.role === 'emergent' || h.activeIds.includes(m.id) })) })}>{h.label} ({h.count})</button>)}</>}
@@ -202,23 +205,25 @@ export default function PositionDb({ state: s, busy, study }: { state: Positions
           <span>{i+1} / {count}</span>
           <button aria-label="Next position" disabled={i+1 === count} onClick={() => select(i+1)}><ChevronRight/></button>
         </div>}
-        {count > PAGE_SIZE && <div className="ga-row">
-          <button disabled={!start} onClick={() => select(start-PAGE_SIZE)}>Previous page</button>
-          <button disabled={start+PAGE_SIZE >= count} onClick={() => select(start+PAGE_SIZE)}>Next page</button>
-        </div>}
-        {count > PAGE_SIZE && <form className="ga-row" key={start} onSubmit={e => {
+        <div className="pd-list">
+          {rows.map((r,n) => <button className="pd-game" key={r.id} aria-pressed={start+n === i} onClick={() => select(start+n)}>
+            <span title={r.white + ' vs ' + r.black}>{r.white} vs {r.black}</span>
+            <small>{r.moveNumber}{r.mover === 'w' ? '.' : '…'} · {r.classification}</small>
+          </button>)}
+        </div>
+        {count > PAGE_SIZE && <form className="pd-pages" key={start} onSubmit={e => {
           e.preventDefault();
           const target = Number(new FormData(e.currentTarget).get('page'));
           select((target - 1) * PAGE_SIZE);
         }}>
+          <button type="button" aria-label="Previous page" title="Previous page" disabled={!start} onClick={() => select(start-PAGE_SIZE)}><ChevronsLeft size={18}/></button>
           <label>Page {1 + start / PAGE_SIZE} of {Math.ceil(count / PAGE_SIZE)}
             <input name="page" aria-label="Go to page" type="number" required min={1}
               max={Math.ceil(count / PAGE_SIZE)} defaultValue={1 + start / PAGE_SIZE}/>
           </label>
           <button type="submit">Go</button>
+          <button type="button" aria-label="Next page" title="Next page" disabled={start+PAGE_SIZE >= count} onClick={() => select(start+PAGE_SIZE)}><ChevronsRight size={18}/></button>
         </form>}
-        {rows.map((r,n) => <button className="pd-game" key={r.id} aria-pressed={start+n === i} onClick={() => select(start+n)}>
-          {r.white} vs {r.black}<small>{r.moveNumber}{r.mover === 'w' ? '.' : '…'} · {r.classification}</small></button>)}
       </section>
       {row && <Position key={row.fen} row={row} study={study} state={s}/>}
     </div>}
