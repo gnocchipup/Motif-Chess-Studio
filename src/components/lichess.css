@@ -1,6 +1,7 @@
 .ls-view { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 .ls-panel { background: var(--surface); border: 1px solid var(--line); padding: clamp(16px, 3vw, 30px); display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 .ls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.ls-connection { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
 .ls-row > :last-child { margin-left: auto; }
 .ls-panel h2 { font-size: 19px; font-weight: 600; }
 .ls-view label { font-size: 14px; }

@@ -107,8 +107,8 @@ Playwright output goes to `test-artifacts/` (gitignored).
   duplicate IDs, player-only M/L tagging and JSON round trips without credentials.
 - `node tests/lichess-browser.mjs` uses Playwright with mocked OAuth and NDJSON plus the real
   Lite worker. It checks depth-only UCI commands, both analysis paths, failed writes, independent
-  timestamps for rating selections, repeat pulls, reload,
-  the chart filter and responsive widths. For a serverless run, build with
+  timestamps for rating selections, repeat pulls, reload, the chart filter, responsive
+  widths, remembered sign-in, cross-tab disconnect and clearing an expired token. For a serverless run, build with
   `node node_modules/vite/bin/vite.js build --outDir test-artifacts/lichess-build` and set
   `$env:TEST_BUILD='test-artifacts/lichess-build'` in PowerShell. Leave `TEST_URL` unset.
   Real OAuth requires HTTPS or localhost and returns to the app's current pathname.

@@ -48,9 +48,17 @@ Count the played ply when converting an opponent's mate distance to plies.
 
 ## Layout
 
-App.tsx renders one NAV array of groups for the desktop sidebar and mobile menu. Extend
-View in lib/types.ts for new destinations. The v1 builder and batch tools remain reachable
-outside NAV. Shared page headers take a title and optional description and actions.
+Navigation.tsx renders one NAV array for mouse, keyboard and touch. Extend View
+in lib/types.ts for new destinations. The v1 builder and batch tools remain reachable
+outside NAV. Header portals the title into App's TitleSlot. Descriptions and actions
+stay with each page. The dock handle stays interactive even at zero opacity.
+
+Above 870px the Play grid uses a square board row and a flexible chart row.
+Setup and the center column span both rows. The scoresheet occupies only the first
+row and centers a shorter stack of clocks and moves. Keep the scroll on .move-list.
+GameCharts observes the SVG size for both desktop chart modes. Compact Play keeps
+its horizontal strip and separate phone review panel.
+
 Use tests/layout.mjs for responsive navigation checks. TEST_BUILD=dist serves a production
 build through Playwright routing without a separate web server.
 
@@ -168,9 +176,12 @@ events (`FingerDrag` in a ref, pointer capture, `elementFromPoint` for the targe
    Pause or a new game also clears it.
 
 **Lichess Stats** (`src/components/LichessStats.tsx`, `src/lib/lichessAuth.ts`, `src/lib/lichessStats.ts`).
-The optional OAuth flow uses PKCE S256 and verifies state. Session storage holds the verifier and
-then the connection. The callback promise is shared across StrictMode mounts. Never put credentials
-in the workspace. Disconnect clears the session and requests token revocation, keeping local history.
+The OAuth flow uses PKCE S256. The verifier, state and remember choice stay in
+sessionStorage through the redirect. One shared promise exchanges the code across
+StrictMode mounts. The connection defaults to sessionStorage. Opting in moves it
+to localStorage under motif.lichess.session. Keep credentials out of workspace
+data and backups. watchConnection refreshes Stats and Tactics on storage events.
+Disconnect requests revocation. Disconnect and 401 clear only the matching token.
 
 Pull makes three sequential authenticated NDJSON requests with `max=100` each. Optional `History.since`
 stores a creation timestamp per speed and selection (rated, casual or both) for each account.

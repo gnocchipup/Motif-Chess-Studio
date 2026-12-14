@@ -1,5 +1,20 @@
 # Active Context
 
+## Navigation, Play and Lichess (2026-12-14)
+
+The top-center menu hides after idle time. Its handle fades completely after another
+three seconds. Keep the hit area available for mouse, touch and keyboard. The logo
+and current title share a stable masthead outside the animated workspace.
+
+On desktop, keep setup on the left, the board above the charts in the middle, and
+the compact scoresheet centered vertically beside the board. The large clocks sit
+against the board-facing edge. Move history scrolls between the player rows.
+Review keeps the board fixed and shows the score after the last move.
+
+Lichess connections default to the current tab. Remember this device is opt-in
+before or after sign-in. Turning it off retains the current tab's access. Disconnect
+removes the connection and requests revocation. Saved game history survives.
+
 ## Standalone game analysis (2026-12-14)
 
 Under Train → Game analysis, import one PGN, including a custom
@@ -48,15 +63,14 @@ drag to its origin or releasing off-board cancels without scoring.
 
 ## Workspace refresh (2026-12-13)
 
-Play a game remains the default. Train groups Tactics, Game analysis and PGN / FEN study.
+Play a game remains the default. Train groups Tactics, Game analysis, Position Motif DB and PGN / FEN study.
 Bots groups Tournament, Bot library, Bot builder v2 and Opening books. Lichess Stats and
 Data & storage remain standalone. Game analysis opens the review workspace.
 Post-game review still works independently. The library retains the
 original builder for classic bots and the New bot action.
 
 The shell keeps the forest green, gold and board palette. Page titles now match navigation.
-The sidebar switches to a labeled Menu at 1080px and below. Keep responsive navigation
-rules in src/index.css, since the old Lichess stylesheet also affected unrelated screens.
+Navigation.tsx owns the five icons and submenus. Keep responsive navigation rules in src/index.css.
 
 ## Audit repairs (2026-12-13)
 
@@ -170,11 +184,8 @@ the bottom of that long scroll.
   actually fixes the report: `scrollIntoView` on `.move-cell.selected` (and the strip chip) can only move
   the report pane now. `.review-play .move-list { flex: 0 0 auto; overflow: visible }` keeps it one pane
   instead of a nested scroller inside the pane. The move-cell call also gained `inline: 'nearest'`.
-- **Two layout bugs the first live runs caught, both worth remembering.** (1) `.sidebar` carries
-  `flex-basis: 204px` from the ≤1280 query — a *width* — so a column flex parent turned it into a 204 px
-  **height** and the report pane got 63 px. Fixed with `.app-shell.review-shell .sidebar { flex: none;
-  width: auto }`; the browser test now asserts `pane.clientHeight >= 150` so it cannot come back silently.
-  (2) On a 360×640 phone the pane was 33 px, so the board gives the pixels up:
+- The old sidebar once consumed the phone report space. Keep the browser assertion
+  `pane.clientHeight >= 150` for the tested portrait viewport. On a 360×640 phone the pane was 33 px, so the board gives the pixels up:
   `.review-play .board-frame { max-width: max(200px, calc(100dvh - 420px)) }` → 210 px board + 141 px pane
   there, and unchanged where there is room (390×844: board 348 / pane 207; 360×800: 318 / 193).
 - **A short viewport keeps the ordinary layout.** All of the above lives inside
@@ -471,7 +482,7 @@ regression (drag, browser, defaults, postgame, tournament-human, study-session, 
 Three Play-screen changes, two of them mobile-only.
 
 - **A phone game screen.** Below 870 px (`COMPACT_PLAY_QUERY` + `useMediaQuery`, the same breakpoint as the CSS
-  single-column stack) a running game now hides the page header and **the entire match panel** — setup, charts,
+  single-column stack) a running game now hides **the entire match panel** — setup, charts,
   move list, history controls, PGN actions, analysis — and keeps exactly what answers "what is happening now":
   the opponent's name/rating/clock (`PlayerLine` top), the board, the player's name/rating/clock, the board footer
   (live state, mute, flip), a **horizontal scoresheet** and Pause / Resign. `mobileFocus` is

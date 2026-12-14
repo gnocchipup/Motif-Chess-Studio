@@ -3,7 +3,7 @@ import { Chess, type Square } from 'chess.js';
 import { ArrowRight, ArrowUpDown, Lightbulb } from 'lucide-react';
 import { initialScore, preparePuzzle } from '../lib/visualization';
 import type { UserProfile } from '../lib/types';
-import { connection, hasPuzzleAccess, request as lichessRequest, type Connection } from '../lib/lichessAuth';
+import { watchConnection, hasPuzzleAccess, request as lichessRequest, type Connection } from '../lib/lichessAuth';
 import ChessBoard from './ChessBoard';
 import './visualization.css';
 
@@ -38,6 +38,7 @@ export default function Visualization({ ratings, onResult }: Props) {
   const drag = useRef<{ id: number; from: Square; bounds: DOMRect; moved: boolean } | null>(null);
   const request = useRef<AbortController | null>(null);
   const scored = useRef(false);
+  const puzzleAccount = useRef<string | undefined>(undefined);
   const moves = useRef<HTMLDivElement>(null);
   const depth = Number(setting);
   const valid = setting !== '' && Number.isSafeInteger(depth) && depth >= 0;
@@ -50,7 +51,7 @@ export default function Visualization({ ratings, onResult }: Props) {
   const solved = session.filter(Boolean).length;
 
   useEffect(() => {
-    void connection.then(value => {
+    const unsubscribe = watchConnection(value => {
       if (value instanceof Error) setSyncMessage(value.message);
       setAuth(value instanceof Error ? null : value);
     });
@@ -61,6 +62,7 @@ export default function Visualization({ ratings, onResult }: Props) {
     }
     window.addEventListener('keydown', shortcut);
     return () => {
+      unsubscribe();
       request.current?.abort();
       window.removeEventListener('keydown', shortcut);
     };
@@ -98,6 +100,7 @@ export default function Visualization({ ratings, onResult }: Props) {
         headers: auth ? { Authorization: 'Bearer ' + auth.token } : {},
         signal: controller.signal, cache: 'no-store',
       });
+      puzzleAccount.current = auth?.id;
       setExercise(preparePuzzle(await response.json(), depth));
     } catch (error) {
       if (error instanceof Error && error.message.includes('Session expired')) setAuth(null);
@@ -158,7 +161,7 @@ export default function Visualization({ ratings, onResult }: Props) {
       const win = !scored.current;
       setMessage(win ? 'Solved on the first try!' : 'Line completed in practice.');
       record(true);
-      if (auth) void report(auth, exercise.puzzle.id, win);
+      if (auth && auth.id === puzzleAccount.current) void report(auth, exercise.puzzle.id, win);
     } else setMessage('Correct. Find the next move.');
   }
 

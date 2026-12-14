@@ -46,6 +46,12 @@ try {
   const dock = page.getByRole('navigation', { name: 'Main navigation' });
   const handle = dock.getByRole('button', { name: 'Menu' });
   await page.waitForSelector('.dock:not(.expanded)', { timeout: 5000 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.dock-handle'), '::after').opacity === '0',
+    null, { timeout: 5000 });
+  await dock.hover({ position: { x: 130, y: 2 } });
+  await page.waitForSelector('.dock.expanded');
+  await page.mouse.move(20, 100);
+  await page.keyboard.press('Escape');
   await handle.focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');

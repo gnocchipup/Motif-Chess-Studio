@@ -87,7 +87,7 @@ type Notice = { message: string; error?: boolean };
 type PickerWindow = Window & { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> };
 
 /**
- * Where the play screen stops being a two-column desk and becomes a phone. It matches the `max-width: 870px`
+ * Where the play screen stops being a three-column desk and becomes a phone. It matches the `max-width: 870px`
  * single-column breakpoint in `index.css`, so the JS layout switch and the CSS stack switch at the same width.
  */
 const COMPACT_PLAY_QUERY = '(max-width: 870px)';
@@ -192,7 +192,7 @@ function MotifBars({ bot, expanded, onExpand }: { bot: BotProfile; expanded: boo
 }
 
 function PlayerLine({ name, subtitle, clock, active, human, low, rating }: { name: string; subtitle: string; clock: number; active: boolean; human?: boolean; low?: boolean; rating?: number }) {
-  return <div className={`player-line ${active ? 'active' : ''}`}><div className={`player-avatar ${human ? 'human' : ''}`}>{human ? <span>{name.charAt(0).toUpperCase()}</span> : <img src={`${import.meta.env.BASE_URL}pieces/wN.svg`} alt="" />}</div><div className="player-identity"><strong>{name}{rating !== undefined && <em className="player-rating">{Math.round(rating)}</em>}</strong><span>{subtitle}</span></div><div className={`player-clock ${active ? 'running' : ''} ${low ? 'low' : ''}`}><Clock3 size={15} strokeWidth={1.8} /><span>{formatClock(clock)}</span></div></div>;
+  return <div className={`player-line ${active ? 'active' : ''}`}><div className={`player-avatar ${human ? 'human' : ''}`}>{human ? <span>{name.charAt(0).toUpperCase()}</span> : <img src={`${import.meta.env.BASE_URL}pieces/wN.svg`} alt="" />}</div><div className="player-identity"><strong><b>{name}</b>{rating !== undefined && <em className="player-rating">{Math.round(rating)}</em>}</strong><span>{subtitle}</span></div><div className={`player-clock ${active ? 'running' : ''} ${low ? 'low' : ''}`}><Clock3 size={15} strokeWidth={1.8} /><span>{formatClock(clock)}</span></div></div>;
 }
 
 export default function App() {
@@ -366,7 +366,7 @@ export default function App() {
       // `nearest` on both axes: this must never drag the page sideways, only bring the cell into its own pane.
       list.querySelector('.move-cell.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
-  }, [moveRecords.length, viewPly]);
+  }, [moveRecords.length, viewPly, gameState, compactPlay]);
 
   // The phone strip holds only what fits: the newest move is pinned to the right edge and the earlier
   // moves scroll out to the left, exactly like a scoresheet sliding under the board.
@@ -1435,11 +1435,28 @@ export default function App() {
       onSelectPly={(ply) => setViewPly(ply >= moveRecords.length ? null : ply)}
     />
   );
+  const historyControls = (
+    <div className="history-controls">
+      <div className="history-arrows">
+        <button type="button" aria-label="First position" title="First position (Home)" onClick={() => setViewPly(0)} disabled={!playedPly}><ChevronLeft size={15} /><ChevronLeft size={15} /></button>
+        <button type="button" aria-label="Previous position" title="Previous move (←)" onClick={() => setViewPly(Math.max(0, currentPly - 1))} disabled={!playedPly || currentPly === 0}><ChevronLeft size={17} /></button>
+        <button type="button" aria-label="Next position" title="Next move (→)" onClick={() => setViewPly(currentPly + 1 >= playedPly ? null : currentPly + 1)} disabled={!playedPly || currentPly === playedPly}><ChevronRight size={17} /></button>
+        <button type="button" aria-label="Latest position" title="Live position (End)" onClick={() => setViewPly(null)} disabled={!playedPly || !isHistorical}><ChevronRight size={15} /><ChevronRight size={15} /></button>
+      </div>
+      <span className="stage-summary">{activeControl.primary.moves === 'G' ? 'GAME / 1 STAGE' : viewedClocks.stage[turn] === 2 ? 'STAGE 2 / G' : `STAGE 1 · ${Math.max(0, Number(activeControl.primary.moves) - viewedClocks.moves[turn])} TO CTL`}</span>
+      <div className="pgn-actions">
+        <button type="button" className="export-link" aria-label="Copy PGN" onClick={copyPgn}>
+          {pgnCopied ? <Check size={13} /> : <Copy size={13} />} {pgnCopied ? 'Copied' : 'Copy'}
+        </button>
+        <button type="button" className="export-link" onClick={exportPgn}><Download size={14} /> PGN</button>
+      </div>
+    </div>
+  );
   const scoresheet = (
     <>
-      <div className="moves-heading"><div><h2>Moves & clocks</h2></div><span>{playedPly ? `${Math.ceil(playedPly / 2)} moves` : ''}</span></div>
+      {compactPlay ? <div className="moves-heading"><div><h2>Moves & clocks</h2></div><span>{playedPly ? `${Math.ceil(playedPly / 2)} moves` : ''}</span></div> : historyControls}
       <div className="move-list" ref={moveListRef} aria-label="Move history">
-        {!moveRecords.length ? <div className="move-empty"><FileText size={20} strokeWidth={1.2} /><span>Moves and time spent will appear here.</span></div> : (
+        {!moveRecords.length && (compactPlay || gameState !== 'finished') ? <div className="move-empty"><FileText size={20} strokeWidth={1.2} /><span>Moves and time spent will appear here.</span></div> : (
           Array.from({ length: Math.ceil(moveRecords.length / 2) }, (_, index) => (
             <div className="move-pair" key={index}>
               <span className="move-number">{index + 1}.</span>
@@ -1468,22 +1485,14 @@ export default function App() {
             </div>
           ))
         )}
+        {!compactPlay && gameState === 'finished' && (
+          <div className="scoresheet-result">
+            <strong>{gameRef.current.getHeaders().Result}</strong>
+            <span>{resultText}</span>
+          </div>
+        )}
       </div>
-      <div className="history-controls">
-        <div className="history-arrows">
-          <button type="button" aria-label="First position" title="First position (Home)" onClick={() => setViewPly(0)} disabled={!playedPly}><ChevronLeft size={15} /><ChevronLeft size={15} /></button>
-          <button type="button" aria-label="Previous position" title="Previous move (←)" onClick={() => setViewPly(Math.max(0, currentPly - 1))} disabled={!playedPly || currentPly === 0}><ChevronLeft size={17} /></button>
-          <button type="button" aria-label="Next position" title="Next move (→)" onClick={() => setViewPly(currentPly + 1 >= playedPly ? null : currentPly + 1)} disabled={!playedPly || currentPly === playedPly}><ChevronRight size={17} /></button>
-          <button type="button" aria-label="Latest position" title="Live position (End)" onClick={() => setViewPly(null)} disabled={!playedPly || !isHistorical}><ChevronRight size={15} /><ChevronRight size={15} /></button>
-        </div>
-        <span className="stage-summary">{activeControl.primary.moves === 'G' ? 'GAME / 1 STAGE' : viewedClocks.stage[turn] === 2 ? 'STAGE 2 / G' : `STAGE 1 · ${Math.max(0, Number(activeControl.primary.moves) - viewedClocks.moves[turn])} TO CTL`}</span>
-        <div className="pgn-actions">
-          <button type="button" className="export-link" aria-label="Copy PGN" onClick={copyPgn}>
-            {pgnCopied ? <Check size={13} /> : <Copy size={13} />} {pgnCopied ? 'Copied' : 'Copy'}
-          </button>
-          <button type="button" className="export-link" onClick={exportPgn}><Download size={14} /> PGN</button>
-        </div>
-      </div>
+      {compactPlay && historyControls}
     </>
   );
 
@@ -1680,7 +1689,6 @@ export default function App() {
                         <div><span className={humanColor === 'w' ? 'color-piece white-piece' : 'color-piece black-piece'} />
                           {user.username} · {humanColor === 'w' ? 'White' : 'Black'}
                         </div>
-                        {gameState === 'finished' && <p>{resultText}</p>}
                       </div>
                     )}
                     {!compactPlay && lineNote && <div className="line-banner" role="status"><Info size={14} /> {lineNote}</div>}

@@ -29,13 +29,22 @@ try {
   assert.ok(setup.x + setup.width < initial.x && initial.x + initial.width < scoresheet.x);
   assert.ok(Math.abs(initial.x + initial.width / 2 - 720) < 1);
   assert.ok(graph.y >= initial.y + initial.height && graph.width === initial.width);
-  assert.ok(Math.abs(initial.height / scoresheet.height - .6) < .01);
+  assert.ok(scoresheet.height <= initial.height * .81);
+  assert.ok(Math.abs(scoresheet.y + scoresheet.height / 2 - initial.y - initial.height / 2) < 1);
+  const clocks = page.locator('.scoresheet .player-clock');
+  for (const clock of await clocks.all()) {
+    assert.equal((await clock.boundingBox()).x, scoresheet.x);
+  }
+  const desk = await page.locator('.play-grid').boundingBox();
+  assert.ok(Math.abs(initial.height / desk.height - .6) < .01);
   await page.screenshot({ path: 'test-artifacts/play-setup-random.png' });
 
   // Start a deterministic White game first so we can make a sharp blunder and inspect SF19 d20 markers
   await page.getByRole('button', { name: 'White', exact: true }).click();
   await page.getByRole('button', { name: 'Start game', exact: true }).click();
 
+  assert.equal(await clocks.count(), 2);
+  assert.deepEqual(await page.locator('.scoresheet').boundingBox(), scoresheet);
   // Setup should auto-collapse when play begins
   assert.equal(await page.locator('.setup-collapse-btn').getAttribute('aria-expanded'), 'false');
 
@@ -57,6 +66,7 @@ try {
   await page.getByRole('button', { name: 'Next Random Opponent', exact: true }).waitFor();
   await page.getByRole('button', { name: /Analyze Game \(SF19 · d20\)/ }).waitFor();
 
+  assert.equal(await page.locator('.scoresheet-result strong').textContent(), '0-1');
   // Run SF19 d20 post-game analysis
   await page.getByRole('button', { name: /Analyze Game \(SF19 · d20\)/ }).click();
   await page.waitForFunction(

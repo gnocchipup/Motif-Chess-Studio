@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Link2 } from 'lucide-react';
 import { Header } from './ui';
 import { PostGameAnalyzer } from '../lib/gameAnalysis';
-import { connect, connection, forget, request, type Connection } from '../lib/lichessAuth';
+import { connect, watchConnection, forget, isRemembered, setRemembered, request, type Connection } from '../lib/lichessAuth';
 import { exportPath, processGame, speeds, windowKey, type History, type Result } from '../lib/lichessStats';
 import './lichess.css';
 
@@ -61,6 +61,7 @@ export function LichessStats({ histories, save, busyElsewhere }: {
   histories: History[]; save: (h: History) => Promise<void>; busyElsewhere: boolean;
 }) {
   const [auth, setAuth] = useState<Connection | null>(null);
+  const [remember, setRemember] = useState(false);
   const [account, setAccount] = useState('');
   const [rated, setRated] = useState(true);
   const [casual, setCasual] = useState(true);
@@ -68,14 +69,17 @@ export function LichessStats({ histories, save, busyElsewhere }: {
   const [busy, setBusy] = useState(true);
   const job = useRef<AbortController | null>(null);
   useEffect(() => {
-    let active = true;
-    connection.then(value => {
-      if (!active) return;
+    const unsubscribe = watchConnection(value => {
+      job.current?.abort();
       if (value instanceof Error) setStatus(value.message);
-      else { setAuth(value); setAccount(value?.id ?? ''); }
+      else {
+        setAuth(value);
+        setRemember(!!value && isRemembered(value));
+        if (value) setAccount(value.id);
+      }
       setBusy(false);
     });
-    return () => { active = false; job.current?.abort(); };
+    return () => { unsubscribe(); job.current?.abort(); };
   }, []);
 
   const current = auth?.id || account || histories[0]?.account;
@@ -83,7 +87,7 @@ export function LichessStats({ histories, save, busyElsewhere }: {
   const games = history?.games ?? [];
   function failed(error: unknown) {
     const message = error instanceof Error ? error.message : 'Could not complete the request.';
-    if (message.includes('Session expired')) { forget(); setAuth(null); }
+    if (message.includes('Session expired')) { setAuth(null); setRemember(false); }
     setStatus(message);
   }
 
@@ -142,20 +146,34 @@ export function LichessStats({ histories, save, busyElsewhere }: {
     <section className="ls-panel">
       <div className="ls-row">
         <h2>{auth ? '@' + auth.id : 'Lichess account'}</h2>
-        {auth ? <button className="outline-button" disabled={busy} onClick={async () => {
-          forget();
-          setAuth(null);
-          setStatus('Disconnected. Saved history stays in this workspace.');
-          await request('/api/token', { method: 'DELETE', headers: { Authorization: 'Bearer ' + auth.token } })
-            .catch(() => setStatus('Disconnected locally. Revoke access in Lichess settings.'));
-        }}>Disconnect</button> :
-          <button className="primary-button" disabled={busy} onClick={() => {
-            const warning = busyElsewhere ? 'A game or task is in progress and will be interrupted. ' : '';
-            if (window.confirm(warning + 'Connecting to Lichess leaves this page and discards unsaved work. Motif will request puzzle access to load your puzzles and submit unrated results. Continue?')) {
-              void connect().catch(failed);
+        <div className="ls-connection">
+          <label><input type="checkbox" checked={remember} disabled={busy} onChange={event => {
+            const checked = event.target.checked;
+            try {
+              if (auth) setRemembered(auth, checked);
+              setRemember(checked);
+              setStatus('');
+            } catch {
+              setStatus('Could not change storage preferences. Check your browser settings.');
             }
-          }}><Link2 size={16}/>Connect Lichess</button>}
+          }} /> Remember this device</label>
+          {auth ? <button className="outline-button" disabled={busy} onClick={async () => {
+            forget(auth.token);
+            setRemember(false);
+            setAuth(null);
+            setStatus('Disconnected. Saved history stays in this workspace.');
+            await request('/api/token', { method: 'DELETE', headers: { Authorization: 'Bearer ' + auth.token } })
+              .catch(() => setStatus('Disconnected locally. Revoke access in Lichess settings.'));
+          }}>Disconnect</button> :
+            <button className="primary-button" disabled={busy} onClick={() => {
+              const warning = busyElsewhere ? 'A game or task is in progress and will be interrupted. ' : '';
+              if (window.confirm(warning + 'Connecting to Lichess leaves this page and discards unsaved work. Motif will request puzzle access to load your puzzles and submit unrated results. Continue?')) {
+                void connect(remember).catch(failed);
+              }
+            }}><Link2 size={16}/>Connect Lichess</button>}
+        </div>
       </div>
+      {remember && <p>This browser will keep your Lichess connection across visits. Use this only on a private device.</p>}
       <p>Pull up to 100 games per time control. Saved games are skipped. Games without Lichess analysis get a local Stockfish review at depth 20. This can take hours. Keep this screen open or stop and resume later.</p>
       <div className="ls-row">
         <label><input type="checkbox" checked={rated} disabled={busy} onChange={e => setRated(e.target.checked)}/> Rated</label>

@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 
 const browser = await chromium.launch();
 try {
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   await routeBuild(page);
   page.setDefaultTimeout(180000);
   await page.addInitScript(() => {
@@ -20,6 +21,8 @@ try {
   const reports = [];
   const windows = [];
   let challenge;
+  let expired = false;
+  let revocations = 0;
   page.on('pageerror', err => console.error(err));
   await page.route('https://lichess.org/**', async route => {
     const req = route.request();
@@ -31,6 +34,11 @@ try {
       callback.searchParams.set('state', searchParams.get('state'));
       callback.searchParams.set('code', 'test-code');
       return route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(callback.href)})</script>` });
+    }
+    if (pathname === '/api/token' && req.method() === 'DELETE') {
+      assert.equal(req.headers().authorization, 'Bearer fixture');
+      revocations++;
+      return route.fulfill({ json: { ok: true } });
     }
     if (pathname === '/api/token') {
       const body = new URLSearchParams(req.postData());
@@ -53,6 +61,7 @@ try {
       return route.fulfill({ json: { rounds: [] } });
     }
     assert.equal(pathname, '/api/games/user/alice');
+    if (expired) return route.fulfill({ status: 401 });
     const speed = searchParams.get('perfType');
     requests.push(speed);
     windows.push(searchParams.get('since'));
@@ -68,8 +77,17 @@ try {
   const click = name => page.getByRole('button', { name, exact: true }).click();
   await navigate(page, 'Lichess Stats');
   page.once('dialog', dialog => dialog.accept());
+  const remember = page.getByLabel('Remember this device');
+  assert.equal(await remember.isChecked(), false);
   await click('Connect Lichess');
   await page.getByText('@alice', { exact: true }).waitFor();
+  const key = 'motif.lichess.session';
+  const saved = () => page.evaluate(key => [!!sessionStorage.getItem(key), !!localStorage.getItem(key)], key);
+  assert.deepEqual(await saved(), [true, false]);
+  await remember.check();
+  assert.deepEqual(await saved(), [false, true]);
+  await remember.uncheck();
+  assert.deepEqual(await saved(), [true, false]);
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, ...args) {
@@ -136,6 +154,35 @@ try {
   await navigate(page, 'Tactics');
   await page.getByText(/disconnect and reconnect/).waitFor();
   assert.ok(await page.getByRole('button', { name: 'New puzzle' }).isDisabled());
+  await navigate(page, 'Lichess Stats');
+  await click('Disconnect');
+  await page.waitForFunction(key => !sessionStorage.getItem(key), key);
+  const connectRemembered = async () => {
+    await remember.check();
+    page.once('dialog', dialog => dialog.accept());
+    await click('Connect Lichess');
+    await page.getByText('@alice', { exact: true }).waitFor();
+    assert.deepEqual(await saved(), [false, true]);
+    assert.equal(await remember.isChecked(), true);
+  };
+  await connectRemembered();
+  const other = await context.newPage();
+  await routeBuild(other);
+  await other.goto(process.env.TEST_URL || 'http://127.0.0.1:5173');
+  await boot(other);
+  await navigate(other, 'Lichess Stats');
+  await other.getByText('@alice', { exact: true }).waitFor({ timeout: 5000 });
+  await click('Disconnect');
+  await other.getByRole('button', { name: 'Connect Lichess' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await saved(), [false, false]);
+  assert.equal(revocations, 2);
+  await other.close();
+  await connectRemembered();
+  expired = true;
+  await click('Pull games');
+  await page.getByText('Session expired. Reconnect to Lichess.').waitFor();
+  assert.deepEqual(await saved(), [false, false]);
+  assert.equal(await remember.isChecked(), false);
   console.log('Lichess browser checks passed');
 } finally {
   await browser.close();

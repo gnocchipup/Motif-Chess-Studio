@@ -2,6 +2,16 @@
 
 ## Working (verified)
 
+- **Play, navigation and remembered Lichess access (2026-12-14)** The desktop
+  scoresheet centers beside the board with large clocks along the board edge.
+  Navigation arrows sit above the scrolling moves, and the final score follows
+  the last move. The top-center handle disappears after three seconds and still
+  accepts pointer, touch and keyboard input. Lichess Stats offers opt-in persistence.
+  TypeScript, the production build and six Playwright suites passed with TEST_BUILD=dist
+  (layout, postgame-browser, lichess-browser, mobile-play, mobile-review and defaults).
+  The Lichess suite simulated OAuth and verified cross-tab disconnect and 401 cleanup.
+  Post-game analysis used the local Stockfish worker.
+
 - **Game Story and Story Graph (2026-12-14)** added chapter navigation, three detail
   settings, motif timelines and active squares. Analysis adds turning points without
   extra engine searches. Moving Study into the navigation row freed space for the
