@@ -8,6 +8,18 @@ In **Play a game**, choose one of 16 built-in bots, set your color and clock, th
 
 To switch pages, hover or tap at the top center of the screen. With a keyboard, Tab to **Menu** and press Enter. Escape closes the menu.
 
+## Long game
+
+Start a game, then select **Long game** beside **Pause clocks**. The dark clock view works with any time control. Keep the tab visible on HTTPS or localhost and look for **Screen awake**. If the device declines the request, the header says **Screen may sleep**. Motif tries again when you return to the tab. **Exit** or Escape returns to the regular board with the clocks running. The regular **Keep screen awake** and **Auto-pause** settings still apply.
+
+The Herald announces each new bot move using locally stored AI voice recordings. Use the slider to adjust the voice or set it to zero to keep just the piece sounds. The speaker button mutes both. The controls fade after five idle seconds. Tap or move the pointer to bring them back.
+
+- **Board** shows the live position. It also appears for 30 seconds after the bot moves and stays open while you select, drag, or promote a piece.
+- **Enter move** lets you choose a piece, destination file, and rank. For castling, enter the king’s destination. Choose the starting square if asked and the promotion piece last. The final tap plays the move.
+- **Speak a move** opens the microphone on your turn. Say “Echo four”, “Knight F three”, “Bishop takes Charlie six”, or “Castle kingside”. You can include an origin, as in “Knight Alpha one to Bravo three”. Check the readback, then say “go” or “confirm” to play, or “back” to retry. You can also tap **Play** or **Try again**.
+
+Speech recognition runs on your device. Use the browser’s local English (US) pack or choose **Download Vosk** for the optional English engine and model (about 47 MB). Your clock runs during setup. Allow microphone access when prompted. Each listen ends after one utterance, cancellation, loss of focus, or 30 seconds. Clearing site data can require another download.
+
 ## Review a game and practice a mistake
 
 1. **Find the turning point.** After a game, choose **Analyze Game** for a depth 20 Stockfish review. Select a point on **Advantage** or a bar on **Move Times** to revisit that move. Copy or download the PGN to keep the game.
@@ -63,6 +75,7 @@ Open the local URL printed by Vite. Use localhost or HTTPS for Lichess sign-in a
 ```sh
 npx tsc --noEmit
 node --import tsx --test "tests/*.test.ts"
+node --import tsx --test tests/long-game.test.mjs
 node --import tsx tests/smoke.ts
 node --import tsx tests/positions-scale.ts
 ```
@@ -74,16 +87,19 @@ npx playwright install chromium
 node tests/browser.mjs
 node tests/workspace-tabs.mjs
 node tests/mobile-review.mjs
+node tests/long-game.mjs
+node tests/long-game-vosk.mjs
 ```
 
 ### Deployment
 
-Run `npm run build` and `npm run preview` to check the production build. Publish the entire `dist/` folder, including `defaults/` and `pieces/`. The [GitHub Pages workflow](.github/workflows/deploy.yml) deploys on pushes to `main` or by manual dispatch.
+Run `npm run build` and `npm run preview` to check the production build. Publish the entire `dist/` folder, including `defaults/`, `pieces/`, and `voice/`. The [GitHub Pages workflow](.github/workflows/deploy.yml) deploys on pushes to `main` or by manual dispatch.
 
 ## Acknowledgements
 
 Thanks to Arena AI, Google AI Studio, Claude Chat, ChatGPT Chat, Cline × DeepSeek, and Codex × Astra for helping bring Motif Chess Studio to life.
 
+- Long game adapts Cadence Chess Bots’ clock view, move entry, local recognition, and Herald voice pack. The optional speech pack uses [vosk-browser 0.0.8](https://github.com/ccoreilly/vosk-browser) and [vosk-model-small-en-us-0.15](https://alphacephei.com/vosk/models). Keep the [Apache 2.0 license](public/voice/LICENSE.txt) and [third-party notices](public/voice/NOTICE.txt) with the distribution.
 - [BinProp](https://github.com/oripress/BinProp) by Ori Press and Alexander Golubev for motif concepts and names.
 - [Stockfish.js](https://github.com/nmrugg/stockfish.js) for browser analysis ([GPLv3](public/stockfish/Copying.txt)).
 - [chess.js](https://github.com/jhlywa/chess.js), [GigaChess](https://github.com/itshak/gigachess) ([license](public/licenses/gigachess.txt)), and [Chess-Analysis-Lite](https://github.com/gnocchipup/Chess-Analysis-Lite) for chess rules, move generation, and material search.

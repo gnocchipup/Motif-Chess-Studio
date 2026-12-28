@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   Clock3, Copy, Download, ExternalLink, FileText, Flag, FolderOpen,
-  Info, Layers, Library, LoaderCircle, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
+  Info, Layers, Library, LoaderCircle, Moon, Pause, Play, Plus, RotateCcw, Save, Shuffle, SlidersHorizontal,
   Sparkles, Square as StopIcon, Swords, Trash2, Trophy, Upload, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import BuilderV2 from './components/BuilderV2';
@@ -13,6 +13,8 @@ import MassBuilder from './components/MassBuilder';
 import MassEdit from './components/MassEdit';
 import RatingHistogram from './components/RatingHistogram';
 import ChessBoard from './components/ChessBoard';
+import { LongGame } from './components/LongGame';
+import { createHeraldPlayer } from './lib/moveVoice';
 import BlunderTags from './components/BlunderTags';
 import PositionDb, { PositionStorage } from './components/analysis/PositionDb';
 import { usePositions } from './components/analysis/usePositions';
@@ -334,8 +336,11 @@ export default function App() {
   const gameKindRef = useRef<'full' | 'exercise' | 'tournament'>('full');
   const [recentOpponents, setRecentOpponents] = usePersistentState<string[]>('play.recentOpponents', []);
   const recentOpponentsRef = useRef<string[]>([]);
-  /** A piece on the board, on every screen size; the footer's speaker toggle is the only way to silence it. */
+  /** The board and Long game share a mute switch. Voice volume is independent of piece sounds. */
   const [moveSound, setMoveSound] = usePersistentState('play.moveSound', true);
+  const [voiceVolume, setVoiceVolume] = usePersistentState('play.voiceVolume', 85);
+  const [longGame, setLongGame] = useState<ReturnType<typeof createHeraldPlayer> | null>(null);
+  const [screenAwake, setScreenAwake] = useState(false);
   const moveSoundRef = useRef(true);
   /**
    * The phone game screen. Once a game is running there is nothing to set up and nothing to read afterwards, so
@@ -389,7 +394,7 @@ export default function App() {
   }, [moveRecords.length, viewPly, compactPlay]);
 
   useEffect(() => {
-    if (view !== 'play' || !moveRecords.length) return;
+    if (view !== 'play' || longGame || !moveRecords.length) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
@@ -401,11 +406,11 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view, moveRecords.length, viewPly]);
+  }, [view, longGame, moveRecords.length, viewPly]);
 
   // `f` flips the Play board at any time, including before the first move — the same shortcut the review uses.
   useEffect(() => {
-    if (view !== 'play') return;
+    if (view !== 'play' || longGame) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
@@ -416,7 +421,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view]);
+  }, [view, longGame]);
 
   const selectedBot = bots.find((bot) => bot.id === selectedBotId) || bots[0];
   const opponent = matchBot || selectedBot;
@@ -489,15 +494,17 @@ export default function App() {
 
   function showNotice(message: string, error = false) { setNotice({ message, error }); }
 
+  const requestAwake = gameState === 'playing' && (keepAwake || !!longGame);
   useEffect(() => {
-    if (!keepAwake || gameState !== 'playing' || !navigator.wakeLock) return;
+    if (!requestAwake || !navigator.wakeLock) return;
     let lock: WakeLockSentinel | undefined;
     let generation = 0;
     function release() {
       generation++;
       const previous = lock;
       lock = undefined;
-      void previous?.release();
+      setScreenAwake(false);
+      void previous?.release().catch(() => {});
     }
     async function syncWakeLock() {
       if (document.hidden) return release();
@@ -506,13 +513,15 @@ export default function App() {
       try {
         const acquired = await navigator.wakeLock.request('screen');
         if (request !== generation || document.hidden) {
-          void acquired.release();
+          void acquired.release().catch(() => {});
           return;
         }
         lock = acquired;
+        setScreenAwake(!acquired.released);
         acquired.addEventListener('release', () => {
           if (lock !== acquired) return;
           lock = undefined;
+          setScreenAwake(false);
           if (!document.hidden) showNotice('The device released the screen lock. Your screen may turn off.');
         }, { once: true });
       } catch {
@@ -525,7 +534,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', syncWakeLock);
       release();
     };
-  }, [keepAwake, gameState]);
+  }, [requestAwake]);
   const engineBusy = gameState === 'playing' || gameState === 'paused' || puzzleBusy || calibBusy || Boolean(builderBusy)
     || tournamentRunner.tournament?.status === 'running' || tournamentRunner.tournament?.status === 'paused'
     || studyRunner.state.status === 'running' || gameAnalysis?.status === 'running';
@@ -587,7 +596,17 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [view, gameState, premove, gamePly, viewPly, humanColor]);
 
-  function setState(next: GameState) { stateRef.current = next; setGameState(next); }
+  function exitLongGame() {
+    longGame?.stop();
+    setLongGame(null);
+  }
+
+  function setState(next: GameState) {
+    stateRef.current = next;
+    setGameState(next);
+    if (next === 'finished') setLongGame(null); // Let the final bot move finish speaking.
+    else if (next !== 'playing') exitLongGame();
+  }
 
   /** Elo for full games against a bot. PGN/FEN practice and Stockfish study games are never rated. */
   function rateCompletedGame(result: string) {
@@ -704,6 +723,7 @@ export default function App() {
     // Every move is heard — human, book and bot alike — because they all land here.
     if (moveSoundRef.current) {
       playMoveSound(candidate.captured || candidate.promotion ? 'capture' : candidate.isKingsideCastle() || candidate.isQueensideCastle() ? 'castle' : 'move');
+      if (side !== humanColor) void longGame?.announce(candidate.san, voiceVolume).catch(() => {});
     }
     lastTickRef.current = Date.now(); turnStartedRef.current = lastTickRef.current;
     if (lineRef.current) {
@@ -1450,6 +1470,11 @@ export default function App() {
   const activeControl = gameState === 'setup' ? timeControl : activeControlRef.current;
   const gameActions = (gameState === 'playing' || gameState === 'paused') ? (
     <div className="game-actions">
+      {gameState === 'playing' && <button type="button" className="long-game-action" onClick={() => {
+        clearPremove();
+        setViewPly(null);
+        setLongGame(createHeraldPlayer());
+      }}><Moon size={14} /> Long game</button>}
       <button type="button" onClick={togglePause}>{gameState === 'paused' ? <Play size={14} /> : <Pause size={14} />}{gameState === 'paused' ? 'Resume clocks' : 'Pause clocks'}</button>
       <button type="button" onClick={() => { if (window.confirm('Resign this game?')) finishGame(humanColor === 'w' ? '0-1' : '1-0', 'You resigned.', 'Resignation'); }}><Flag size={13} /> Resign</button>
     </div>
@@ -1560,6 +1585,17 @@ export default function App() {
 
   return (
     <div className={`app-shell ${phoneReview ? 'review-shell' : ''}`}>
+      {longGame && gameState === 'playing' && (
+        <LongGame mobile={compactPlay} awake={screenAwake} player={user.username}
+          bot={matchBot ? botUsername(matchBot) : 'Opponent'} last={moveRecords[playedPly - 1]}
+          position={gameRef.current} humanColor={humanColor}
+          yourMs={displayClocks[humanColor]} botMs={displayClocks[humanColor === 'w' ? 'b' : 'w']}
+          onMove={(from, to, promotion) => commitMove(from, to, promotion, 'human')}
+          announcer={longGame} sound={moveSound} volume={voiceVolume}
+          onVolume={value => { if (!value) longGame.stop(); setVoiceVolume(value); }}
+          onSound={() => { longGame.stop(); setMoveSound(current => !current); }}
+          onExit={exitLongGame} />
+      )}
       <header className="studio-header">
         <button type="button" className="brand" onClick={() => setView('play')} aria-label="Motif Chess Studio home">
           <span className="brand-symbol"><img src={`${import.meta.env.BASE_URL}pieces/wN.svg`} alt="" /></span>

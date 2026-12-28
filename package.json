@@ -22,7 +22,8 @@
     "react-dom": "19.2.6",
     "sql.js": "^1.17.0",
     "stockfish": "^19.0.1",
-    "tailwind-merge": "3.4.0"
+    "tailwind-merge": "3.4.0",
+    "vosk-browser": "0.0.8"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.1.17",

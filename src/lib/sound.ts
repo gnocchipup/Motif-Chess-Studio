@@ -1,5 +1,5 @@
 /**
- * The one sound the studio makes: a piece being set down on the board.
+ * The standard move sound is a piece being set down on the board.
  *
  * It is synthesised rather than shipped. The production bundle is a single `index.html`, so an audio file
  * would either inflate it or need a second request, and a knock is two cheap primitives: a band-passed
@@ -16,7 +16,7 @@ export type MoveSoundKind = 'move' | 'capture' | 'castle';
 let context: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
 
-function audioContext(): AudioContext | null {
+export function audioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;

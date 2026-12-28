@@ -230,6 +230,7 @@ a { color: inherit; text-decoration: none; }
 .export-link:hover { color: #f1d4a3; }
 .game-actions { display: flex; justify-content: center; align-items: center; gap: 18px; min-height: 20px; margin-top: 5px; }
 .game-actions button { display: flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: none; color: #b8c8b4; font-size: 10px; font-weight: 600; }
+.game-actions .long-game-action { color: var(--gold-light); }
 .game-actions button:hover { color: var(--gold); }
 .stage-summary { overflow: hidden; color: #7e907f; font-size: 8px; text-overflow: ellipsis; }
 
@@ -1180,8 +1181,9 @@ a { color: inherit; text-decoration: none; }
   .setup-panel .stage-editor { padding-block: 10px; }
   .setup-panel .setup-actions-row { margin-top: 16px; }
   .setup-panel .setup-footnote { margin-top: 10px; }
-  .setup-panel .game-actions { justify-content: space-evenly; margin-top: 14px; }
+  .setup-panel .game-actions { flex-wrap: wrap; gap: 4px; justify-content: space-evenly; margin-top: 14px; }
   .setup-panel .game-actions button { font-size: 12px; padding: 6px; }
+  .setup-panel .game-actions .long-game-action { flex: 1 0 100%; justify-content: center; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--surface-2); }
   .match-details { margin-top: 16px; padding-block: 14px; display: grid; gap: 9px; border-block: 1px solid var(--line); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
   .match-details div { display: flex; align-items: center; gap: 8px; }
   .match-details strong { color: var(--text); font-size: 16px; }

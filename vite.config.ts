@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "path";
 import { execFileSync } from "child_process";
 import { fileURLToPath } from "url";
@@ -8,6 +9,9 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const voskFile = "voice/vosk-0.0.8.js";
+const voskSource = () => readFileSync(path.join(__dirname, "node_modules/vosk-browser/dist/vosk.js"));
 
 function git(args: string[]): string | null {
   try {
@@ -38,7 +42,25 @@ function buildId(date = new Date()): string {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), viteSingleFile()],
+  plugins: [
+    react(), tailwindcss(), viteSingleFile(),
+    {
+      name: "optional-vosk-runtime",
+      enforce: "post",
+      configureServer(server) {
+        server.middlewares.use("/" + voskFile, (_, res) => {
+          res.setHeader("Content-Type", "application/javascript");
+          res.end(voskSource());
+        });
+      },
+      generateBundle: {
+        order: "post",
+        handler() {
+          this.emitFile({ type: "asset", fileName: voskFile, source: voskSource() });
+        },
+      },
+    },
+  ],
   // Stamped into the bundle so a running copy can identify itself (logged on boot and shown in
   // Data & storage). Without it a stale dist/index.html is indistinguishable from a fresh one.
   define: {

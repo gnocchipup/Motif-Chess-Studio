@@ -21,6 +21,7 @@ type Props = {
   onPremove?: (from: Square, to: Square, promotion?: PieceSymbol) => void;
   /** Withdraws a queued premove (a failed attempt: the destination cannot be reached). */
   onCancelPremove?: () => void;
+  onInteractionChange?: (active: boolean) => void;
   onMove: (from: Square, to: Square, promotion?: PieceSymbol) => void;
 };
 
@@ -30,7 +31,7 @@ type Props = {
  */
 type FingerDrag = { from: Square; size: number; startX: number; startY: number; x: number; y: number; active: boolean; over: Square | null };
 
-export default function ChessBoard({ position, humanColor, orientation, canMove, markedSquare, lastMove, premove, allowPremove, onPremove, onCancelPremove, onMove }: Props) {
+export default function ChessBoard({ position, humanColor, orientation, canMove, markedSquare, lastMove, premove, allowPremove, onPremove, onCancelPremove, onMove, onInteractionChange }: Props) {
   const [selected, setSelected] = useState<Square | null>(null);
   const [dragFrom, setDragFrom] = useState<Square | null>(null);
   const [promotion, setPromotion] = useState<{ from: Square; to: Square; premove?: boolean } | null>(null);
@@ -53,6 +54,12 @@ export default function ChessBoard({ position, humanColor, orientation, canMove,
     setFingerOver(null);
     fingerRef.current = null;
   }, [fen]);
+
+  const usingBoard = Boolean(selected || dragFrom || finger || promotion);
+  useEffect(() => {
+    onInteractionChange?.(usingBoard);
+    return () => onInteractionChange?.(false);
+  }, [usingBoard, onInteractionChange]);
 
   /** The square whose destinations are shown: a finger drag previews them before it is released. */
   const anchor = finger?.from ?? selected;
